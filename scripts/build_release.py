@@ -12,6 +12,11 @@ VERSION
 docs/downloads/allowed_signers
 app/update_check.py
 app/mac_update.py
+app/agent_api.py
+app/mcp/lab_note_mcp.py
+app/integrations/workbuddy/README.md
+app/integrations/workbuddy/workbuddy-mcp-config.example.json
+app/integrations/workbuddy/lab-note-skill/SKILL.md
 app/cell_count.py
 app/cryo_storage.py
 app/co_culture.py

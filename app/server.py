@@ -36,6 +36,7 @@ from lab_records import load_schema
 from lab_exports import record_html, SOFTWARE_CREDIT
 from word_export import make_word, edition_meta, config as word_config
 import word_templates
+import agent_api
 from group_units import member_active
 from platform_config import default_data_dir, port_value
 from mobile_access import COOKIE, DEVICE_LIFETIME, MobileAccess, MobileListener
@@ -228,6 +229,15 @@ def make_server(data_dir=DEFAULT_DATA, port=8875, *, mobile_port=8876):
             cookie = f'{COOKIE}={secret}; Path=/; Max-Age={DEVICE_LIFETIME}; HttpOnly; Secure; SameSite=Strict'
             return self.send(303, b'', 'text/plain', headers={'Location': '/', 'Set-Cookie': cookie})
 
+        def provided_token(self):
+            hdr = self.headers.get('X-Lab-Token', '')
+            if hdr:
+                return hdr
+            auth = self.headers.get('Authorization', '')
+            if auth.lower().startswith('bearer '):
+                return auth[7:].strip()
+            return ''
+
         def do_GET(self):
             if not self.valid_host():
                 return self.send(403, {'error':'工作台地址无效'})
@@ -245,8 +255,8 @@ def make_server(data_dir=DEFAULT_DATA, port=8875, *, mobile_port=8876):
                     if path in ('/', '/index.html', '/pair'):
                         return self.pair_page()
                     return self.send(401, {'error': '请在此设备的工作台首页重新配对。'})
-                if self.mobile and (path.startswith(('/devices', '/api/backups/')) or path in
-                                    ('/api/sharing', '/api/health', '/api/version', '/api/update-check', '/api/storage-stats', '/api/backup-status', '/api/backup-dir')):
+                if self.mobile and (path.startswith(('/devices', '/api/backups/', '/api/v1/')) or path in
+                                    ('/api/sharing', '/api/health', '/api/version', '/api/update-check', '/api/storage-stats', '/api/backup-status', '/api/backup-dir', '/api/mcp-config')):
                     return self.send(403, {'error': '请在电脑上管理工作台。'})
                 if path == '/api/sharing':
                     return self.send(200, {**sharing.status(), 'token': token})
@@ -258,6 +268,40 @@ def make_server(data_dir=DEFAULT_DATA, port=8875, *, mobile_port=8876):
                 if path in DEVICE_FILES:
                     file = static_root / DEVICE_FILES[path]
                     return self.send(200, file.read_bytes(), STATIC_MIME[file.suffix] + '; charset=utf-8')
+                if path == '/api/mcp-config':
+                    return self.send(200, agent_api.build_workbuddy_mcp_config(ROOT, store.directory))
+                if path.startswith('/api/v1/'):
+                    if not secrets.compare_digest(self.provided_token().encode(), csrf.encode()):
+                        return self.send(401, {'error': '缺少有效的本机 API Token（请通过 runtime.json 或 X-Lab-Token 鉴权）'})
+                    qs = parse_qs(parsed.query)
+                    q1 = lambda k, default='': qs.get(k, [default])[0]
+                    qbool = lambda k: q1(k, '0').lower() in ('1', 'true', 'yes')
+                    if path == '/api/v1/health':
+                        return self.send(200, agent_api.v1_health(store))
+                    if path == '/api/v1/today':
+                        return self.send(200, agent_api.v1_today(store))
+                    if path == '/api/v1/containers':
+                        return self.send(200, agent_api.v1_containers(store, status=q1('status', 'active'), query=q1('q', ''), limit=int(q1('limit', '50'))))
+                    if path == '/api/v1/cryo/summary':
+                        return self.send(200, agent_api.v1_cryo_summary(store))
+                    if path == '/api/v1/cryo/search':
+                        return self.send(200, agent_api.v1_cryo_search(
+                            store, query=q1('q', ''), category=q1('category', ''), cell=q1('cell', ''),
+                            treatment=q1('treatment', ''), resistance=q1('resistance', ''),
+                            low_stock=qbool('low_stock'), m80_alert=qbool('m80_alert'),
+                            risk_only=qbool('risk_only'), include_empty=qbool('include_empty'),
+                            limit=int(q1('limit', '50')),
+                        ))
+                    if path == '/api/v1/records':
+                        return self.send(200, agent_api.v1_records(store, record_type=q1('type', ''), status=q1('status', ''), query=q1('q', ''), limit=int(q1('limit', '20'))))
+                    if path.startswith('/api/v1/records/'):
+                        rid = path[len('/api/v1/records/'):].strip('/')
+                        if not rid or '/' in rid:
+                            raise ValueError('无效实验记录编号')
+                        return self.send(200, agent_api.v1_record_detail(store, rid))
+                    if path == '/api/v1/word-templates':
+                        return self.send(200, word_templates.list_templates(store.directory))
+                    return self.send(404, {'error': '接口不存在'})
                 if path == '/api/health':
                     return self.send(200,{'app':'lab-culture-v1','data_dir':str(store.directory),'install_dir':str(ROOT.parent),'pid':os.getpid()})
                 if path == '/api/version':
@@ -417,7 +461,8 @@ def make_server(data_dir=DEFAULT_DATA, port=8875, *, mobile_port=8876):
             csrf = self.request_token()
             if not csrf:
                 return self.send(401, {'error':'设备授权已失效，请重新配对。'})
-            if not secrets.compare_digest(self.headers.get('X-Lab-Token','').encode(),csrf.encode()):
+            sent_token = self.provided_token() if self.path.startswith('/api/v1/') else self.headers.get('X-Lab-Token','')
+            if not secrets.compare_digest(sent_token.encode(),csrf.encode()):
                 return self.send(403, {'error':'请求来源无效，请重新打开工作台。'})
             try:
                 if self.headers.get_content_type() != 'application/json':
@@ -531,6 +576,18 @@ def make_server(data_dir=DEFAULT_DATA, port=8875, *, mobile_port=8876):
                     if data.get('apply') is True:
                         return self.send(200, {'cancelled': False, 'path': picked, **store.set_backup_dir(picked)})
                     self.send(200, {'cancelled': False, 'path': picked})
+                elif self.path == '/api/v1/actions/culture-check':
+                    self.send(200, agent_api.v1_action_culture_check(store, data))
+                elif self.path == '/api/v1/actions/cryo-store':
+                    self.send(200, agent_api.v1_action_cryo_store(store, data))
+                elif self.path == '/api/v1/actions/cryo-withdraw':
+                    self.send(200, agent_api.v1_action_cryo_withdraw(store, data))
+                elif self.path == '/api/v1/actions/record-save':
+                    self.send(200, agent_api.v1_action_record_save(store, data))
+                elif self.path == '/api/v1/actions/record-export-word':
+                    self.send(200, agent_api.v1_action_record_export_word(store, data))
+                elif self.path == '/api/v1/actions/undo':
+                    self.send(200, agent_api.v1_action_undo(store, data))
                 elif self.path == '/api/backup':
                     backup = store.backup()
                     self.send(200, {'filename':backup.name,'url':'/api/backups/'+backup.name,'backup_dir':str(backup.parent)})
@@ -552,6 +609,7 @@ def make_server(data_dir=DEFAULT_DATA, port=8875, *, mobile_port=8876):
             try:
                 sharing.shutdown()
             finally:
+                agent_api.remove_runtime_info(store.directory, expected_pid=os.getpid())
                 super().server_close()
 
         def server_bind(self):
@@ -566,6 +624,8 @@ def make_server(data_dir=DEFAULT_DATA, port=8875, *, mobile_port=8876):
 
     server = LocalListener(('127.0.0.1', port), Handler)
     server.store = store
+    server.api_token = token
+    server.runtime_info = agent_api.write_runtime_info(store.directory, port=server.server_port, token=token)
     sharing.resume_autostart(Handler)
     return server
 
@@ -576,6 +636,8 @@ def main():
     parser.add_argument('--ready-file',type=Path,help=argparse.SUPPRESS)
     parser.add_argument('--data-dir', type=Path, default=DEFAULT_DATA)
     parser.add_argument('--daily', action='store_true', help='Create today\'s automatic snapshot if after 22:00')
+    parser.add_argument('--ready-json', action='store_true', help='Print a single JSON readiness line for desktop sidecar launchers')
+    parser.add_argument('--shutdown-on-stdin-eof', action='store_true', help='Gracefully shut down when stdin closes (desktop sidecar mode)')
     args = parser.parse_args()
     if args.daily:
         result = Store(args.data_dir).daily()
@@ -601,7 +663,24 @@ def main():
                 traceback.print_exc()
             threading.Event().wait(30)
     threading.Thread(target=scheduler, daemon=True).start()
-    print(f'细胞培养工作台 http://127.0.0.1:{server.server_port}', flush=True)
+    if args.shutdown_on_stdin_eof:
+        def _watch_stdin():
+            try:
+                sys.stdin.read()
+            except Exception:
+                pass
+            server.shutdown()
+        threading.Thread(target=_watch_stdin, daemon=True).start()
+    if args.ready_json:
+        print(json.dumps({
+            'ready': True,
+            'url': f'http://127.0.0.1:{server.server_port}',
+            'port': server.server_port,
+            'pid': os.getpid(),
+            'data_dir': str(server.store.directory),
+        }, ensure_ascii=False), flush=True)
+    else:
+        print(f'细胞培养工作台 http://127.0.0.1:{server.server_port}', flush=True)
     try:
         server.serve_forever()
     except KeyboardInterrupt:

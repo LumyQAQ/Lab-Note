@@ -354,6 +354,17 @@ function cryoFormatCount(lot) {
   }
   return lot?.per_vial || '';
 }
+const CRYO_GENETIC_MOD_EN_RE = /(?<![a-z0-9])(ko|ki|kd|oe|car|tcr|crispr|cas9|shrna|sirna|sgrna|luc|luci|luciferase|gfp|egfp|zsgreen|mcherry|rfp|yfp|bfp|tdtomato|halotag|lentivirus|lenti|aav|ev|empty\s+vector|mock|scramble)(?![a-z0-9])|(?:[-+]\/[-+])/i;
+const CRYO_GENETIC_MOD_ZH_KEYWORDS = ['敲除', '敲入', '敲低', '过表达', '稳转', '转导', '慢病毒', '逆转录病毒', '病毒感染', '转染', '基因编辑', '定点整合', '荧光素酶', '荧光标记', '空载'];
+function cryoHasGeneticModification(treatments, resistanceTags = []) {
+  if ((resistanceTags || []).some(t => String(t || '').trim())) return true;
+  for (const raw of treatments || []) {
+    const s = String(raw || '').trim();
+    if (!s || s.toLowerCase() === 'wt' || s === '无特殊处理') continue;
+    if (CRYO_GENETIC_MOD_EN_RE.test(s) || CRYO_GENETIC_MOD_ZH_KEYWORDS.some(kw => s.includes(kw))) return true;
+  }
+  return false;
+}
 function cryoNormCell(lot) { return String(lot?.name || '').trim().toLowerCase(); }
 function cryoNormTreatments(lot) {
   return [...new Set((lot?.special_treatments || []).map(t => String(t || '').trim().toLowerCase()).filter(Boolean))].sort();
@@ -580,13 +591,38 @@ function cryoTreatmentRowsMarkup(values = [], listId = 'cryo-tx-list') {
     <span class="cryo-tx-field-label">特殊处理 / 修饰标注（可选，每行填写一项）</span>
     <div class="cryo-tx-list" data-tx-list>${items.map(v => cryoTreatmentRowHtml(v, listId)).join('')}</div>
     <button type="button" class="text-button cryo-tx-add" data-tx-add>＋ 添加一项特殊处理</button>
+    <p class="muted" data-tx-wt-hint hidden style="margin:4px 0 0;font-size:11px"></p>
     <datalist id="${esc(listId)}">${history.map(tx => `<option value="${esc(tx)}">`).join('')}</datalist>
   </div>`;
+}
+function cryoSyncWtGuard(root) {
+  if (!root || !root.querySelectorAll) return false;
+  const inputs = [...root.querySelectorAll('input[name="special_treatment_item"]')];
+  if (!inputs.length) return false;
+  const resTags = cryoReadResistance(root);
+  const allParts = inputs.flatMap(inp => cryoParseTreatmentsInput(inp.value));
+  const hintEl = root.querySelector('[data-tx-wt-hint]');
+  if (!cryoHasGeneticModification(allParts, resTags)) return false;
+  let stripped = false;
+  for (const inp of inputs) {
+    const parts = cryoParseTreatmentsInput(inp.value);
+    if (!parts.some(p => p.toLowerCase() === 'wt')) continue;
+    inp.value = parts.filter(p => p.toLowerCase() !== 'wt').join('、');
+    stripped = true;
+  }
+  if (stripped && hintEl) {
+    hintEl.hidden = false;
+    hintEl.textContent = '已检测到基因编辑 / 外源导入或抗性标记，已自动移除 WT（非编辑类操作如「亚克隆挑选」「流式分选」仍可与 WT 并存）。';
+  }
+  return stripped;
 }
 function cryoBindTreatmentRows(root, onChange = null) {
   root.querySelectorAll('[data-tx-group]').forEach(group => {
     const list = group.querySelector('[data-tx-list]');
     const listId = group.dataset.txListId || 'cryo-tx-list';
+    list.onchange = event => {
+      if (event.target?.matches?.('input[name="special_treatment_item"]') && cryoSyncWtGuard(root)) onChange?.();
+    };
     list.onclick = event => {
       const remove = event.target.closest('[data-tx-remove]');
       if (remove) {
@@ -603,10 +639,12 @@ function cryoBindTreatmentRows(root, onChange = null) {
   });
 }
 function cryoReadTreatmentRows(root) {
+  const resTags = root && root.querySelectorAll ? cryoReadResistance(root) : [];
   const inputs = [...root.querySelectorAll('input[name="special_treatment_item"]')];
   if (!inputs.length) {
     const single = root.querySelector('[name="special_treatments"]');
-    return single ? cryoParseTreatmentsInput(single.value) : [];
+    const raw = single ? cryoParseTreatmentsInput(single.value) : [];
+    return cryoHasGeneticModification(raw, resTags) ? raw.filter(p => p.toLowerCase() !== 'wt') : raw;
   }
   const out = [], seen = new Set();
   for (const inp of inputs) {
@@ -615,7 +653,7 @@ function cryoReadTreatmentRows(root) {
       if (!seen.has(key)) { seen.add(key); out.push(part); }
     }
   }
-  return out;
+  return cryoHasGeneticModification(out, resTags) ? out.filter(p => p.toLowerCase() !== 'wt') : out;
 }
 function cryoHistoryResistance() {
   const seen = new Set(), out = [];
@@ -654,6 +692,7 @@ function cryoBindResistance(root, onChange = null) {
     const bindPill = btn => {
       btn.onclick = () => {
         btn.setAttribute('aria-pressed', btn.getAttribute('aria-pressed') === 'true' ? 'false' : 'true');
+        cryoSyncWtGuard(root);
         onChange?.();
       };
     };
@@ -678,6 +717,7 @@ function cryoBindResistance(root, onChange = null) {
         }
       }
       input.value = '';
+      cryoSyncWtGuard(root);
       onChange?.();
     };
     if (addBtn) addBtn.onclick = addCustom;
@@ -968,8 +1008,9 @@ function cryoBatchKind(lot) {
 // WT and missing treatment annotations share a search facet only.
 function cryoTreatmentFacets(lot) {
   const items = (lot.special_treatments || []).map(t => String(t || '').trim()).filter(Boolean);
+  const hasRes = (lot.resistance_tags || []).some(t => String(t || '').trim());
   const facets = new Map();
-  for (const text of items.length ? items : ['']) {
+  for (const text of items.length ? items : (hasRes ? [] : [''])) {
     const key = !text || text === '无特殊处理' ? 'wt' : text.toLowerCase();
     facets.set(key, key === 'wt' ? 'WT / 未填或无特殊处理' : text);
   }

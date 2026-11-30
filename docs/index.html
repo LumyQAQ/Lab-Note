@@ -203,17 +203,29 @@
 
           <details>
             <summary>Windows x64 预览版 <span id="guide-win-ver">v1.7.1-preview.1</span></summary>
-            <p>适用于 Windows 10 / 11 的 Intel、AMD 64 位电脑，压缩包内已自带 Python 运行环境。</p>
+            <p>适用于 Windows 10 / 11 的 Intel、AMD 64 位电脑，压缩包内已自带 Python 运行环境，<strong>全程无需配置命令行</strong>。</p>
             <ol>
               <li>下载 <a id="guide-win-dl" href="https://github.com/LumyQAQ/Lab-Note/releases/download/v1.7.1-preview.1/Lab-Note-1.7.1-preview.1-Windows-x64.zip">Windows 预览版 ZIP</a>，右键选择「全部解压」。</li>
-              <li>进入解压后的 <code>Lab-Note</code> 文件夹，双击 <code>Start-Lab-Note.cmd</code>，默认浏览器会自动打开工作台。</li>
+              <li>进入解压后的 <code>Lab-Note</code> 文件夹，直接双击 <code>Start-Lab-Note.cmd</code>，默认浏览器会自动打开工作台；关闭服务双击 <code>Stop-Lab-Note.cmd</code>。</li>
             </ol>
-            <p>默认优先使用 8875 端口，占用时自动选择空闲端口。在解压目录的 PowerShell 中可执行：</p>
-            <pre><code>.\Start-Lab-Note.cmd -h
-.\Start-Lab-Note.cmd --status
-.\Start-Lab-Note.cmd --port 8890</code></pre>
-            <p>切换端口前请先执行 <code>.\Stop-Lab-Note.cmd</code>。数据与日志默认保存在 <code>%LOCALAPPDATA%\Lab Note</code>；双击 <code>Check-Lab-Note.cmd</code> 可用临时库自检。</p>
+            <p>数据与日志默认保存在 <code>%LOCALAPPDATA%\Lab Note</code>；升级不会覆盖已有记录。</p>
+            <details class="advanced-cli" style="margin:10px 0 14px">
+              <summary style="font-size:13px">高级命令行用法（普通用户无需操作）</summary>
+              <p style="margin-top:8px">默认优先使用 8875 端口，占用时自动选择空闲端口。如需自定义端口或状态检查，可在解压目录终端执行：</p>
+              <pre><code>.\Start-Lab-Note.cmd --status
+.\Start-Lab-Note.cmd --port 8890
+.\Stop-Lab-Note.cmd</code></pre>
+              <p>双击 <code>Check-Lab-Note.cmd</code> 可用临时库自检。</p>
+            </details>
             <a class="install-link" id="guide-win-rel" href="https://github.com/LumyQAQ/Lab-Note/releases/tag/v1.7.1-preview.1" target="_blank" rel="noopener">查看 Windows 版本说明 ↗</a>
+          </details>
+          <details>
+            <summary>桌面客户端 Beta &amp; WorkBuddy 技能包 <span>v1.8.0-beta.1</span></summary>
+            <p>提供 Tauri v2 原生桌面安装器（macOS <code>.dmg</code> 与 Windows x64 <code>.exe</code>，无需管理员权限与命令行），无缝沿用既有本机数据库；并内置零依赖 <code>lab_note_mcp.py</code> 与 WorkBuddy 技能包（<code>SKILL.md</code>），可在软件「数据与备份」页一键复制本机 MCP 配置。</p>
+            <div class="install-links" style="margin-top:8px">
+              <a class="install-link" href="https://github.com/LumyQAQ/Lab-Note/releases/tag/v1.8.0-beta.1" target="_blank" rel="noopener">下载桌面客户端 Beta（.dmg / .exe） ↗</a>
+            </div>
+            <p class="muted" style="margin-top:8px;font-size:13px">未签名 Beta 安装包首次打开时，macOS 可右键应用选「打开」，Windows SmartScreen 点「更多信息 → 仍要运行」。</p>
           </details>
           <details>
             <summary>手机与平板 <span>配对访问</span></summary>

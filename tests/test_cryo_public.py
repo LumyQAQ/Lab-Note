@@ -120,7 +120,8 @@ class CryoInventoryTests(unittest.TestCase):
         self.assertEqual(original['storage_stage'], 'gradient')
         self.assertEqual((original['cell_kind'], child['cell_kind']), ('Custom category', 'Group B'))
         self.assertEqual(original['special_treatments'], [])
-        self.assertEqual(child['special_treatments'], ['WT'])
+        # Plan A WT guard strips standalone WT when resistance_tags are present on the batch
+        self.assertEqual(child['special_treatments'], [])
         self.assertEqual(child['resistance_tags'], ['Label A', 'Label B'])
         self.assertEqual(child['split_from_lot_id'], lot_id)
         self.assertEqual(state['frozen_withdrawals'], [original_event])
@@ -187,7 +188,7 @@ class CryoInventoryTests(unittest.TestCase):
             'source': {}, 'peer': {}, 'edge': {'at': '2020-01-31'},
             'late': {'at': '2020-02-01'}, 'lower': {'at': '2020-01-02', 'passage': 'P2'},
             'different_tag': {'at': '2020-01-02', 'resistance_tags': ['Other']},
-            'different_clone': {'subclone': 'other'}, 'explicit_wt': {'special_treatments': ['WT']},
+            'different_clone': {'subclone': 'other'}, 'explicit_wt': {'resistance_tags': [], 'special_treatments': ['WT']},
         }
         for key, fields in variants.items():
             s = self.run_command('stock_create', **{**base, **fields})

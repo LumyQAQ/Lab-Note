@@ -253,3 +253,5 @@
 .home-container .home-badges, .container-card .state-badges { justify-content: flex-end; }
 .home-page .home-axis, .home-page .home-mini-well:not(.filled) { color: var(--muted); }
 .home-page .home-tabs button:not([aria-pressed=true]) { color: var(--secondary); }
+
+.mcp-config-pre { background: #f3f6f1; border: 1px solid #d7e2d5; color: #1f352b; }

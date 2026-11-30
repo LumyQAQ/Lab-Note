@@ -1,0 +1,10 @@
+{
+  "mcpServers": {
+    "lab-note": {
+      "command": "python3",
+      "args": [
+        "/请替换为你的本机路径/Lab-Note/app/mcp/lab_note_mcp.py"
+      ]
+    }
+  }
+}

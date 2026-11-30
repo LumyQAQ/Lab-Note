@@ -1,0 +1,16 @@
+[package]
+name = "lab-note-desktop"
+version = "1.8.0-beta.1"
+description = "Lab Note native desktop wrapper (Tauri v2 + local Python sidecar)"
+authors = ["LumyQAQ"]
+edition = "2021"
+
+[build-dependencies]
+tauri-build = { version = "2", features = [] }
+
+[dependencies]
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+tauri = { version = "2", features = ["tray-icon"] }
+tauri-plugin-single-instance = "2"
+url = "2"

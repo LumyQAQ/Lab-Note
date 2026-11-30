@@ -1,0 +1,145 @@
+name: Build Tauri Desktop Beta (macOS & Windows)
+
+on:
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Release tag (e.g. v1.8.0-beta.1)
+        required: true
+        default: v1.8.0-beta.1
+      publish_release:
+        description: Publish .dmg and .exe assets to GitHub Pre-release
+        type: boolean
+        default: true
+
+permissions:
+  contents: write
+
+jobs:
+  build-desktop:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: macos-latest
+            platform: macos-arm64
+            bundle: dmg
+          - os: windows-2022
+            platform: windows-x64
+            bundle: nsis
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Setup Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+
+      - name: Setup Rust stable
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Run Python unit & MCP preflight tests
+        run: python -B -m unittest discover -s tests -q
+
+      - name: Run Node logic preflight tests
+        run: node --test tests/*.cjs
+
+      - name: Download & verify Windows embeddable Python 3.14.10
+        if: matrix.platform == 'windows-x64'
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $zip = Join-Path $env:RUNNER_TEMP 'python-embed.zip'
+          Invoke-WebRequest 'https://www.python.org/ftp/python/3.14.10/python-3.14.10-embed-amd64.zip' -OutFile $zip
+          $hash = (Get-FileHash -Algorithm SHA256 $zip).Hash.ToLower()
+          if ($hash -ne '90905e64a840557d8c1bc4f5b74db3d7ee85e3ffb217611cac1c7813acea4159') {
+            throw "Python embed SHA-256 mismatch: $hash"
+          }
+
+      - name: Stage app & runtime resources
+        shell: bash
+        run: |
+          if [ "${{ matrix.platform }}" = "windows-x64" ]; then
+            python desktop-tauri/stage_resources.py --windows-runtime "$RUNNER_TEMP/python-embed.zip"
+          else
+            python3 desktop-tauri/stage_resources.py
+          fi
+
+      - name: Generate native app icons from notebook-512.png
+        working-directory: desktop-tauri
+        run: npx --yes @tauri-apps/cli@^2 icon ../app/static/notebook-512.png
+
+      - name: Build Tauri v2 installer
+        working-directory: desktop-tauri
+        run: npx --yes @tauri-apps/cli@^2 build --bundles ${{ matrix.bundle }}
+
+      - name: Collect release asset and checksum
+        shell: bash
+        env:
+          TAG: ${{ inputs.tag }}
+          PLATFORM: ${{ matrix.platform }}
+        run: |
+          set -euo pipefail
+          mkdir -p dist-beta
+          if [ "$PLATFORM" = "macos-arm64" ]; then
+            SRC=$(find desktop-tauri/src-tauri/target/release/bundle/dmg -name '*.dmg' | head -n 1)
+            OUT="dist-beta/Lab-Note-${TAG}-macOS-arm64.dmg"
+            cp "$SRC" "$OUT"
+            shasum -a 256 "$OUT" | awk -v name="$(basename "$OUT")" '{print $1 "  " name}' > "dist-beta/SHA256-${PLATFORM}.txt"
+          else
+            SRC=$(find desktop-tauri/src-tauri/target/release/bundle/nsis -name '*.exe' | head -n 1)
+            OUT="dist-beta/Lab-Note-${TAG}-Windows-x64-Setup.exe"
+            cp "$SRC" "$OUT"
+            sha256sum "$OUT" | awk -v name="$(basename "$OUT")" '{print $1 "  " name}' > "dist-beta/SHA256-${PLATFORM}.txt"
+          fi
+          ls -lh dist-beta/
+          cat "dist-beta/SHA256-${PLATFORM}.txt"
+
+      - name: Upload built desktop installer artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: desktop-${{ matrix.platform }}
+          path: dist-beta/*
+
+  publish-beta:
+    needs: build-desktop
+    if: inputs.publish_release
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          path: release-assets
+          merge-multiple: true
+      - name: Merge checksums and publish GitHub Pre-release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ inputs.tag }}
+        run: |
+          set -euo pipefail
+          cd release-assets
+          cat SHA256-*.txt > "Lab-Note-${TAG}-Desktop-SHA256SUMS.txt"
+          rm -f SHA256-*.txt
+          ls -lh
+          cat "Lab-Note-${TAG}-Desktop-SHA256SUMS.txt"
+          NOTES="Lab Note ${TAG} 桌面安装版（Beta · Tauri v2 原生窗口）
+
+          ### 本次 Beta 新增亮点
+          - **免命令行原生安装**：macOS 提供 \`.dmg\`、Windows x64 提供 NSIS \`.exe\` 安装器（无需管理员权限，内嵌官方 Python 3.14.10 运行环境），双击图标直接进工作台，系统托盘支持一键打开数据目录与优雅退出。
+          - **无缝继承既有数据**：macOS 继续读写 \`~/Library/Application Support/Culture Notes Share\`，Windows 继续读写 \`%LOCALAPPDATA%\\Lab Note\`，老用户升级零数据迁移。
+          - **内置 WorkBuddy 技能包 + 零依赖 MCP Server**：打开「数据与备份 → AI 助手 / WorkBuddy 接入」可一键复制本机 MCP 配置，自动发现运行端口与 Token，所有写入均走事务校验、红标污染确认与一键撤销。
+          - **基因编辑 / 抗性 WT 防呆（方案 A）**：填写抗性标签或基因编辑/外源导入类处理时自动清除并存 \`WT\`，非编辑操作（亚克隆挑选、流式分选等）仍可与 \`WT\` 并存。
+
+          > 首次打开未公证 Beta 安装包时，若系统弹出「未知开发者」提示：macOS 可右键应用选择「打开」，Windows SmartScreen 点「更多信息 → 仍要运行」。"
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            gh release upload "$TAG" * --clobber
+          else
+            gh release create "$TAG" * --prerelease --title "Lab Note ${TAG} · 桌面客户端 Beta（macOS + Windows）" --notes "$NOTES"
+          fi

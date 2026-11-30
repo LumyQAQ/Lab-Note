@@ -1,0 +1,88 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>Lab Note · 正在启动</title>
+  <style>
+    :root {
+      color-scheme: light dark;
+      --bg: #f6f6ee;
+      --card: #ffffff;
+      --ink: #1f332a;
+      --muted: #5a6d63;
+      --accent: #2c6e49;
+      --border: #dde6dc;
+    }
+    @media (prefers-color-scheme: dark) {
+      :root {
+        --bg: #111815;
+        --card: #18221e;
+        --ink: #e5efe9;
+        --muted: #9eb3a8;
+        --accent: #52a478;
+        --border: #27362f;
+      }
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      min-height: 100vh;
+      display: grid;
+      place-items: center;
+      background: var(--bg);
+      color: var(--ink);
+      font: 15px/1.6 "PingFang SC", "Microsoft YaHei", system-ui, -apple-system, sans-serif;
+    }
+    .box {
+      width: min(440px, 90vw);
+      padding: 28px 30px;
+      border-radius: 16px;
+      background: var(--card);
+      border: 1px solid var(--border);
+      text-align: center;
+    }
+    .spinner {
+      width: 34px;
+      height: 34px;
+      margin: 0 auto 14px;
+      border: 3px solid var(--border);
+      border-top-color: var(--accent);
+      border-radius: 50%;
+      animation: spin 0.9s linear infinite;
+    }
+    @keyframes spin { to { transform: rotate(360deg); } }
+    h1 { margin: 0 0 6px; font-size: 19px; font-weight: 650; }
+    p { margin: 0; color: var(--muted); font-size: 13.5px; }
+    #err {
+      margin-top: 14px;
+      padding: 10px 12px;
+      border-radius: 8px;
+      background: rgba(190, 50, 50, 0.1);
+      color: #c83c3c;
+      font-size: 12.5px;
+      text-align: left;
+      white-space: pre-wrap;
+      display: none;
+    }
+  </style>
+</head>
+<body>
+  <main class="box">
+    <div class="spinner" id="spin" aria-hidden="true"></div>
+    <h1>Lab Note · 实验笔记</h1>
+    <p id="status">正在启动本机工作台服务，数据仅保存在你的电脑上…</p>
+    <div id="err" role="alert"></div>
+  </main>
+  <script>
+    window.__labNoteShowError = function (msg) {
+      var spin = document.getElementById('spin');
+      var status = document.getElementById('status');
+      var err = document.getElementById('err');
+      if (spin) spin.style.display = 'none';
+      if (status) status.textContent = '本机服务未能启动，请检查下方提示：';
+      if (err) { err.style.display = 'block'; err.textContent = String(msg || '未知错误'); }
+    };
+  </script>
+</body>
+</html>

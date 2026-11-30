@@ -1,0 +1,780 @@
+"""Localhost-only /api/v1 Agent API, runtime.json discovery, and MCP config helpers."""
+import json
+import os
+from pathlib import Path
+import re
+import sys
+
+from cell_count import count_summary
+from cryo_storage import (
+    SAMPLE_CATEGORY_LABELS,
+    batch_placed_slots,
+    batch_remaining,
+    batch_unplaced,
+    box_location_label,
+    contamination_risk_map,
+    cross_category_related_batches,
+    ensure_cryo_storage,
+    evaluate_minus80_viability,
+    _norm_resistance,
+    _norm_treatments,
+)
+from group_units import assay_contents_label, member_active
+from lab_records import load_schema
+from medium import medium_summary
+from platform_config import TZ, default_data_dir
+from store import current_time, day_number
+from update_check import read_app_version
+from word_export import edition_meta, make_word
+import word_templates
+
+RUNTIME_FILENAME = 'runtime.json'
+DEVICE_KIND_LABELS = {
+    'ln2': '液氮罐',
+    'minus80': '-80°C 冰箱',
+    'minus20': '-20°C 冰箱',
+    'fridge4': '4°C 冰箱',
+    'custom': '自定义设备',
+}
+
+
+def runtime_file_path(data_dir):
+    return Path(data_dir).resolve() / RUNTIME_FILENAME
+
+
+def _pid_alive(pid):
+    if not isinstance(pid, int) or pid <= 0:
+        return False
+    if os.name == 'nt':
+        try:
+            import ctypes
+            handle = ctypes.windll.kernel32.OpenProcess(0x1000, False, int(pid))
+            if not handle:
+                return False
+            try:
+                code = ctypes.c_ulong()
+                ok = ctypes.windll.kernel32.GetExitCodeProcess(handle, ctypes.byref(code))
+                return bool(ok and code.value == 259)
+            finally:
+                ctypes.windll.kernel32.CloseHandle(handle)
+        except Exception:
+            return True
+    try:
+        os.kill(pid, 0)
+        return True
+    except ProcessLookupError:
+        return False
+    except PermissionError:
+        return True
+    except OSError:
+        return False
+
+
+def write_runtime_info(data_dir, *, port, token, app_version=None):
+    """Atomically write runtime.json (0600) for MCP / Tauri loopback discovery."""
+    target = runtime_file_path(data_dir)
+    target.parent.mkdir(parents=True, exist_ok=True)
+    info = {
+        'schema_version': 1,
+        'pid': os.getpid(),
+        'port': int(port),
+        'url': f'http://127.0.0.1:{int(port)}',
+        'app_version': app_version or read_app_version(),
+        'data_dir': str(Path(data_dir).resolve()),
+        'started_at': current_time().isoformat(timespec='seconds'),
+        'token': token,
+    }
+    tmp = target.with_suffix('.tmp')
+    tmp.write_text(json.dumps(info, ensure_ascii=False, indent=2) + '\n', encoding='utf-8')
+    try:
+        os.chmod(tmp, 0o600)
+    except OSError:
+        pass
+    tmp.replace(target)
+    return info
+
+
+def remove_runtime_info(data_dir, *, expected_pid=None):
+    """Remove runtime.json on clean shutdown if owned by this process."""
+    target = runtime_file_path(data_dir)
+    if not target.is_file():
+        return
+    try:
+        if expected_pid is not None:
+            raw = json.loads(target.read_text(encoding='utf-8'))
+            if raw.get('pid') != expected_pid:
+                return
+    except (OSError, ValueError):
+        pass
+    try:
+        target.unlink(missing_ok=True)
+    except OSError:
+        pass
+
+
+def candidate_data_dirs(explicit_data_dir=None):
+    """Return ordered candidate data directories where Lab Note may write runtime.json."""
+    out = []
+    seen = set()
+
+    def add(p):
+        if not p:
+            return
+        try:
+            resolved = Path(p).expanduser().resolve()
+        except OSError:
+            return
+        key = str(resolved)
+        if key not in seen:
+            seen.add(key)
+            out.append(resolved)
+
+    add(explicit_data_dir)
+    add(os.environ.get('LAB_NOTE_DATA_DIR'))
+    add(default_data_dir())
+    add(Path(__file__).resolve().parent / 'data')
+    home = Path.home()
+    if sys.platform == 'darwin':
+        add(home / 'Library' / 'Application Support' / 'Culture Notes Share')
+        add(home / 'Library' / 'Application Support' / 'Lab Note')
+    elif os.name == 'nt':
+        local_app = os.environ.get('LOCALAPPDATA')
+        if local_app:
+            add(Path(local_app) / 'Lab Note')
+    else:
+        add(home / '.local' / 'share' / 'Lab Note')
+    return out
+
+
+def discover_runtime(data_dir=None):
+    """Find a live Lab Note local server via runtime.json."""
+    for d in candidate_data_dirs(data_dir):
+        rf = d / RUNTIME_FILENAME
+        if not rf.is_file():
+            continue
+        try:
+            info = json.loads(rf.read_text(encoding='utf-8'))
+        except (OSError, ValueError):
+            continue
+        if not isinstance(info, dict):
+            continue
+        if info.get('url') and info.get('token') and _pid_alive(info.get('pid')):
+            return info
+    return None
+
+
+def build_workbuddy_mcp_config(app_root, data_dir=None, *, python_executable=None):
+    """Generate copy-ready MCP config JSON for WorkBuddy / Claude / Cursor / Codex."""
+    root = Path(app_root).resolve()
+    mcp_script = root / 'mcp' / 'lab_note_mcp.py'
+    py = python_executable or sys.executable or 'python3'
+    env = {}
+    if data_dir:
+        env['LAB_NOTE_DATA_DIR'] = str(Path(data_dir).resolve())
+    entry = {
+        'command': str(py),
+        'args': [str(mcp_script)],
+    }
+    if env:
+        entry['env'] = env
+    config = {'mcpServers': {'lab-note': entry}}
+    return {
+        'config': config,
+        'json': json.dumps(config, ensure_ascii=False, indent=2),
+        'mcp_script': str(mcp_script),
+        'skill_path': str(root / 'integrations' / 'workbuddy' / 'lab-note-skill' / 'SKILL.md'),
+        'runtime_file': str(runtime_file_path(data_dir)) if data_dir else '',
+    }
+
+
+def _stock_group_key(lot):
+    cat = lot.get('sample_category') or 'cell'
+    name = (lot.get('name') or '').strip().casefold()
+    tx = '\x1f'.join(_norm_treatments(lot))
+    res = '\x1f'.join(_norm_resistance(lot))
+    clone = (lot.get('subclone') or '').strip().casefold()
+    subj = (lot.get('donor') or lot.get('source_subject') or '').strip().casefold()
+    return f'{cat}|{name}|{tx}|{res}|{clone}|{subj}'
+
+
+def _group_remaining_map(state):
+    totals = {}
+    for lot in state.get('frozen_batches', []):
+        rem = batch_remaining(state, lot)
+        if rem <= 0:
+            continue
+        k = _stock_group_key(lot)
+        totals[k] = totals.get(k, 0) + rem
+    return {lot['id']: totals.get(_stock_group_key(lot), 0) for lot in state.get('frozen_batches', [])}
+
+
+def _container_summary(c, today_iso):
+    wells_out = []
+    cells = []
+    days = []
+    assay_kinds = set()
+    for wkey, w in (c.get('wells') or {}).items():
+        if w.get('cell') and (c.get('status') != 'active' or member_active(w)):
+            cells.append(w['cell'])
+            d = day_number(w.get('day0', ''), today_iso) if w.get('day0') else None
+            if d is not None:
+                days.append(f'Day {d}')
+            wells_out.append({
+                'well': wkey,
+                'cell': w['cell'],
+                'kind': w.get('kind', ''),
+                'day': d,
+                'day0': w.get('day0', ''),
+                'treatment': w.get('treatment', ''),
+                'concentration': w.get('concentration', ''),
+                'medium': medium_summary(w.get('medium')),
+                'cell_count': count_summary(w.get('cell_count')),
+                'notes': (w.get('notes') or '')[:160],
+            })
+        elif w.get('assay_contents'):
+            ac = w['assay_contents']
+            assay_kinds.add(ac.get('kind', ''))
+            wells_out.append({
+                'well': wkey,
+                'assay_kind': ac.get('kind', ''),
+                'summary': assay_contents_label(ac),
+                'group': ac.get('group', ''),
+            })
+    has_active_cells = c.get('status') == 'active' and any(member_active(w) for w in (c.get('wells') or {}).values())
+    return {
+        'id': c['id'],
+        'name': c['name'],
+        'type': c['type'],
+        'location': c.get('location', ''),
+        'status': c.get('status', 'active'),
+        'checked_today': bool(has_active_cells and c.get('checked_date') == today_iso),
+        'needs_daily_check': bool(has_active_cells),
+        'cells': sorted(set(cells)),
+        'days': sorted(set(days)),
+        'assay_kinds': sorted(k for k in assay_kinds if k),
+        'occupied_units': len(wells_out),
+        'total_units': len(c.get('wells') or {}),
+        'wells': wells_out[:48],
+    }
+
+
+def _linked_experiments_factual(state, lot):
+    explicit_ids = {r.get('id') for r in (lot.get('experiment_refs') or []) if isinstance(r, dict) and r.get('id')}
+    lineage_wells = {(s.get('id'), s.get('well')) for s in (lot.get('sources') or []) if s.get('id') and s.get('well')}
+    for w in state.get('frozen_withdrawals', []):
+        if w.get('lot_id') == lot.get('id'):
+            dest = w.get('destination')
+            if isinstance(dest, dict) and dest.get('container_id') and dest.get('well'):
+                lineage_wells.add((dest['container_id'], dest['well']))
+    if not explicit_ids and not lineage_wells:
+        return []
+    out = []
+    for rec in state.get('lab_records', []):
+        rid = rec.get('id')
+        if not rid or (rec.get('type') == 'drug' and rid not in explicit_ids):
+            continue
+        reason = ''
+        if rid in explicit_ids:
+            reason = '同次登记实验'
+        else:
+            rec_sources = {(s.get('container_id'), s.get('well')) for s in (rec.get('cell_sources') or []) if isinstance(s, dict)}
+            if lineage_wells & rec_sources:
+                reason = '同培养单元实验'
+        if reason:
+            out.append({'id': rid, 'title': rec.get('title') or rid, 'type': rec.get('type') or '',
+                        'record_date': rec.get('record_date') or '', 'reason': reason})
+    return out
+
+
+def _lot_summary(state, lot, *, risks, m80_alerts, group_rem, storage, include_cross=False):
+    rem = batch_remaining(state, lot)
+    placed = batch_placed_slots(state, lot['id'])
+    slots_out = [
+        {
+            'box_id': box['id'],
+            'location': box_location_label(storage, box),
+            'slot': slot_key,
+            'vial_label': entry.get('vial_label', ''),
+        }
+        for box, slot_key, entry in placed
+    ]
+    cat = lot.get('sample_category') or 'cell'
+    g_rem = group_rem.get(lot['id'], rem)
+    risk = risks.get(lot['id'], {'level': 'none', 'hits': 0, 'events': []})
+    m80 = m80_alerts.get(lot['id'])
+    out = {
+        'id': lot['id'],
+        'name': lot.get('name', ''),
+        'sample_category': cat,
+        'category_label': SAMPLE_CATEGORY_LABELS.get(cat, cat),
+        'specimen_type': lot.get('specimen_type', ''),
+        'cell_kind': lot.get('cell_kind', ''),
+        'special_treatments': list(lot.get('special_treatments') or []),
+        'resistance_tags': list(lot.get('resistance_tags') or []),
+        'subclone': lot.get('subclone', ''),
+        'passage': lot.get('passage', ''),
+        'donor': lot.get('donor', ''),
+        'source_subject': lot.get('source_subject', ''),
+        'disease_model': lot.get('disease_model', ''),
+        'sample_meta': dict(lot.get('sample_meta') or {}),
+        'at': lot.get('at', ''),
+        'vials_total': lot.get('vials', 0),
+        'vials_remaining': rem,
+        'group_remaining': g_rem,
+        'is_low_stock': 0 < g_rem <= 2,
+        'storage_stage': lot.get('storage_stage', 'stored'),
+        'unplaced_vials': batch_unplaced(state, lot),
+        'slots': slots_out,
+        'suggested_vessel': lot.get('suggested_vessel', ''),
+        'notes': (lot.get('notes') or '')[:240],
+        'contamination_risk': {'level': risk['level'], 'hits': risk['hits']},
+        'minus80_alert': m80,
+    }
+    if include_cross:
+        cross = cross_category_related_batches(state, lot['id'])
+        out['cross_category_related'] = {
+            k: [{'id': x['batch']['id'], 'name': x['batch']['name'], 'category': x['category'], 'remaining': x['remaining']}
+                for x in items[:6]]
+            for k, items in cross.items() if items
+        }
+        out['linked_experiments'] = _linked_experiments_factual(state, lot)[:6]
+    return out
+
+
+def v1_health(store):
+    state = store.state()
+    today_iso = current_time().date().isoformat()
+    storage = ensure_cryo_storage(state)
+    active = [c for c in state.get('containers', []) if c.get('status') == 'active']
+    need_check = [c for c in active if any(member_active(w) for w in (c.get('wells') or {}).values())]
+    pending = [c for c in need_check if c.get('checked_date') != today_iso]
+    m80 = evaluate_minus80_viability(state, today_iso)
+    return {
+        'ok': True,
+        'app_version': read_app_version(),
+        'revision': state['revision'],
+        'today': today_iso,
+        'counts': {
+            'active_containers': len(active),
+            'pending_daily_checks': len(pending),
+            'checked_today': len(need_check) - len(pending),
+            'frozen_batches': len(state.get('frozen_batches', [])),
+            'cryo_boxes': len(storage['boxes']),
+            'lab_records': len(state.get('lab_records', [])),
+            'minus80_alerts': len(m80),
+        },
+    }
+
+
+def v1_today(store):
+    state = store.state()
+    today_iso = current_time().date().isoformat()
+    active = [c for c in state.get('containers', []) if c.get('status') == 'active']
+    pending, checked, layout_only = [], [], []
+    for c in active:
+        summary = _container_summary(c, today_iso)
+        if not summary['needs_daily_check']:
+            layout_only.append(summary)
+        elif summary['checked_today']:
+            checked.append(summary)
+        else:
+            pending.append(summary)
+    activities = store.activities(day=today_iso)[:20]
+    open_records = [
+        {'id': r['id'], 'title': r.get('title', ''), 'type': r.get('type', ''), 'variant': r.get('variant', ''),
+         'status': r.get('status', ''), 'record_date': r.get('record_date', '')}
+        for r in state.get('lab_records', [])
+        if r.get('type') != 'drug' and r.get('status') not in ('completed', 'cancelled')
+    ]
+    open_records.sort(key=lambda x: x['record_date'], reverse=True)
+    m80 = evaluate_minus80_viability(state, today_iso)
+    risks = contamination_risk_map(state)
+    risk_count = sum(1 for v in risks.values() if v['level'] != 'none')
+    g_rem = _group_remaining_map(state)
+    low_count = sum(1 for b in state.get('frozen_batches', []) if batch_remaining(state, b) > 0 and 0 < g_rem.get(b['id'], 0) <= 2)
+    return {
+        'today': today_iso,
+        'revision': state['revision'],
+        'pending_checks': pending,
+        'checked_today': checked,
+        'assay_plates': layout_only,
+        'today_activities': [
+            {'occurred_at': a.get('occurred_at', ''), 'title': a.get('title', ''),
+             'containers': [x.get('name', '') for x in (a.get('containers') or [])],
+             'summary': a.get('summary', '')}
+            for a in activities if not a.get('undone')
+        ],
+        'open_experiments': open_records[:12],
+        'cryo_alerts': {
+            'minus80_overdue': len(m80),
+            'contamination_flagged': risk_count,
+            'low_stock_batches': low_count,
+        },
+    }
+
+
+def v1_containers(store, *, status='active', query='', limit=50):
+    state = store.state()
+    today_iso = current_time().date().isoformat()
+    q = (query or '').strip().casefold()
+    limit = max(1, min(int(limit or 50), 200))
+    items = []
+    for c in state.get('containers', []):
+        if status and status != 'all' and c.get('status') != status:
+            continue
+        summary = _container_summary(c, today_iso)
+        if q:
+            hay = ' '.join([
+                summary['id'], summary['name'], summary['type'], summary['location'],
+                *summary['cells'],
+                *[w.get('treatment', '') for w in summary['wells']],
+            ]).casefold()
+            if q not in hay:
+                continue
+        items.append(summary)
+        if len(items) >= limit:
+            break
+    return {'revision': state['revision'], 'total': len(items), 'containers': items}
+
+
+def v1_cryo_summary(store):
+    state = store.state()
+    today_iso = current_time().date().isoformat()
+    storage = ensure_cryo_storage(state)
+    risks = contamination_risk_map(state)
+    m80 = evaluate_minus80_viability(state, today_iso)
+    g_rem = _group_remaining_map(state)
+
+    dev_map = {d['id']: d for d in storage['devices']}
+    rack_map = {r['id']: r for r in storage['racks']}
+    boxes_out = []
+    for box in storage['boxes']:
+        total_slots = int(box.get('rows', 0)) * int(box.get('cols', 0))
+        occ = len(box.get('slots') or {})
+        dev = dev_map.get(box.get('device_id'))
+        rack = rack_map.get(box.get('rack_id')) if box.get('rack_id') else None
+        boxes_out.append({
+            'id': box['id'],
+            'label': box_location_label(storage, box),
+            'device_kind': (dev or {}).get('kind', ''),
+            'device_name': (dev or {}).get('name', ''),
+            'rack_name': (rack or {}).get('name', ''),
+            'box_name': box.get('name', ''),
+            'rows': box.get('rows', 0),
+            'cols': box.get('cols', 0),
+            'numbering': box.get('numbering', 'alpha'),
+            'occupied_slots': occ,
+            'total_slots': total_slots,
+        })
+
+    by_cat = {}
+    gradient_batches = []
+    low_stock = []
+    m80_list = []
+    risk_list = []
+    for lot in state.get('frozen_batches', []):
+        rem = batch_remaining(state, lot)
+        if rem <= 0:
+            continue
+        cat = lot.get('sample_category') or 'cell'
+        by_cat[cat] = by_cat.get(cat, 0) + rem
+        if lot.get('storage_stage') == 'gradient' and batch_unplaced(state, lot) > 0:
+            gradient_batches.append({'id': lot['id'], 'name': lot['name'], 'unplaced': batch_unplaced(state, lot), 'at': lot.get('at', '')})
+        if 0 < g_rem.get(lot['id'], 0) <= 2:
+            low_stock.append({'id': lot['id'], 'name': lot['name'], 'remaining': rem, 'group_remaining': g_rem[lot['id']], 'location': lot.get('location', '')})
+        if lot['id'] in m80:
+            m80_list.append({'id': lot['id'], 'name': lot['name'], 'location': lot.get('location', ''), **m80[lot['id']]})
+        if risks.get(lot['id'], {}).get('level', 'none') != 'none':
+            risk_list.append({'id': lot['id'], 'name': lot['name'], 'level': risks[lot['id']]['level'], 'hits': risks[lot['id']]['hits'], 'location': lot.get('location', '')})
+
+    return {
+        'revision': state['revision'],
+        'devices': [{'id': d['id'], 'name': d['name'], 'kind': d['kind'], 'kind_label': DEVICE_KIND_LABELS.get(d['kind'], d['kind'])} for d in storage['devices']],
+        'boxes': boxes_out,
+        'remaining_vials_by_category': by_cat,
+        'gradient_box': {'batches': gradient_batches, 'total_vials': sum(x['unplaced'] for x in gradient_batches)},
+        'low_stock': low_stock[:30],
+        'minus80_alerts': m80_list[:30],
+        'contamination_alerts': risk_list[:30],
+    }
+
+
+def v1_cryo_search(store, *, query='', category='', cell='', treatment='', resistance='',
+                   low_stock=False, m80_alert=False, risk_only=False, include_empty=False, limit=50):
+    state = store.state()
+    today_iso = current_time().date().isoformat()
+    storage = ensure_cryo_storage(state)
+    risks = contamination_risk_map(state)
+    m80 = evaluate_minus80_viability(state, today_iso)
+    g_rem = _group_remaining_map(state)
+
+    q = (query or '').strip().casefold()
+    cat_f = (category or '').strip().casefold()
+    cell_f = (cell or '').strip().casefold()
+    tx_f = (treatment or '').strip().casefold()
+    res_f = (resistance or '').strip().casefold()
+    limit = max(1, min(int(limit or 50), 200))
+
+    hits = []
+    for lot in state.get('frozen_batches', []):
+        rem = batch_remaining(state, lot)
+        if not include_empty and rem <= 0:
+            continue
+        cat = (lot.get('sample_category') or 'cell').casefold()
+        if cat_f and cat_f != 'all' and cat != cat_f:
+            continue
+        if cell_f and (lot.get('name') or '').strip().casefold() != cell_f:
+            continue
+        if tx_f:
+            txs = _norm_treatments(lot)
+            if not any(tx_f in t for t in txs):
+                continue
+        if res_f:
+            ress = _norm_resistance(lot)
+            if not any(res_f in r for r in ress):
+                continue
+        if low_stock and not (0 < g_rem.get(lot['id'], 0) <= 2):
+            continue
+        if m80_alert and lot['id'] not in m80:
+            continue
+        if risk_only and risks.get(lot['id'], {}).get('level', 'none') == 'none':
+            continue
+        if q:
+            placed_text = ' '.join(
+                f'{box_location_label(storage, b)} {sk} {e.get("vial_label", "")}'
+                for b, sk, e in batch_placed_slots(state, lot['id'])
+            )
+            hay = ' '.join([
+                lot.get('id', ''), lot.get('name', ''), lot.get('specimen_type', ''),
+                lot.get('cell_kind', ''), lot.get('subclone', ''), lot.get('passage', ''),
+                lot.get('donor', ''), lot.get('source_subject', ''), lot.get('disease_model', ''),
+                lot.get('location', ''), lot.get('notes', ''), placed_text,
+                *(lot.get('special_treatments') or []),
+                *(lot.get('resistance_tags') or []),
+                *(str(v) for v in (lot.get('sample_meta') or {}).values()),
+            ]).casefold()
+            if q not in hay:
+                continue
+        hits.append(_lot_summary(state, lot, risks=risks, m80_alerts=m80, group_rem=g_rem, storage=storage, include_cross=True))
+        if len(hits) >= limit:
+            break
+    return {'revision': state['revision'], 'total': len(hits), 'batches': hits}
+
+
+def v1_records(store, *, record_type='', status='', query='', limit=20):
+    state = store.state()
+    q = (query or '').strip().casefold()
+    limit = max(1, min(int(limit or 20), 100))
+    items = []
+    for r in state.get('lab_records', []):
+        if record_type and record_type != 'all' and r.get('type') != record_type:
+            continue
+        if status and status != 'all' and r.get('status') != status:
+            continue
+        if q:
+            hay = ' '.join([r.get('id', ''), r.get('title', ''), r.get('type', ''), r.get('notes', ''), r.get('experiment', '')]).casefold()
+            if q not in hay:
+                continue
+        items.append({
+            'id': r['id'],
+            'title': r.get('title', ''),
+            'type': r.get('type', ''),
+            'variant': r.get('variant', ''),
+            'status': r.get('status', ''),
+            'record_date': r.get('record_date', ''),
+            'version': r.get('version', 1),
+            'updated_at': r.get('updated_at', ''),
+            'experiment': r.get('experiment', ''),
+            'source_count': len(r.get('cell_sources') or []),
+            'word_editions_count': len(r.get('word_editions') or []),
+        })
+    items.sort(key=lambda x: (x['record_date'], x['updated_at']), reverse=True)
+    return {'revision': state['revision'], 'total': len(items[:limit]), 'records': items[:limit]}
+
+
+def v1_record_detail(store, record_id):
+    rec = store.get_lab_record(record_id)
+    return {'record': rec, 'templates': word_templates.list_templates(store.directory)}
+
+
+def _resolve_revision(store, payload):
+    rev = payload.get('revision')
+    if rev is None:
+        return store.state()['revision']
+    if type(rev) is not int:
+        raise ValueError('revision 须为整数')
+    return rev
+
+
+def v1_action_culture_check(store, payload):
+    cid = payload.get('container_id') or payload.get('id')
+    if not cid:
+        raise ValueError('请提供 container_id')
+    mode = (payload.get('mode') or 'check').strip().lower()
+    rev = _resolve_revision(store, payload)
+    state = store.state()
+    c = next((x for x in state['containers'] if x['id'] == cid), None)
+    if not c or c.get('status') != 'active':
+        raise ValueError('未找到在培养的目标容器')
+
+    if mode in ('check', 'no_operation', 'experiment'):
+        reason = 'experiment' if mode == 'experiment' else (payload.get('reason') or 'no_operation')
+        after = store.mutate('check', {'id': cid, 'reason': reason}, rev)
+        return {'ok': True, 'action': 'check', 'container_id': cid, 'revision': after['revision'], 'undo': store.undo_info()}
+
+    active_wells = [k for k, w in (c.get('wells') or {}).items() if member_active(w)]
+    wells = payload.get('wells') or active_wells
+    if not wells:
+        raise ValueError('目标容器内没有在培养的细胞单元')
+    occurred_at = payload.get('occurred_at') or current_time().replace(tzinfo=None).isoformat(timespec='minutes')
+    confirm_checked = bool(payload.get('confirm_checked', True))
+    details = payload.get('details', '')
+
+    if mode == 'topup':
+        act_payload = {
+            'id': cid,
+            'wells': wells,
+            'kind': 'topup',
+            'occurred_at': occurred_at,
+            'details': details or ('' if payload.get('volume_value') else '补液'),
+            'volume_value': str(payload.get('volume_value', '')),
+            'volume_unit': str(payload.get('volume_unit', '')),
+            'confirm_checked': confirm_checked,
+        }
+    elif mode in ('medium_full', 'medium_half', 'medium_change'):
+        ex_kind = 'half' if mode == 'medium_half' or payload.get('exchange_kind') == 'half' else 'full'
+        act_payload = {
+            'id': cid,
+            'wells': wells,
+            'kind': 'medium_change',
+            'exchange_kind': ex_kind,
+            'occurred_at': occurred_at,
+            'details': details,
+            'confirm_checked': confirm_checked,
+        }
+        if 'medium_patch' in payload:
+            act_payload['medium_patch'] = payload['medium_patch']
+    else:
+        raise ValueError('mode 须为 check、topup、medium_full 或 medium_half')
+
+    after = store.mutate('activity', act_payload, rev)
+    return {'ok': True, 'action': mode, 'container_id': cid, 'wells': wells, 'revision': after['revision'], 'undo': store.undo_info()}
+
+
+def v1_action_cryo_store(store, payload):
+    rev = _resolve_revision(store, payload)
+    clean = dict(payload)
+    clean.pop('revision', None)
+    if not clean.get('at'):
+        clean['at'] = current_time().replace(tzinfo=None).isoformat(timespec='minutes')
+    after = store.mutate('cryo_stock_create', clean, rev)
+    lot = after['frozen_batches'][-1]
+    return {
+        'ok': True,
+        'batch_id': lot['id'],
+        'name': lot['name'],
+        'sample_category': lot.get('sample_category', 'cell'),
+        'special_treatments': lot.get('special_treatments', []),
+        'resistance_tags': lot.get('resistance_tags', []),
+        'location': lot.get('location', ''),
+        'revision': after['revision'],
+        'undo': store.undo_info(),
+    }
+
+
+def v1_action_cryo_withdraw(store, payload):
+    rev = _resolve_revision(store, payload)
+    lot_id = payload.get('lot_id')
+    if not lot_id:
+        raise ValueError('请提供 lot_id')
+    state = store.state()
+    lot = next((b for b in state.get('frozen_batches', []) if b['id'] == lot_id), None)
+    if not lot:
+        raise ValueError('未找到指定的冻存批次')
+    risk = contamination_risk_map(state).get(lot_id, {'level': 'none', 'hits': 0, 'events': []})
+    if risk['level'] == 'red' and payload.get('ack_risk') is not True:
+        raise ValueError(
+            f'该批次处于污染高危红标状态（关联 {risk["hits"]} 次污染），AI 不能自动放行；'
+            '请先向用户完整播报污染风险，获明确同意后再传 ack_risk=true 执行。'
+        )
+    clean = dict(payload)
+    clean.pop('revision', None)
+    clean.pop('ack_risk', None)
+    if not clean.get('at'):
+        clean['at'] = current_time().replace(tzinfo=None).isoformat(timespec='minutes')
+    clean.setdefault('mode', 'take')
+    after = store.mutate('cryo_withdraw_vials', clean, rev)
+    w = after['frozen_withdrawals'][-1]
+    return {
+        'ok': True,
+        'withdrawal_id': w['id'],
+        'lot_id': lot_id,
+        'mode': clean['mode'],
+        'vials': w['vials'],
+        'contamination_warning': risk if risk['level'] != 'none' else None,
+        'revision': after['revision'],
+        'undo': store.undo_info(),
+    }
+
+
+def v1_action_record_save(store, payload):
+    rev = _resolve_revision(store, payload)
+    clean = dict(payload)
+    clean.pop('revision', None)
+    clean.setdefault('status', 'draft')
+    clean.setdefault('record_date', current_time().date().isoformat())
+    after = store.mutate('lab_record_save', clean, rev)
+    saved = (next((r for r in after['lab_records'] if r['id'] == clean.get('id')), None)
+             if clean.get('id') else after['lab_records'][-1])
+    return {
+        'ok': True,
+        'record_id': saved['id'],
+        'title': saved.get('title', ''),
+        'type': saved.get('type', ''),
+        'variant': saved.get('variant', ''),
+        'status': saved.get('status', ''),
+        'version': saved.get('version', 1),
+        'revision': after['revision'],
+        'undo': store.undo_info(),
+    }
+
+
+def v1_action_record_export_word(store, payload):
+    rec_id = payload.get('record_id')
+    if not rec_id:
+        raise ValueError('请提供 record_id')
+    rec = store.get_lab_record(rec_id)
+    tpl = word_templates.resolve_active_template(store.directory, payload.get('template_id'))
+    blob = make_word(rec, load_schema(), payload.get('format'), template=tpl)
+    ed = edition_meta(rec, blob)
+    exports_dir = Path(store.directory).resolve() / 'exports'
+    exports_dir.mkdir(parents=True, exist_ok=True)
+    safe_title = re.sub(r'[\\/:*?"<>|\s]+', '_', (rec.get('title') or rec['id']).strip()).strip('_')[:60] or rec['id']
+    stamp = current_time().strftime('%Y%m%d-%H%M%S')
+    out_file = exports_dir / f'{rec["id"]}_{safe_title}_{stamp}.docx'
+    out_file.write_bytes(blob)
+    if payload.get('record_edition', True):
+        store.mutate('word_issue', {'edition': ed}, _resolve_revision(store, payload))
+    return {
+        'ok': True,
+        'record_id': rec['id'],
+        'template_id': tpl['id'],
+        'template_name': tpl['name'],
+        'file_path': str(out_file),
+        'size_bytes': len(blob),
+        'edition': ed,
+    }
+
+
+def v1_action_undo(store, payload):
+    info = store.undo_info()
+    if not info or not info.get('event_id'):
+        raise ValueError('当前没有可撤销的操作')
+    rev = _resolve_revision(store, payload)
+    after = store.mutate('undo', {'target_event_id': info['event_id']}, rev)
+    return {
+        'ok': True,
+        'undone_event_id': info['event_id'],
+        'undone_action': info.get('action', ''),
+        'revision': after['revision'],
+    }

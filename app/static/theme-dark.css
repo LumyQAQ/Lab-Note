@@ -474,3 +474,5 @@
 :root[data-theme="dark"] .cryo-alert-box.is-m80-warning { background: #3d1f14; border-color: #c95826; color: #f7b092; }
 :root[data-theme="dark"] .cryo-linkage-fields { background: #162228; border-color: #2f4b57; }
 :root[data-theme="dark"] .cryo-cross-panel .cryo-related-tier { background: #16242b; border-color: #2b4857; }
+
+:root[data-theme="dark"] .mcp-config-pre { background: #141d19; border-color: #2c3d35; color: #d6e8dc; }

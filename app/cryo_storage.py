@@ -53,6 +53,31 @@ def box_slot_keys(rows, cols, numbering='alpha'):
     return [f'{chr(65 + r)}{c + 1}' for r in range(rows) for c in range(cols)]
 
 
+_GENETIC_MOD_EN_RE = re.compile(
+    r'(?<![a-z0-9])(ko|ki|kd|oe|car|tcr|crispr|cas9|shrna|sirna|sgrna|luc|luci|luciferase|'
+    r'gfp|egfp|zsgreen|mcherry|rfp|yfp|bfp|tdtomato|halotag|lentivirus|lenti|aav|ev|'
+    r'empty\s+vector|mock|scramble)(?![a-z0-9])|(?:[-+]/[-+])',
+    re.IGNORECASE,
+)
+_GENETIC_MOD_ZH_KEYWORDS = (
+    '敲除', '敲入', '敲低', '过表达', '稳转', '转导', '慢病毒', '逆转录病毒',
+    '病毒感染', '转染', '基因编辑', '定点整合', '荧光素酶', '荧光标记', '空载',
+)
+
+
+def has_genetic_modification(treatments, resistance_tags=None):
+    """Return True if any resistance tag or genetic-editing / exogenous-gene treatment is present."""
+    if any(str(t or '').strip() for t in (resistance_tags or [])):
+        return True
+    for raw in (treatments or []):
+        s = str(raw or '').strip()
+        if not s or s.casefold() in ('wt', '无特殊处理'):
+            continue
+        if _GENETIC_MOD_EN_RE.search(s) or any(kw in s for kw in _GENETIC_MOD_ZH_KEYWORDS):
+            return True
+    return False
+
+
 def normalize_tags(value, label, limit):
     if value is None or value == '':
         return []
@@ -147,9 +172,12 @@ def normalize_optional_fields(payload, *, existing=None):
     cell_kind = text(payload['cell_kind'], '细胞类型', 80) if 'cell_kind' in payload else (base.get('cell_kind') or '')
     resistance_tags = (normalize_tags(payload['resistance_tags'], '抗性标签', 60)
                        if 'resistance_tags' in payload else list(base.get('resistance_tags') or []))
-    special_treatments = (normalize_tags(payload['special_treatments'], '特殊处理标签', 80)
-                          if 'special_treatments' in payload
-                          else list(base.get('special_treatments') or []))
+    if 'special_treatments' in payload:
+        special_treatments = normalize_tags(payload['special_treatments'], '特殊处理标签', 80)
+    else:
+        special_treatments = list(base.get('special_treatments') or [])
+    if ('special_treatments' in payload or 'resistance_tags' in payload) and has_genetic_modification(special_treatments, resistance_tags):
+        special_treatments = [item for item in special_treatments if item.casefold() != 'wt']
     subclone = text(payload['subclone'], '亚克隆 / 克隆号', 60) if 'subclone' in payload else (base.get('subclone') or '')
     passage = text(payload['passage'], '细胞代次', 60) if 'passage' in payload else (base.get('passage') or '')
     donor = text(payload['donor'], '细胞供者来源', 200) if 'donor' in payload else (base.get('donor') or '')
