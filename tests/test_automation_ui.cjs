@@ -18,7 +18,7 @@ test('archive settings persist independently and automatic update notices can be
   browser=await chromium.launch({headless:true,executablePath:process.env.LAB_NOTE_BROWSER_EXECUTABLE,args:['--no-proxy-server']});
   const page=await browser.newPage({viewport:{width:1280,height:1000}});page.setDefaultTimeout(10000);
   const errors=[];page.on('pageerror',e=>errors.push(e.message));let checks=0, updateAvailable=false;
-  const update={status:'ok',has_update:true,current_version:'1.8.1-beta.1',latest_version:'1.8.9-beta.1',notes:'Synthetic update',checked_at:'2026-12-01T01:00:00+00:00',release_url:'https://github.com/LumyQAQ/Lab-Note/releases/tag/v1.8.9-beta.1',download_url:'https://lumyqaq.github.io/Lab-Note/'};
+  const update={status:'ok',has_update:true,current_version:fs.readFileSync(path.join(cwd,'VERSION'),'utf8').trim(),latest_version:'1.8.9-beta.1',notes:'Synthetic update',checked_at:'2026-12-01T01:00:00+00:00',release_url:'https://github.com/LumyQAQ/Lab-Note/releases/tag/v1.8.9-beta.1',download_url:'https://lumyqaq.github.io/Lab-Note/'};
   await page.route('**/api/update-check*',r=>{checks++;return r.fulfill({json:{...update,has_update:updateAvailable}})});
   await page.goto(url);await page.locator('#home-create').waitFor();await page.locator('[data-view=backup]').click();
   await page.evaluate(()=>runUpdateCheck(false));
@@ -29,6 +29,7 @@ test('archive settings persist independently and automatic update notices can be
   assert.equal(await page.locator('#archive-time').inputValue(),'22:00');
   await page.locator('#archive-time').fill('21:15');await page.locator('#archive-enabled').uncheck();await page.locator('#automatic-update-enabled').uncheck();await page.locator('#save-automation').click();
   await page.locator('#automation-feedback[data-state=success]').waitFor();
+  assert.match(await page.locator('#automation-feedback').textContent(),/均已暂停/);
   const stored=await(await fetch(url+'/api/automation')).json();assert.equal(stored.settings.archive_enabled,false);assert.equal(stored.settings.update_check_enabled,false);assert.equal(stored.settings.archive_time,'21:15');
   await page.reload();await page.locator('#home-create').waitFor();const previous=checks;await page.waitForTimeout(1800);assert.equal(checks,previous);
   await page.locator('[data-view=backup]').click();assert.equal(await page.locator('#archive-time').inputValue(),'21:15');
@@ -43,6 +44,18 @@ test('archive settings persist independently and automatic update notices can be
   await page.locator('#automatic-update-enabled').check();await page.locator('#save-automation').click();await page.locator('#automation-feedback[data-state=success]').waitFor();await page.locator('#update-prompt[open]').waitFor();
   await page.locator('#update-prompt-later').click();assert.ok(await page.locator('#update-banner').isHidden());assert.ok(await page.locator('#update-indicator').isVisible());
   await page.locator('#update-indicator').click();await page.locator('#update-prompt[open]').waitFor();await page.locator('#update-prompt-later').click();
+  // Same-day scheduled recheck (same Beijing date) must not re-open dismissed notice; offline must not wipe known ok update.
+  const sameDay={settings:{...stored.settings,update_check_enabled:true},last_update_check:{...update,checked_at:'2026-12-01T14:00:00+00:00'}};
+  await page.route('**/api/automation',r=>r.request().method()==='GET'?r.fulfill({json:sameDay}):r.continue());
+  await page.evaluate(()=>pollAutomationStatus());
+  assert.ok(await page.locator('#update-banner').isHidden(),'same-day recheck must respect dismissal');
+  assert.ok(await page.locator('#update-indicator').isVisible());
+  const offlineLater={settings:{...stored.settings,update_check_enabled:true},last_update_check:{status:'offline',has_update:false,current_version:update.current_version,checked_at:'2026-12-01T15:00:00+00:00'}};
+  await page.unroute('**/api/automation');
+  await page.route('**/api/automation',r=>r.request().method()==='GET'?r.fulfill({json:offlineLater}):r.continue());
+  await page.evaluate(()=>pollAutomationStatus());
+  assert.ok(await page.locator('#update-indicator').isVisible(),'offline scheduled check must not wipe known update');
+  await page.unroute('**/api/automation');
   const scheduled={settings:{...stored.settings,update_check_enabled:true},last_update_check:{...update,checked_at:'2026-12-02T14:00:00+00:00'}};
   await page.route('**/api/automation',r=>r.request().method()==='GET'?r.fulfill({json:scheduled}):r.continue());
   await page.locator('#archive-time').fill('19:45');await page.evaluate(()=>pollAutomationStatus());

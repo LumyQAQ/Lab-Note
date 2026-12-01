@@ -33,7 +33,12 @@ window.mountAutomationSettings = function (host, options) {
       const result=await options.api('/api/automation',values());
       saved=JSON.stringify({archive_enabled:result.settings.archive_enabled,archive_time:result.settings.archive_time,update_check_enabled:result.settings.update_check_enabled});
       fill(result.settings);options.onDirty(false);options.onSaved(result);
-      feedback.textContent='已保存，将按北京时间 '+result.settings.archive_time+' 执行已开启的任务。';feedback.dataset.state='success';
+      const {archive_enabled:archOn, update_check_enabled:updOn, archive_time:runAt} = result.settings;
+      if (!archOn && !updOn) feedback.textContent='已保存，自动留档与自动检查更新均已暂停。';
+      else if (archOn && !updOn) feedback.textContent='已保存，将按北京时间 '+runAt+' 自动留档（自动检查更新已关闭）。';
+      else if (!archOn && updOn) feedback.textContent='已保存，将按北京时间 '+runAt+' 自动检查更新（自动留档已关闭）。';
+      else feedback.textContent='已保存，将按北京时间 '+runAt+' 执行已开启的任务。';
+      feedback.dataset.state='success';
     } catch(error) {feedback.textContent=error.message||'保存失败，请重试。';feedback.dataset.state='error';}
     finally {saving=false;button.disabled=false;archive.disabled=false;updates.disabled=false;time.disabled=false;options.onSaving(false);}
   };

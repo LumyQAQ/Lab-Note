@@ -3,13 +3,118 @@
 use fs2::FileExt;
 use serde::Deserialize;
 use serde_json::{json, Value};
-use std::{env, fs, io::{BufRead, BufReader, Read}, path::{Path, PathBuf}, process::{Child, Command, Stdio}, sync::{atomic::{AtomicBool, AtomicUsize, Ordering}, mpsc, Mutex}, thread, time::{Duration, Instant}};
+use std::{env, fs, io::{BufRead, BufReader, Read, Seek, SeekFrom, Write}, path::{Path, PathBuf}, process::{Child, Command, Stdio}, sync::{atomic::{AtomicBool, AtomicUsize, Ordering}, mpsc, Arc, Mutex, MutexGuard}, thread, time::{Duration, Instant}};
 use tauri::{Manager, RunEvent, menu::{Menu, MenuItem}, tray::TrayIconBuilder};
 use tauri_plugin_clipboard_manager::ClipboardExt;
 use tauri_plugin_dialog::DialogExt;
 use tauri_plugin_opener::OpenerExt;
 
 type Result<T> = std::result::Result<T, String>;
+
+const SIDECAR_LOG_NAME: &str = "desktop-sidecar.log";
+const MAX_STDERR_TAIL_BYTES: usize = 16 * 1024;
+const MAX_SIDECAR_LOG_BYTES: usize = 256 * 1024;
+const TRAY_HINT_MARKER: &str = ".desktop-tray-notified";
+
+fn lock_or_recover<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
+    mutex.lock().unwrap_or_else(|e| e.into_inner())
+}
+
+fn append_bounded_tail(tail: &mut Vec<u8>, chunk: &[u8]) {
+    if chunk.len() >= MAX_STDERR_TAIL_BYTES {
+        tail.clear();
+        tail.extend_from_slice(&chunk[chunk.len() - MAX_STDERR_TAIL_BYTES..]);
+        return;
+    }
+    let overflow = (tail.len() + chunk.len()).saturating_sub(MAX_STDERR_TAIL_BYTES);
+    if overflow > 0 {
+        tail.drain(..overflow);
+    }
+    tail.extend_from_slice(chunk);
+}
+
+fn format_stderr_hint(tail: &[u8]) -> String {
+    let text = String::from_utf8_lossy(tail);
+    let last = text.lines().rev().map(str::trim).find(|line| !line.is_empty());
+    match last {
+        Some(line) => {
+            let mut preview: String = line.chars().take(240).collect();
+            if line.chars().count() > 240 {
+                preview.push('…');
+            }
+            format!("（最后报错：{preview}；详见数据目录 {SIDECAR_LOG_NAME}）")
+        }
+        None => String::new(),
+    }
+}
+
+fn should_notify_tray_hide(data_dir: &Path) -> bool {
+    fs::OpenOptions::new().write(true).create_new(true).open(data_dir.join(TRAY_HINT_MARKER)).is_ok()
+}
+
+fn append_bounded_log(file: &mut fs::File, chunk: &[u8]) -> std::io::Result<()> {
+    let chunk = &chunk[chunk.len().saturating_sub(MAX_SIDECAR_LOG_BYTES)..];
+    let length = file.metadata()?.len();
+    if length.saturating_add(chunk.len() as u64) > MAX_SIDECAR_LOG_BYTES as u64 {
+        // Keep recent context and make room for continued output after the cap.
+        let keep = (MAX_SIDECAR_LOG_BYTES / 2).min(MAX_SIDECAR_LOG_BYTES - chunk.len());
+        let keep = length.min(keep as u64) as usize;
+        file.seek(SeekFrom::End(-(keep as i64)))?;
+        let mut recent = vec![0; keep];
+        file.read_exact(&mut recent)?;
+        file.set_len(0)?;
+        file.seek(SeekFrom::Start(0))?;
+        file.write_all(&recent)?;
+    }
+    file.seek(SeekFrom::End(0))?;
+    file.write_all(chunk)
+}
+
+struct StderrCollector {
+    tail: Arc<Mutex<Vec<u8>>>,
+    finished: mpsc::Receiver<()>,
+}
+
+impl StderrCollector {
+    fn hint(&self) -> String {
+        // Stdout can close before the stderr worker has drained the final error.
+        // Bound the wait because a timed-out backend may still hold stderr open.
+        let _ = self.finished.recv_timeout(Duration::from_millis(500));
+        format_stderr_hint(&lock_or_recover(&self.tail))
+    }
+}
+
+fn spawn_stderr_collector<R: Read + Send + 'static>(mut reader: R, log_path: PathBuf) -> StderrCollector {
+    let tail = Arc::new(Mutex::new(Vec::new()));
+    let worker_tail = Arc::clone(&tail);
+    let (finished_sender, finished) = mpsc::channel();
+    thread::spawn(move || {
+        let mut log_file = fs::OpenOptions::new().create(true).read(true).write(true).truncate(false)
+            .open(&log_path).ok().and_then(|mut file| {
+                append_bounded_log(&mut file, &[]).ok()?;
+                Some(file)
+            });
+        let mut buf = [0u8; 4096];
+        loop {
+            match reader.read(&mut buf) {
+                Ok(0) => break,
+                Err(e) if e.kind() == std::io::ErrorKind::Interrupted => continue,
+                Err(_) => break,
+                Ok(n) => {
+                    append_bounded_tail(&mut lock_or_recover(&worker_tail), &buf[..n]);
+                    if let Some(file) = log_file.as_mut() {
+                        if append_bounded_log(file, &buf[..n]).is_err() {
+                            log_file = None;
+                        }
+                    }
+                }
+            }
+        }
+        drop(log_file);
+        let _ = finished_sender.send(());
+    });
+    StderrCollector { tail, finished }
+}
 
 struct OwnedChild { child: Child }
 struct Shutdown { forced: bool, reaped: bool }
@@ -47,6 +152,7 @@ struct State {
     child: Mutex<Option<OwnedChild>>,
     stopped: AtomicBool,
     page_loaded: AtomicBool,
+    tray_hint_shown: AtomicBool,
     allowed_origin: Mutex<Option<url::Origin>>,
     data_dir: PathBuf,
     smoke: bool,
@@ -56,12 +162,12 @@ struct State {
 impl State {
     fn shutdown(&self) {
         self.stopped.store(true, Ordering::SeqCst);
-        if let Some(mut child) = self.child.lock().unwrap_or_else(|e| e.into_inner()).take() {
+        if let Some(mut child) = lock_or_recover(&self.child).take() {
             let pid = child.child.id();
             let outcome = child.shutdown();
             // A forced exit cannot run Python's finally block. Clean up only this reaped child's metadata.
             cleanup_owned_metadata(&self.data_dir, pid, outcome.reaped);
-            let mut report = self.smoke_result.lock().unwrap();
+            let mut report = lock_or_recover(&self.smoke_result);
             report["forced"] = json!(outcome.forced);
             report["reaped"] = json!(outcome.reaped);
             let runtime_removed = !self.data_dir.join("runtime.json").exists();
@@ -160,7 +266,7 @@ fn runtime(dir: &Path, pid: u32) -> Result<Runtime> {
 }
 fn api(app: &tauri::AppHandle, endpoint: &str) -> Result<Value> {
     let state = app.state::<State>();
-    let pid = state.child.lock().unwrap().as_ref().map(|p| p.child.id()).ok_or("工作台服务尚未就绪")?;
+    let pid = lock_or_recover(&state.child).as_ref().map(|p| p.child.id()).ok_or("工作台服务尚未就绪")?;
     let info = runtime(&state.data_dir, pid)?;
     http()?.get(format!("{}{endpoint}", info.url.trim_end_matches('/'))).header("X-Lab-Token", info.token)
         .send().and_then(|r| r.error_for_status()).and_then(|r| r.json()).map_err(|e| e.to_string())
@@ -194,13 +300,14 @@ fn start_backend(app: &tauri::AppHandle, resources: &Path) -> Result<url::Url> {
     { use std::os::windows::process::CommandExt; command.creation_flags(0x0800_0000); }
     let (sender, receiver) = mpsc::channel();
     let pid;
+    let stderr_tail;
     {
         // The mutex closes the spawn/quit race: exit cannot miss a newly owned process.
-        let mut slot = state.child.lock().unwrap();
+        let mut slot = lock_or_recover(&state.child);
         if state.stopped.load(Ordering::SeqCst) { return Err("启动已取消".into()); }
         let mut child = command.spawn().map_err(|e| format!("无法启动内置服务：{e}"))?;
         pid = child.id();
-        if let Some(stderr) = child.stderr.take() { thread::spawn(move || { let _ = std::io::copy(&mut BufReader::new(stderr), &mut std::io::sink()); }); }
+        stderr_tail = child.stderr.take().map(|stderr| spawn_stderr_collector(stderr, state.data_dir.join(SIDECAR_LOG_NAME)));
         if let Some(stdout) = child.stdout.take() {
             thread::spawn(move || {
                 let mut reader = BufReader::new(stdout);
@@ -216,8 +323,11 @@ fn start_backend(app: &tauri::AppHandle, resources: &Path) -> Result<url::Url> {
         }
         *slot = Some(OwnedChild { child });
     }
-    state.smoke_result.lock().unwrap()["backend_pid"] = json!(pid);
+    lock_or_recover(&state.smoke_result)["backend_pid"] = json!(pid);
     let deadline = Instant::now() + Duration::from_secs(20);
+    let stderr_hint = || -> String {
+        stderr_tail.as_ref().map(StderrCollector::hint).unwrap_or_default()
+    };
     loop {
         if state.stopped.load(Ordering::SeqCst) { return Err("启动已取消".into()); }
         match receiver.recv_timeout(Duration::from_millis(100)) {
@@ -229,8 +339,8 @@ fn start_backend(app: &tauri::AppHandle, resources: &Path) -> Result<url::Url> {
                 fs::write(state.data_dir.join("server.json"), serde_json::to_vec(&json!({"pid": pid, "port": ready.port})).unwrap()).map_err(|e| e.to_string())?;
                 return Ok(url);
             }
-            Err(mpsc::RecvTimeoutError::Disconnected) => return Err("本机服务在就绪前退出，请重新安装或检查数据目录权限。".into()),
-            Err(_) if Instant::now() >= deadline => return Err("本机服务未在 20 秒内就绪。".into()),
+            Err(mpsc::RecvTimeoutError::Disconnected) => return Err(format!("本机服务在就绪前退出，请重新安装或检查数据目录权限。{}", stderr_hint())),
+            Err(_) if Instant::now() >= deadline => return Err(format!("本机服务未在 20 秒内就绪。{}", stderr_hint())),
             Err(_) => {}
         }
     }
@@ -258,11 +368,18 @@ fn main() {
     let app = tauri::Builder::default()
         .plugin(tauri_plugin_single_instance::init(|app, _, _| { focus(app); if let Some(state) = app.try_state::<State>() { state.second_instances.fetch_add(1, Ordering::SeqCst); } }))
         .plugin(tauri_plugin_clipboard_manager::init()).plugin(tauri_plugin_dialog::init()).plugin(tauri_plugin_opener::init())
-        .manage(State { child: Mutex::new(None), stopped: AtomicBool::new(false), page_loaded: AtomicBool::new(false), allowed_origin: Mutex::new(None), data_dir, smoke, smoke_result: Mutex::new(json!({"ok": false})), second_instances: AtomicUsize::new(0) })
+        .manage(State { child: Mutex::new(None), stopped: AtomicBool::new(false), page_loaded: AtomicBool::new(false), tray_hint_shown: AtomicBool::new(false), allowed_origin: Mutex::new(None), data_dir, smoke, smoke_result: Mutex::new(json!({"ok": false})), second_instances: AtomicUsize::new(0) })
         .on_window_event(|window, event| {
             if let tauri::WindowEvent::CloseRequested { api, .. } = event {
                 api.prevent_close();
                 let _ = window.hide();
+                let state = window.state::<State>();
+                if !state.smoke && !state.tray_hint_shown.swap(true, Ordering::SeqCst) && should_notify_tray_hide(&state.data_dir) {
+                    window.app_handle().dialog()
+                        .message("Lab Note 已隐藏到系统托盘继续后台运行（用于自动留档与更新检查）。点击托盘图标可重新打开窗口或彻底退出。")
+                        .title("Lab Note")
+                        .show(|_| {});
+                }
             }
         })
         .on_page_load(|webview, payload| {
@@ -276,7 +393,7 @@ fn main() {
             tauri::WebviewWindowBuilder::from_config(app, &app.config().app.windows[0])?
                 .on_navigation(move |url| {
                     let state = nav_app.state::<State>();
-                    let allowed = state.allowed_origin.lock().unwrap();
+                    let allowed = lock_or_recover(&state.allowed_origin);
                     let shell = allowed.is_none() && ((url.scheme() == "tauri" && url.host_str() == Some("localhost"))
                         || (matches!(url.scheme(), "http" | "https") && url.host_str() == Some("tauri.localhost")));
                     let own_backend = allowed.as_ref().is_some_and(|origin| url.origin() == *origin && url.username().is_empty() && url.password().is_none());
@@ -298,13 +415,13 @@ fn main() {
             let icon = app.default_window_icon().ok_or("安装包缺少托盘图标")?.clone();
             TrayIconBuilder::with_id("lab-note").icon(icon).menu(&menu).tooltip("Lab Note · 实验笔记")
                 .on_menu_event(|app, event| { if let Err(e) = tray_action(app, event.id().as_ref()) { error(app, &e); } }).build(app)?;
-            app.state::<State>().smoke_result.lock().unwrap()["tray_created"] = json!(true);
+            lock_or_recover(&app.state::<State>().smoke_result)["tray_created"] = json!(true);
             let resources = app.path().resource_dir()?;
             let handle = app.handle().clone();
             thread::spawn(move || {
                 let result = start_backend(&handle, &resources).and_then(|url| {
                     let window = handle.get_webview_window("main").ok_or("工作台窗口已关闭")?;
-                    *handle.state::<State>().allowed_origin.lock().unwrap() = Some(url.origin());
+                    *lock_or_recover(&handle.state::<State>().allowed_origin) = Some(url.origin());
                     window.navigate(url).map_err(|e| e.to_string())?;
                     if handle.state::<State>().smoke {
                         let backup = api(&handle, "/api/backup-dir")?;
@@ -316,7 +433,7 @@ fn main() {
                             thread::sleep(Duration::from_millis(50));
                         }
                         if !state.page_loaded.load(Ordering::SeqCst) { return Err("WebView 页面未完成加载".into()); }
-                        let mut report = state.smoke_result.lock().unwrap();
+                        let mut report = lock_or_recover(&state.smoke_result);
                         report["webview_loaded"] = json!(true);
                         report["ok"] = json!(true);
                         drop(report);
@@ -328,7 +445,7 @@ fn main() {
                 });
                 if let Err(e) = result {
                     let state = handle.state::<State>();
-                    state.smoke_result.lock().unwrap()["error"] = json!(e);
+                    lock_or_recover(&state.smoke_result)["error"] = json!(e);
                     state.shutdown();
                     error(&handle, &e);
                     if state.smoke { handle.exit(1); }
@@ -343,7 +460,7 @@ fn main() {
             let state = app.state::<State>();
             state.shutdown();
             if state.smoke {
-                let mut result = state.smoke_result.lock().unwrap();
+                let mut result = lock_or_recover(&state.smoke_result);
                 result["second_instances"] = json!(state.second_instances.load(Ordering::SeqCst));
                 let _ = fs::write(state.data_dir.join("desktop-smoke.json"), serde_json::to_vec_pretty(&*result).unwrap());
             }

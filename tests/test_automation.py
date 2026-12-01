@@ -248,6 +248,29 @@ class AutomationTests(unittest.TestCase):
         scheduler.start(); scheduler.stop()
         self.assertFalse(scheduler.thread.is_alive())
 
+    def test_corrupt_state_cache_recovers_without_blocking_status(self):
+        (self.store.directory / 'automation_state.json').write_text('{corrupt')
+        with self.assertLogs('automation', level='WARNING'):
+            status = self.config().status()
+        self.assertIsNone(status['last_update_check'])
+        self.assertEqual(status['settings']['archive_time'], '22:00')
+
+    def test_repeated_archive_failures_back_off_after_second_attempt_and_reset(self):
+        self.used()
+        self.config().save(settings(update_check_enabled=False))
+        scheduler = self.scheduler(lambda **kwargs: {'status': 'ok'})
+        with patch.object(self.store, 'backup', side_effect=OSError('disk offline')) as mocked_backup:
+            with self.assertLogs('automation', level='WARNING'):
+                scheduler.tick(at('2026-06-05T22:00'))
+                scheduler.tick(at('2026-06-05T22:01'))
+                scheduler.tick(at('2026-06-05T22:02'))  # 3rd failure triggers 120s backoff
+                scheduler.tick(at('2026-06-05T22:03'))  # skipped during backoff window
+            self.assertEqual(mocked_backup.call_count, 3)
+        # After backoff expires (22:05 > 22:02 + 2m) and disk returns, archive succeeds and resets backoff.
+        scheduler.tick(at('2026-06-05T22:05'))
+        self.assertEqual(len(self.store.snapshots()), 1)
+        self.assertEqual(scheduler._archive_failures, 0)
+
 
 class AutomationHTTPTests(unittest.TestCase):
     def setUp(self):

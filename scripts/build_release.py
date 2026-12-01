@@ -1,5 +1,8 @@
 """Build the shareable application archive from reviewed, explicit paths."""
-from pathlib import Path
+import argparse
+from pathlib import Path, PurePosixPath
+import os
+import tempfile
 import re
 import hashlib
 import zipfile
@@ -114,29 +117,65 @@ tests/test_public_app.py
 """.splitlines()
 
 
+def build(version=None, output_dir=None):
+    """Build a stable portable archive without mutating the checkout VERSION.
+
+    Existing archives are immutable. Use an isolated output directory to rebuild
+    or compare a release candidate; never overwrite a published ZIP or signature.
+    """
+    if version is None:
+        version = (ROOT / 'VERSION').read_text(encoding='ascii').strip()
+    if not isinstance(version, str) or not re.fullmatch(r'(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)', version):
+        raise ValueError('便携正式版必须使用稳定版本号，例如 --version 1.7.2')
+    output = Path(output_dir) if output_dir is not None else ROOT / 'docs/downloads'
+    target = output / f'lab-note-v{version}.zip'
+    if target.exists() or target.is_symlink():
+        raise FileExistsError(f'发布包已存在，拒绝覆盖：{target}；请使用独立 --output-dir')
+    root = ROOT.resolve()
+    sources = []
+    for name in filter(None, FILES):
+        relative = PurePosixPath(name)
+        source = ROOT / name
+        if (relative.is_absolute() or '..' in relative.parts or
+                source.is_symlink() or not source.is_file() or root not in source.resolve().parents or
+                any(parent.is_symlink() for parent in source.parents if ROOT in parent.parents)):
+            raise ValueError(f'发布清单中有无效文件 {name}')
+        sources.append((name, source))
+    output.mkdir(parents=True, exist_ok=True)
+    with tempfile.NamedTemporaryFile(prefix=f'.{target.stem}-', suffix='.tmp', dir=output, delete=False) as handle:
+        pending = Path(handle.name)
+    try:
+        with zipfile.ZipFile(pending, 'w', compression=zipfile.ZIP_DEFLATED) as archive:
+            for name, source in sources:
+                content = (version + '\n').encode('ascii') if name == 'VERSION' else source.read_bytes()
+                if name == 'README.md':
+                    content = re.sub(rb'<!-- repository-only:start -->.*?<!-- repository-only:end -->',
+                                     b'', content, flags=re.S)
+                info = zipfile.ZipInfo('Lab-Note/' + name, (2026, 1, 1, 0, 0, 0))
+                info.create_system = 3
+                info.external_attr = (0o100755 if name.endswith('.command') else 0o100644) << 16
+                archive.writestr(info, content, compress_type=zipfile.ZIP_DEFLATED)
+        digest = hashlib.sha256(pending.read_bytes()).hexdigest()
+        # A same-filesystem hard link publishes atomically and refuses a racing
+        # writer's existing target, unlike replace().
+        os.link(pending, target)
+        with (output / 'SHA256SUMS.txt').open('a', encoding='ascii') as sums:
+            sums.write(f'{digest}  {target.name}\n')
+    finally:
+        pending.unlink(missing_ok=True)
+    print(target.name, target.stat().st_size, 'bytes', digest)
+    return target
+
+
 def main():
-    target = ROOT / 'docs/downloads/lab-note-v1.7.1.zip'
-    target.parent.mkdir(parents=True, exist_ok=True)
-    pending = target.with_suffix('.tmp')
-    with zipfile.ZipFile(pending, 'w', compression=zipfile.ZIP_DEFLATED) as archive:
-        for name in filter(None, FILES):
-            source = ROOT / name
-            if source.is_symlink() or not source.is_file() or ROOT not in source.resolve().parents:
-                raise ValueError(f'发布清单中有无效文件 {name}')
-            content = source.read_bytes()
-            if name == 'README.md':
-                content = re.sub(rb'<!-- repository-only:start -->.*?<!-- repository-only:end -->',
-                                 b'', content, flags=re.S)
-            info = zipfile.ZipInfo('Lab-Note/'+name, (2026, 1, 1, 0, 0, 0))
-            info.create_system = 3
-            info.external_attr = (0o100755 if name.endswith('.command') else 0o100644) << 16
-            archive.writestr(info, content, compress_type=zipfile.ZIP_DEFLATED)
-    digest = hashlib.sha256(pending.read_bytes()).hexdigest()
-    if target.exists() and hashlib.sha256(target.read_bytes()).hexdigest() != digest:
-        target.with_suffix('.zip.sig').unlink(missing_ok=True)
-    pending.replace(target)
-    (target.parent/'SHA256SUMS.txt').write_text(f'{digest}  {target.name}\n')
-    print(target.name, target.stat().st_size, 'bytes')
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('--version', help='稳定便携版版本号；默认读取根目录 VERSION，拒绝 Beta/preview')
+    parser.add_argument('--output-dir', type=Path, help='输出目录，默认 docs/downloads；已有 ZIP 不会覆盖')
+    args = parser.parse_args()
+    try:
+        build(args.version, args.output_dir)
+    except (ValueError, FileExistsError) as error:
+        parser.error(str(error))
 
 
 if __name__ == '__main__':

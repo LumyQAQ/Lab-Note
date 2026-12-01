@@ -41,3 +41,10 @@ Windows 共享或证书代码变更时，先在待发布提交的验证分支运
 
 
 完整备份导入相关版本还须运行 `tests/test_backup_import.py` 与 `tests/test_backup_import_ui.cjs`。双端安装后报告必须包含 `backup_import: true`，验证已安装资源的内嵌 Python 能从真实导出的完整 ZIP 预览并恢复记录，同时保留导入前备份。校验旧格式、损坏文件、并发修改与失败恢复，始终使用临时合成数据。
+
+
+## 同源双通道版本
+
+主分支的 `VERSION` 对应桌面 Beta。构建 macOS 正式便携包时，显式执行 `python3 scripts/build_release.py --version 1.7.2`；构建器只替换包内 VERSION，不修改源码树版本，也不会覆盖既有发行 ZIP。Windows 便携包保留独立 preview 版本。各发行标签对应同一应用源码提交；包内 VERSION 按桌面 Beta、正式便携版和 Windows 便携预览版分别写入并校验。发布前同时检查正式、预览和 Beta 的更新通道隔离。
+
+自动任务相关发版还须确认安装后报告中的 `automation_settings` 与 `automatic_update_optout` 均为 true；检查备份导入后本机自动任务偏好保持不变。

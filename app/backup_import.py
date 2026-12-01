@@ -27,6 +27,10 @@ TTL = 900
 JOURNAL = '.backup-import-recovery'
 
 
+class ImportUnavailableError(Exception):
+    """Raised when an interrupted import recovery pauses normal backup/import work."""
+
+
 def _sync(path):
     with Path(path).open('r+b') as stream:
         os.fsync(stream.fileno())
@@ -116,7 +120,7 @@ def _json(raw):
     return json.loads(raw, object_pairs_hook=unique, parse_constant=lambda v: (_ for _ in ()).throw(ValueError('无效数值')))
 
 
-def _state(raw):
+def _state(raw, *, schema=None, types=None, fields=None):
     if isinstance(raw, bytes) and raw.startswith(b'ZLIB1:'):
         decoder = zlib.decompressobj()
         raw = decoder.decompress(raw[6:], MAX_STATE_BYTES + 1)
@@ -136,24 +140,27 @@ def _state(raw):
         if (any(not isinstance(key, str) or not key for key in identifiers)
                 or (field != 'word_editions' and len(set(identifiers)) != len(identifiers))):
             raise ValueError('备份记录编号缺失或重复')
-    for record in value.get('lab_records', []):
-        from lab_records import load_schema
-        schema = load_schema()
-        if (any(not isinstance(record.get(key), str) for key in
-                ('id', 'type', 'variant', 'title', 'record_date', 'status', 'created_at', 'updated_at'))
-                or type(record.get('version')) is not int or record['version'] < 1
-                or record['type'] not in schema['modules']
-                or record['variant'] not in schema['modules'][record['type']]['variants']
-                or not isinstance(record.get('data'), dict) or not isinstance(record.get('tables'), dict)
-                or any(not isinstance(record.get(key), list) for key in ('files', 'cell_sources', 'record_refs'))):
-            raise ValueError('备份实验记录字段不完整或类型无效')
+    lab_records = value.get('lab_records', [])
+    if lab_records:
+        if schema is None:
+            from lab_records import load_schema
+            schema = load_schema()
         from datetime import date, datetime
-        date.fromisoformat(record['record_date'])
-        datetime.fromisoformat(record['created_at'])
-        datetime.fromisoformat(record['updated_at'])
-        for rows in record['tables'].values():
-            if not isinstance(rows, list) or any(not isinstance(row, dict) for row in rows):
-                raise ValueError('备份实验记录表格格式无效')
+        for record in lab_records:
+            if (any(not isinstance(record.get(key), str) for key in
+                    ('id', 'type', 'variant', 'title', 'record_date', 'status', 'created_at', 'updated_at'))
+                    or type(record.get('version')) is not int or record['version'] < 1
+                    or record['type'] not in schema['modules']
+                    or record['variant'] not in schema['modules'][record['type']]['variants']
+                    or not isinstance(record.get('data'), dict) or not isinstance(record.get('tables'), dict)
+                    or any(not isinstance(record.get(key), list) for key in ('files', 'cell_sources', 'record_refs'))):
+                raise ValueError('备份实验记录字段不完整或类型无效')
+            date.fromisoformat(record['record_date'])
+            datetime.fromisoformat(record['created_at'])
+            datetime.fromisoformat(record['updated_at'])
+            for rows in record['tables'].values():
+                if not isinstance(rows, list) or any(not isinstance(row, dict) for row in rows):
+                    raise ValueError('备份实验记录表格格式无效')
     for lot in value.get('frozen_batches', []):
         if (any(not isinstance(lot.get(key), str) for key in ('id', 'name', 'at'))
                 or type(lot.get('vials')) is not int or lot['vials'] < 0
@@ -167,19 +174,22 @@ def _state(raw):
     for group in value.get('display_groups', []):
         if not isinstance(group.get('container_ids'), list) or any(not isinstance(key, str) for key in group['container_ids']):
             raise ValueError('备份显示分组字段不完整')
-    ids = set()
-    for container in value['containers']:
-        from store import TYPES
-        if (not isinstance(container.get('id'), str) or container['id'] in ids
-                or container.get('type') not in TYPES or not isinstance(container.get('name'), str)
-                or container.get('status') not in ('active', 'archived')
-                or not isinstance(container.get('wells'), dict)):
-            raise ValueError('备份容器记录不完整')
-        ids.add(container['id'])
-        from store import FIELDS
-        if any(not isinstance(well, dict) or any(not isinstance(well.get(key), str) for key in FIELDS)
-               for well in container['wells'].values()):
-            raise ValueError('备份孔位记录格式无效')
+    if value['containers']:
+        if types is None or fields is None:
+            from store import FIELDS, TYPES
+            types = TYPES if types is None else types
+            fields = FIELDS if fields is None else fields
+        ids = set()
+        for container in value['containers']:
+            if (not isinstance(container.get('id'), str) or container['id'] in ids
+                    or container.get('type') not in types or not isinstance(container.get('name'), str)
+                    or container.get('status') not in ('active', 'archived')
+                    or not isinstance(container.get('wells'), dict)):
+                raise ValueError('备份容器记录不完整')
+            ids.add(container['id'])
+            if any(not isinstance(well, dict) or any(not isinstance(well.get(key), str) for key in fields)
+                   for well in container['wells'].values()):
+                raise ValueError('备份孔位记录格式无效')
     return value
 
 
@@ -189,20 +199,23 @@ def _schema(conn):
 
 
 def _validate_database(directory):
-    from store import Store
+    from lab_records import load_schema
+    from store import FIELDS, TYPES, Store
+    schema = load_schema()
+    state_opts = {'schema': schema, 'types': TYPES, 'fields': FIELDS}
     db = directory / 'culture.sqlite3'
     # Reject user-authored SQL objects before running any application queries.
     with tempfile.TemporaryDirectory() as reference:
         expected = Store(reference)
         with expected.connect() as conn:
-            schema = _schema(conn)
-    legacy = dict(schema)
+            expected_schema = _schema(conn)
+    legacy = dict(expected_schema)
     legacy[('table', 'events')] = legacy[('table', 'events')].replace(',after_revinteger)', ')')
     earliest = {key: value for key, value in legacy.items()
                 if key not in {('table', 'command_requests'), ('index', 'sqlite_autoindex_command_requests_1')}}
     with closing(sqlite3.connect(db.as_uri() + '?mode=ro&immutable=1', uri=True)) as conn:
         conn.execute('PRAGMA trusted_schema=OFF')
-        if _schema(conn) not in (schema, legacy, earliest):
+        if _schema(conn) not in (expected_schema, legacy, earliest):
             raise ValueError('备份数据库结构不兼容或包含未知 SQL 对象，请使用对应版本导出完整备份')
         if conn.execute('PRAGMA integrity_check').fetchall() != [('ok',)]:
             raise ValueError('备份数据库完整性校验失败')
@@ -211,23 +224,23 @@ def _validate_database(directory):
         rows = conn.execute('SELECT id, body FROM current_state').fetchall()
         if len(rows) != 1 or rows[0][0] != 1:
             raise ValueError('备份缺少唯一的当前记录')
-        _state(rows[0][1])
+        _state(rows[0][1], **state_opts)
     staged = Store(directory)  # Only exact known SQL has passed preflight.
     with staged.connect() as conn:
-        if _schema(conn) != schema:
+        if _schema(conn) != expected_schema:
             raise ValueError('备份数据库升级后结构不兼容')
         rows = conn.execute('SELECT id, body FROM current_state').fetchall()
         if len(rows) != 1 or rows[0][0] != 1:
             raise ValueError('备份缺少唯一的当前记录')
-        state = _state(rows[0][1])
+        state = _state(rows[0][1], **state_opts)
         maximum = state['revision']
         for before, after, rev, payload in conn.execute('SELECT before_state,after_state,after_rev,payload FROM events'):
-            first, last = _state(before), _state(after)
+            first, last = _state(before, **state_opts), _state(after, **state_opts)
             if not isinstance(_json(payload), dict) or (rev is not None and rev != last['revision']):
                 raise ValueError('备份操作历史格式无效')
             maximum = max(maximum, first['revision'], last['revision'])
         for (raw,) in conn.execute('SELECT state FROM snapshots'):
-            maximum = max(maximum, _state(raw)['revision'])
+            maximum = max(maximum, _state(raw, **state_opts)['revision'])
         for (raw,) in conn.execute('SELECT body FROM transfers'):
             if not isinstance(_json(raw), dict):
                 raise ValueError('备份流转记录格式无效')
@@ -295,50 +308,57 @@ class BackupImporter:
 
     def preview(self, blob):
         import word_templates as wt
-        with self.store.lock, wt._registry_lock:
+        with self.store.lock:
+            if self.store._import_unavailable:
+                raise ImportUnavailableError('导入恢复尚未完成，已暂停读写')
             self._clear()  # One bounded staging slot, invalidated on every new selection.
-            if not isinstance(blob, bytes) or not 0 < len(blob) <= MAX_ARCHIVE_BYTES:
-                raise ValueError('完整备份 ZIP 不能为空或超过 64 MiB')
-            temporary = tempfile.TemporaryDirectory(prefix='lab-note-import-')
-            directory = Path(temporary.name)
-            try:
-                with zipfile.ZipFile(io.BytesIO(blob)) as archive:
-                    members = archive.infolist()
-                    names = [item.filename for item in members]
-                    if (len(members) > MAX_MEMBERS or len(names) != len(set(names))
-                            or sum(item.file_size for item in members) > MAX_EXPANDED_BYTES):
-                        raise ValueError('备份包含重复文件、文件过多或解压后超过 256 MiB')
-                    if not {'culture.sqlite3', 'original-file.sha256'} <= set(names):
-                        raise ValueError('请选择包含数据库与 SHA-256 校验文件的完整备份 ZIP')
-                    for item in members:
-                        name = item.filename
-                        mode = item.external_attr >> 16
-                        if (name not in ('culture.sqlite3', 'original-file.sha256', 'history.json', '恢复说明.txt', 'word_templates/registry.json')
-                                and not re.fullmatch(r'word_templates/TPL-[A-F0-9]{12}\.docx', name)):
-                            raise ValueError('备份包含不允许的文件或路径')
-                        if (item.flag_bits & 1 or stat.S_IFMT(mode) not in (0, stat.S_IFREG)
-                                or item.compress_type not in (zipfile.ZIP_STORED, zipfile.ZIP_DEFLATED)):
-                            raise ValueError('备份不能包含链接、加密文件或特殊压缩格式')
-                        if name in ('original-file.sha256', 'word_templates/registry.json') and item.file_size > 1024 * 1024:
-                            raise ValueError('备份元数据过大')
-                        target = directory / name
-                        target.parent.mkdir(exist_ok=True)
-                        with archive.open(item) as source, target.open('wb') as output:
-                            total = 0
-                            while True:
-                                block = source.read(min(1024 * 1024, item.file_size - total + 1))
-                                if not block: break
-                                total += len(block)
-                                if total > item.file_size: raise ValueError('备份文件大小无效')
-                                output.write(block)
-                checksum = (directory / 'original-file.sha256').read_text().strip()
-                if not re.fullmatch(r'[a-fA-F0-9]{64}\s+\*?culture\.sqlite3', checksum):
-                    raise ValueError('备份 SHA-256 校验文件格式无效')
-                digest = hashlib.sha256((directory / 'culture.sqlite3').read_bytes()).hexdigest()
-                if digest != checksum.split()[0].lower():
-                    raise ValueError('备份数据库 SHA-256 校验不一致，文件可能已损坏')
-                summary, maximum = _validate_database(directory)
-                summary['templates'] = _validate_templates(directory)
+        if not isinstance(blob, bytes) or not 0 < len(blob) <= MAX_ARCHIVE_BYTES:
+            raise ValueError('完整备份 ZIP 不能为空或超过 64 MiB')
+        temporary = tempfile.TemporaryDirectory(prefix='lab-note-import-')
+        directory = Path(temporary.name)
+        try:
+            # Extract and validate entirely in the isolated staging directory without holding store.lock.
+            with zipfile.ZipFile(io.BytesIO(blob)) as archive:
+                members = archive.infolist()
+                names = [item.filename for item in members]
+                if (len(members) > MAX_MEMBERS or len(names) != len(set(names))
+                        or sum(item.file_size for item in members) > MAX_EXPANDED_BYTES):
+                    raise ValueError('备份包含重复文件、文件过多或解压后超过 256 MiB')
+                if not {'culture.sqlite3', 'original-file.sha256'} <= set(names):
+                    raise ValueError('请选择包含数据库与 SHA-256 校验文件的完整备份 ZIP')
+                for item in members:
+                    name = item.filename
+                    mode = item.external_attr >> 16
+                    if (name not in ('culture.sqlite3', 'original-file.sha256', 'history.json', '恢复说明.txt', 'word_templates/registry.json')
+                            and not re.fullmatch(r'word_templates/TPL-[A-F0-9]{12}\.docx', name)):
+                        raise ValueError('备份包含不允许的文件或路径')
+                    if (item.flag_bits & 1 or stat.S_IFMT(mode) not in (0, stat.S_IFREG)
+                            or item.compress_type not in (zipfile.ZIP_STORED, zipfile.ZIP_DEFLATED)):
+                        raise ValueError('备份不能包含链接、加密文件或特殊压缩格式')
+                    if name in ('original-file.sha256', 'word_templates/registry.json') and item.file_size > 1024 * 1024:
+                        raise ValueError('备份元数据过大')
+                    target = directory / name
+                    target.parent.mkdir(exist_ok=True)
+                    with archive.open(item) as source, target.open('wb') as output:
+                        total = 0
+                        while True:
+                            block = source.read(min(1024 * 1024, item.file_size - total + 1))
+                            if not block: break
+                            total += len(block)
+                            if total > item.file_size: raise ValueError('备份文件大小无效')
+                            output.write(block)
+            checksum = (directory / 'original-file.sha256').read_text().strip()
+            if not re.fullmatch(r'[a-fA-F0-9]{64}\s+\*?culture\.sqlite3', checksum):
+                raise ValueError('备份 SHA-256 校验文件格式无效')
+            digest = hashlib.sha256((directory / 'culture.sqlite3').read_bytes()).hexdigest()
+            if digest != checksum.split()[0].lower():
+                raise ValueError('备份数据库 SHA-256 校验不一致，文件可能已损坏')
+            summary, maximum = _validate_database(directory)
+            summary['templates'] = _validate_templates(directory)
+            with self.store.lock, wt._registry_lock:
+                if self.store._import_unavailable:
+                    raise ImportUnavailableError('导入恢复尚未完成，已暂停读写')
+                self._clear()
                 revision = self.store.state()['revision']
                 token = secrets.token_urlsafe(32)
                 self.pending[token] = {'temporary': temporary, 'directory': directory, 'revision': revision,
@@ -346,10 +366,13 @@ class BackupImporter:
                                        'generation': self.store._import_generation,
                                        'templates': _template_fingerprint(self.store.directory)}
                 return {'import_id': token, 'current_revision': revision, 'summary': summary, 'expires_in': TTL}
-            except Exception as exc:
-                temporary.cleanup()
-                if isinstance(exc, ValueError): raise
-                raise ValueError('完整备份校验失败：文件损坏、格式不兼容或记录不完整') from exc
+        except ImportUnavailableError:
+            temporary.cleanup()
+            raise
+        except Exception as exc:
+            temporary.cleanup()
+            if isinstance(exc, ValueError): raise
+            raise ValueError('完整备份校验失败：文件损坏、格式不兼容或记录不完整') from exc
 
     def commit(self, import_id, revision, confirm_replace):
         import word_templates as wt

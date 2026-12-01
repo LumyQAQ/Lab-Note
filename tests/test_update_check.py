@@ -105,7 +105,7 @@ class DesktopBetaChecks(unittest.TestCase):
                          desktop_release('1.8.2-beta.10', windows),
                          desktop_release('1.9.0-beta.1', not windows),
                          desktop_release('2.0.0-beta.1', windows, draft=True),
-                         desktop_release('2.0.0', windows), release('2.0.1', True),
+                         release('2.0.0', True), release('2.0.1', True),
                          desktop_release('2.1.0-preview.1', windows),
                          desktop_release('3.0.0-beta.01', windows)]
                 result = update_check.check_for_updates('1.8.2-beta.1', windows=windows,
@@ -127,6 +127,33 @@ class DesktopBetaChecks(unittest.TestCase):
                                                    fetcher=lambda _: items)
             self.assertEqual(result['status'], 'offline')
             self.assertFalse(result['has_update'])
+
+    def test_beta_upgrades_to_graduated_desktop_stable_release(self):
+        for windows in (False, True):
+            items = [desktop_release('1.8.2-beta.1', windows),
+                     desktop_release('2.0.0', windows)]
+            result = update_check.check_for_updates('1.8.2-beta.1', windows=windows,
+                                                   fetcher=lambda _: items)
+            self.assertEqual(result['status'], 'ok')
+            self.assertTrue(result['has_update'])
+            self.assertEqual(result['latest_version'], '2.0.0')
+            suffix = 'Windows-x64-Setup.exe' if windows else 'macOS-arm64.dmg'
+            self.assertTrue(result['download_url'].endswith(f'Lab-Note-v2.0.0-{suffix}'))
+
+    def test_desktop_version_files_stay_in_sync(self):
+        import re
+        version = (ROOT / 'VERSION').read_text(encoding='ascii').strip()
+        tauri_conf = json.loads((ROOT / 'desktop-tauri' / 'src-tauri' / 'tauri.conf.json').read_text(encoding='utf-8'))
+        pkg_json = json.loads((ROOT / 'desktop-tauri' / 'package.json').read_text(encoding='utf-8'))
+        cargo_toml = (ROOT / 'desktop-tauri' / 'src-tauri' / 'Cargo.toml').read_text(encoding='utf-8')
+        cargo_match = re.search(r'(?m)^version\s*=\s*"([^"]+)"', cargo_toml)
+        self.assertIsNotNone(cargo_match)
+        self.assertEqual(tauri_conf['version'], version)
+        self.assertEqual(pkg_json['version'], version)
+        self.assertEqual(cargo_match.group(1), version)
+        if '-beta.' in version:
+            wf = (ROOT / '.github' / 'workflows' / 'build-desktop-beta.yml').read_text(encoding='utf-8')
+            self.assertIn(f'default: v{version}', wf)
 
     def test_beta_never_exposes_unverified_asset_url(self):
         for url in (None, 'https://example.org/installer.exe',

@@ -813,8 +813,23 @@ function archiveScheduleLabel() {
   const settings=boot?.automation?.settings;
   return settings?.archive_enabled === false ? '自动留档已关闭' : `每天 ${settings?.archive_time || '22:00'} 自动留档`;
 }
+function beijingDayOf(iso) {
+  if (!iso) return boot?.today || '';
+  const ts = Date.parse(iso);
+  if (Number.isFinite(ts)) {
+    try {
+      return new Intl.DateTimeFormat('en-CA', {timeZone:'Asia/Shanghai',year:'numeric',month:'2-digit',day:'2-digit'}).format(new Date(ts));
+    } catch {}
+  }
+  return String(iso).slice(0, 10);
+}
 function hasApplicableUpdate() { return updateInfo?.has_update && updateInfo.current_version === boot?.app_version && updateInfo.latest_version && updateInfo.latest_version !== boot.app_version; }
-function updateNoticeKey() { return updateInfo ? `${updateInfo.latest_version}|${updateInfo.checked_at || ''}` : ''; }
+function updateNoticeKey() { return updateInfo ? `${updateInfo.latest_version}|${beijingDayOf(updateInfo.checked_at)}` : ''; }
+function shouldPreserveKnownUpdate(candidate) {
+  return candidate?.status === 'offline'
+    && updateInfo?.status === 'ok'
+    && updateInfo.current_version === boot?.app_version;
+}
 function receiveAutomationStatus(status) {
   if (!boot || !status?.settings) return;
   if (JSON.stringify(boot.automation) !== JSON.stringify(status)) {
@@ -824,7 +839,11 @@ function receiveAutomationStatus(status) {
   const result=status.last_update_check;
   if (result?.checked_at && result.checked_at !== lastScheduledCheck) {
     lastScheduledCheck=result.checked_at;
-    if (result.current_version === boot.app_version && (!updateInfo?.checked_at || Date.parse(result.checked_at) >= Date.parse(updateInfo.checked_at))) updateInfo=result;
+    if (result.current_version === boot.app_version
+        && !shouldPreserveKnownUpdate(result)
+        && (!updateInfo?.checked_at || Date.parse(result.checked_at) >= Date.parse(updateInfo.checked_at))) {
+      updateInfo=result;
+    }
   }
   renderUpdateBanner(); renderVersionCard();
 }
@@ -923,7 +942,7 @@ async function runUpdateCheck(force = false) {
   try {
     const info = await api(force ? '/api/update-check?force=1' : '/api/update-check?automatic=1');
     if (request !== updateRequest) return;
-    updateInfo = info;
+    if (force || !shouldPreserveKnownUpdate(info)) updateInfo = info;
     if (info.status === 'disabled' && boot?.automation) receiveAutomationStatus({...boot.automation,settings:{...boot.automation.settings,update_check_enabled:false}});
     if (force && info.has_update) {
       dismissedUpdate = '';
@@ -931,7 +950,7 @@ async function runUpdateCheck(force = false) {
     }
   } catch {
     if (request !== updateRequest) return;
-    updateInfo = {status:'offline'};
+    if (force || !shouldPreserveKnownUpdate({status:'offline'})) updateInfo = {status:'offline'};
   } finally {
     if (request === updateRequest) {
       checkingUpdate = false;

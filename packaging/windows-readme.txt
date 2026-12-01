@@ -1,7 +1,7 @@
 Lab Note · 实验笔记
-Windows x64 本地预览版 1.7.1-preview.1
+Windows x64 本地预览版 1.7.2-preview.1
 软件作者：LumyQAQ    https://github.com/LumyQAQ
-本包仅供本地试用。GitHub v1.0.0 为之前发布的版本。
+本包仅供本地试用。
 
 在「数据与备份」可查看安装版本和 Windows x64 新版。升级前请下载完整备份，在旧程序目录双击 Stop-Lab-Note.cmd，随后将新 ZIP 解压到独立目录并启动。
 
@@ -27,7 +27,7 @@ Windows x64 本地预览版 1.7.1-preview.1
 使用自己已安装的 Python 3.9 或更新版本时，python .\app\launch.py 接受相同参数。
 
 存储与诊断
-数据和 server.log 默认位于 %LOCALAPPDATA%\Lab Note。浏览器只访问 127.0.0.1。备份在工作台“数据与备份”中导出；按北京时间 22:00 自动留档需要服务运行。程序目录与个人记录分开。
+数据和 server.log 默认位于 %LOCALAPPDATA%\Lab Note。浏览器只访问 127.0.0.1。备份可在工作台“数据与备份”中导出、预览并恢复；导入前会保存当前记录的恢复备份。可在“数据与备份”设置自动留档时间及自动检查更新，默认按北京时间 22:00 执行，需要服务运行。程序目录与个人记录分开。
 遇到问题先执行 --status 查看路径，也可在 PowerShell 中读取本次启动日志：
   Get-Content "$env:LOCALAPPDATA\Lab Note\server.log" -Tail 20 -Encoding UTF8
 旧 v1.0 在 Windows 上手动运行时，日志可能位于 %USERPROFILE%\Library\Application Support\Culture Notes Share\server.log。此包不会自动搬移旧目录。更换目录前请先备份。

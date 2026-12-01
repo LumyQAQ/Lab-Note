@@ -236,3 +236,6 @@
 !/app/static/automation.css
 !/tests/test_automation.py
 !/tests/test_automation_ui.cjs
+!/tests/test_release_build.py
+!/docs/downloads/lab-note-v1.7.2.zip
+!/docs/downloads/lab-note-v1.7.2.zip.sig

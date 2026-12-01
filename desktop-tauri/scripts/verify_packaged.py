@@ -195,6 +195,11 @@ def verify_backend(resources, python):
                 except urllib.error.HTTPError as error:
                     detail = json.load(error).get('error', str(error.code))
                     raise RuntimeError(f'{path}: {detail}') from None
+            preferences = {'archive_enabled':False, 'archive_time':'03:30', 'update_check_enabled':False}
+            configured = admin('/api/automation', preferences)
+            require(all(configured['settings'][key] == value for key, value in preferences.items()), 'Packaged automation settings failed')
+            with DIRECT.open(ready['url']+'/api/update-check?automatic=1', timeout=5) as response:
+                require(json.load(response)['status'] == 'disabled', 'Automatic update opt-out ignored')
             backup = admin('/api/backup', {})
             with DIRECT.open(ready['url']+backup['url'], timeout=15) as response:
                 archive = response.read()
@@ -211,6 +216,9 @@ def verify_backend(resources, python):
                 imported = json.load(response)['state']
             require([item['name'] for item in imported['containers']] == original_names, 'Packaged import did not restore records')
             require(imported['revision'] > state['revision'], 'Import failed to invalidate stale clients')
+            with DIRECT.open(ready['url']+'/api/automation', timeout=5) as response:
+                settings = json.load(response)['settings']
+            require(all(settings[key] == value for key,value in preferences.items()), 'Import overwrote local automation preferences')
             mcp.stdin.close()
             require(mcp.wait(timeout=5) == 0, 'MCP EOF failed')
             backend.stdin.close()
@@ -220,7 +228,7 @@ def verify_backend(resources, python):
         finally:
             stop(mcp)
             stop(backend)
-    return {'backup_import':True, 'cold_start':True, 'mcp_tools':12, 'mcp_tools_exercised':12, 'word_export':True, 'mcp_read_write_undo':True, 'stdin_eof':True, 'runtime_cleanup':True}
+    return {'automation_settings':True, 'automatic_update_optout':True, 'backup_import':True, 'cold_start':True, 'mcp_tools':12, 'mcp_tools_exercised':12, 'word_export':True, 'mcp_read_write_undo':True, 'stdin_eof':True, 'runtime_cleanup':True}
 
 
 def verify_native(executable):

@@ -14,7 +14,6 @@ jobs:
     timeout-minutes: 7
     steps:
       - uses: actions/checkout@v4
-        if: inputs.source_preflight
         with:
           persist-credentials: false
       - name: Build Windows archive from the selected ref
@@ -30,17 +29,28 @@ jobs:
         shell: pwsh
         env:
           PREFLIGHT: ${{ inputs.source_preflight }}
-          ASSET: Lab-Note-1.7.1-preview.1-Windows-x64.zip
-          VERSION: v1.7.1-preview.1
-          EXPECTED_SHA256: 74f9df88e2a54bfed08a69708a5b75c8e66c93861965cce767f75ed785173790
+          ASSET: Lab-Note-1.7.2-preview.1-Windows-x64.zip
+          VERSION: v1.7.2-preview.1
+          EXPECTED_SHA256: 262dbf84efdaff142521c13ed6704f0548a99312955bffc05ec35856358b82b3
         run: |
           $ErrorActionPreference = 'Stop'
           $assetUrl = "https://github.com/LumyQAQ/Lab-Note/releases/download/$env:VERSION/$env:ASSET"
           $zip = Join-Path $env:RUNNER_TEMP $env:ASSET
           if ($env:PREFLIGHT -ne 'true') {
+            if ($env:EXPECTED_SHA256 -notmatch '^[0-9a-f]{64}$') { throw 'Set the reviewed release SHA-256 before published verification' }
             Invoke-WebRequest -Uri $assetUrl -OutFile $zip
             if ((Get-FileHash -Algorithm SHA256 $zip).Hash -ne $env:EXPECTED_SHA256) { throw 'Release checksum mismatch' }
           }
+          if ($env:PREFLIGHT -ne 'true') {
+            $signature = "$zip.sig"
+            Invoke-WebRequest -Uri "$assetUrl.sig" -OutFile $signature
+            $signers = Join-Path $env:GITHUB_WORKSPACE 'docs/downloads/allowed_signers'
+            # Python forwards the original ZIP bytes to OpenSSH without PowerShell
+            # pipeline text conversion. The runner already provides both tools.
+            python -c "import subprocess,sys; f=open(sys.argv[1],'rb'); sys.exit(subprocess.run(['ssh-keygen','-Y','verify','-f',sys.argv[3],'-I','LumyQAQ','-n','lab-note-release','-s',sys.argv[2]],stdin=f).returncode)" $zip $signature $signers
+            if ($LASTEXITCODE -ne 0) { throw 'Release signature verification failed' }
+          }
+          Write-Host "Verified ZIP SHA-256: $((Get-FileHash -Algorithm SHA256 $zip).Hash)"
           $dir = Join-Path $env:RUNNER_TEMP 'Lab Note 测试'
           Expand-Archive -LiteralPath $zip -DestinationPath $dir
           Set-Location (Join-Path $dir 'Lab-Note')
@@ -56,6 +66,8 @@ jobs:
           }
           Test-PythonScript 'tests/test_mobile_tls.py'
           Test-PythonScript 'tests/test_mobile_access.py'
+          Test-PythonScript 'tests/test_backup_import.py'
+          Test-PythonScript 'tests/test_automation.py'
           & .\Start-Lab-Note.cmd -h
           if ($LASTEXITCODE -ne 0) { throw 'Windows CLI help failed' }
           $listener = [Net.Sockets.TcpListener]::new([Net.IPAddress]::Loopback, 8875)
@@ -72,3 +84,10 @@ jobs:
           } finally {
             $listener.Stop()
           }
+      - name: Keep the tested preflight archive
+        if: inputs.source_preflight
+        uses: actions/upload-artifact@v4
+        with:
+          name: windows-preview-preflight
+          path: ${{ runner.temp }}/Lab-Note-1.7.2-preview.1-Windows-x64.zip
+          if-no-files-found: error

@@ -1,5 +1,56 @@
 [
   {
+    "version": "1.8.2-beta.1",
+    "date": "2026-12-01",
+    "channel": "desktop-beta",
+    "title": "独立自动留档与更新检测，修复桌面更新通道",
+    "highlights": [
+      "自动留档和自动更新检测分别开关，默认均开启，每日时间默认北京时间 22:00，可按 HH:MM 修改。",
+      "自动检测在启动及每日设定时间执行，不依赖自动留档开关；关闭后停止自动检查与提醒，保留手动检查。",
+      "最新版保持静默；新版本可选择查看下载、稍后提醒或以后不再提醒，最后一项会保存关闭自动检测的设置。",
+      "检查过程保护未保存的编辑，过滤安装前旧版本的过期缓存；桌面 Beta 仅匹配本平台 DMG / EXE 更新。",
+      "自动任务状态文件损坏时安全降级，连续留档失败从第三次起退避重试，最长30分钟。",
+      "同一版本每天最多自动询问一次，离线结果保留已确认的新版本提示；备份预览解压与校验不再长时间占用数据锁。",
+      "桌面端保留有容量上限的后端日志和启动失败摘要，首次关闭窗口时说明托盘行为；Beta 可升级到提供匹配桌面安装器的正式版。"
+    ],
+    "desktop": {
+      "mac": {
+        "tag": "v1.8.2-beta.1",
+        "release_url": "https://github.com/LumyQAQ/Lab-Note/releases/tag/v1.8.2-beta.1",
+        "download_url": "https://github.com/LumyQAQ/Lab-Note/releases/download/v1.8.2-beta.1/Lab-Note-v1.8.2-beta.1-macOS-arm64.dmg"
+      },
+      "win": {
+        "tag": "v1.8.2-beta.1",
+        "release_url": "https://github.com/LumyQAQ/Lab-Note/releases/tag/v1.8.2-beta.1",
+        "download_url": "https://github.com/LumyQAQ/Lab-Note/releases/download/v1.8.2-beta.1/Lab-Note-v1.8.2-beta.1-Windows-x64-Setup.exe"
+      }
+    }
+  },
+  {
+    "version": "1.7.2",
+    "date": "2026-12-01",
+    "title": "便携版同步本机助手、完整备份导入与自动化设置",
+    "highlights": [
+      "自动留档和自动更新检测默认均开启、分别设置；默认北京时间 22:00，可按 HH:MM 修改，启动及每日检测独立于留档开关。",
+      "最新版静默，有兼容便携版更新时可查看下载、稍后提醒或永久关闭自动提醒；关闭自动检测后仍可手动检查，并保护编辑草稿、过滤过期缓存。",
+      "明确基因修饰或抗性标签时移除冲突 WT 标注；新增本机 Agent API 与 12 项 MCP 读写工具，配对移动设备不能访问 Agent 接口。",
+      "完整 ZIP 备份导入校验 SHA-256、数据库结构和模板，替换前自动备份，保留历史与快照，失败回滚；附带通用标准、Transwell、类器官三份 Word 模板。",
+      "macOS 正式便携包与 Windows x64 便携预览包均在浏览器中运行，沿用原有数据目录和独立更新通道。",
+      "自动任务状态文件损坏时安全降级，连续留档失败从第三次起退避重试，最长30分钟。",
+      "同一版本每天最多自动询问一次，离线结果保留已确认的新版本提示；备份预览解压与校验不再长时间占用数据锁。"
+    ],
+    "mac": {
+      "tag": "v1.7.2",
+      "release_url": "https://github.com/LumyQAQ/Lab-Note/releases/tag/v1.7.2",
+      "download_url": "downloads/lab-note-v1.7.2.zip"
+    },
+    "win": {
+      "tag": "v1.7.2-preview.1",
+      "release_url": "https://github.com/LumyQAQ/Lab-Note/releases/tag/v1.7.2-preview.1",
+      "download_url": "https://github.com/LumyQAQ/Lab-Note/releases/download/v1.7.2-preview.1/Lab-Note-1.7.2-preview.1-Windows-x64.zip"
+    }
+  },
+  {
     "version": "1.8.1-beta.1",
     "date": "2026-12-01",
     "channel": "desktop-beta",

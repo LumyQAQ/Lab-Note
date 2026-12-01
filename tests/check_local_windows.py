@@ -41,14 +41,14 @@ def main():
             installed = (ROOT/'VERSION').read_text(encoding='ascii').strip()
             with http.open(base+'/api/version',timeout=8) as response:
                 assert json.load(response)['version']==installed==boot['app_version']
-            assert installed=='1.7.1-preview.1', installed
+            assert installed=='1.7.2-preview.1', installed
             cli=subprocess.check_output(command+['--version'],cwd=ROOT,encoding='utf-8')
             assert installed in cli, cli
             with http.open(base+'/api/storage-stats',timeout=8) as response:
                 assert json.load(response)['total_events']==0
             with http.open(base+'/api/sharing',timeout=20) as res: sharing=json.load(res)
             assert not sharing['active'] and not sharing['auto_start']
-            for route in ('/devices','/devices.js','/devices.css','/devices/qr.js','/sw.js','/cryo-storage.js', '/cryo-storage.css','/theme.js','/theme-dark.css','/cryo-print.js'):
+            for route in ('/devices','/devices.js','/devices.css','/devices/qr.js','/sw.js','/cryo-storage.js', '/cryo-storage.css','/theme.js','/theme-dark.css','/cryo-print.js','/automation.js','/automation.css','/backup-import.js','/backup-import.css'):
                 with http.open(base+route,timeout=8) as asset:
                     assert asset.status==200 and asset.read(32)
             # Exercise new commands on the isolated database through the embedded Python runtime.
@@ -76,6 +76,10 @@ def main():
             def post(route,body):
                 req=Request(base+route,data=json.dumps(body).encode(),headers={'Content-Type':'application/json','X-Lab-Token':boot['token']})
                 with http.open(req,timeout=15) as res:return json.load(res)
+            automation = {'archive_enabled':False, 'archive_time':'08:35', 'update_check_enabled':False}
+            assert post('/api/automation', automation)['settings']['archive_time'] == '08:35'
+            with http.open(base+'/api/automation',timeout=8) as res:
+                assert json.load(res)['settings'] == {**automation, 'timezone':'Asia/Shanghai'}
             with http.open(base+'/api/state',timeout=8) as res: current=json.load(res)['state']
             saved=post('/api/command',{'action':'lab_record_save','revision':current['revision'],
                       'payload':{'type':'flow','variant':'assay','title':'Template smoke check','record_date':'2020-01-01','status':'draft'}})['state']
@@ -90,11 +94,22 @@ def main():
             assert post('/api/backup-dir',{'path':path})['is_custom_backup_dir']
             req=Request(base+'/api/backup',data=b'{}',headers={'Content-Type':'application/json','X-Lab-Token':boot['token']})
             with http.open(req,timeout=10) as res:backup=json.load(res)
-            with http.open(base+backup['url'],timeout=10) as res, ZipFile(io.BytesIO(res.read())) as z:
+            with http.open(base+backup['url'],timeout=10) as res: blob=res.read()
+            with ZipFile(io.BytesIO(blob)) as z:
                 assert hashlib.sha256(z.read('culture.sqlite3')).hexdigest()==z.read('original-file.sha256').decode().split()[0]
+            req=Request(base+'/api/backup-import/preview',data=blob,
+                        headers={'Content-Type':'application/zip','X-Lab-Token':boot['token']})
+            with http.open(req,timeout=15) as res: preview=json.load(res)
+            assert preview['summary']['lab_records'] == 1
+            restored=post('/api/backup-import/commit', {'import_id':preview['import_id'],
+                          'revision':preview['current_revision'], 'confirm_replace':True})
+            assert restored['imported'] and restored['state']['lab_records'][0]['id'] == rec['id']
+            assert restored['recovery_backup']
+            with http.open(base+'/api/automation',timeout=8) as res:
+                assert json.load(res)['settings'] == {**automation, 'timezone':'Asia/Shanghai'}
         finally:
             if (data/'server.json').exists():run('--stop')
-    print(f'自检通过：北京时间、临时库启动、端口 {actual}、重复启动、空白记录、备份校验和停止服务。')
+    print(f'自检通过：北京时间、临时库启动、端口 {actual}、重复启动、空白记录、模板导出、自动任务设置、备份校验与恢复和停止服务。')
 
 
 if __name__=='__main__':

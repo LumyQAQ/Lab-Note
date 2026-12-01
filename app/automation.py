@@ -65,25 +65,31 @@ class AutomationSettings:
         with self.lock:
             return {**validate_settings(_read(self.settings_file, DEFAULTS)), 'timezone': 'Asia/Shanghai'}
 
-    def state(self):
+    def state(self, *, recover=False):
         with self.lock:
-            state = _read(self.state_file, {'attempted_day': None, 'last_update_check': None})
-            if not isinstance(state, dict) or set(state) != {'attempted_day', 'last_update_check'}:
-                raise ValueError('自动更新状态无效')
-            day = state['attempted_day']
-            if day is not None:
-                try:
-                    if not isinstance(day, str) or datetime.strptime(day, '%Y-%m-%d').strftime('%Y-%m-%d') != day:
-                        raise ValueError()
-                except (TypeError, ValueError) as exc:
-                    raise ValueError('自动更新状态日期无效') from exc
-            if state['last_update_check'] is not None and not isinstance(state['last_update_check'], dict):
-                raise ValueError('自动更新检查结果无效')
-            return state
+            try:
+                state = _read(self.state_file, {'attempted_day': None, 'last_update_check': None})
+                if not isinstance(state, dict) or set(state) != {'attempted_day', 'last_update_check'}:
+                    raise ValueError('自动更新状态无效')
+                day = state['attempted_day']
+                if day is not None:
+                    try:
+                        if not isinstance(day, str) or datetime.strptime(day, '%Y-%m-%d').strftime('%Y-%m-%d') != day:
+                            raise ValueError()
+                    except (TypeError, ValueError) as exc:
+                        raise ValueError('自动更新状态日期无效') from exc
+                if state['last_update_check'] is not None and not isinstance(state['last_update_check'], dict):
+                    raise ValueError('自动更新检查结果无效')
+                return state
+            except ValueError:
+                if not recover:
+                    raise
+                LOG.warning('自动更新缓存状态文件损坏，已安全忽略并回退为空状态')
+                return {'attempted_day': None, 'last_update_check': None}
 
     def status(self):
         with self.lock:
-            return {'settings': self.load(), 'last_update_check': self.state()['last_update_check']}
+            return {'settings': self.load(), 'last_update_check': self.state(recover=True)['last_update_check']}
 
     def save(self, value):
         clean = validate_settings(value)
@@ -93,7 +99,7 @@ class AutomationSettings:
 
     def begin_check(self, day):
         with self.lock:
-            state = self.state()
+            state = self.state(recover=True)
             # Also avoid rechecking dates after a local clock rollback.
             if state['attempted_day'] and state['attempted_day'] >= day:
                 return False
@@ -102,7 +108,7 @@ class AutomationSettings:
 
     def finish_check(self, result):
         with self.lock:
-            _write(self.state_file, {**self.state(), 'last_update_check': result})
+            _write(self.state_file, {**self.state(recover=True), 'last_update_check': result})
 
 
 class AutomationScheduler:
@@ -115,6 +121,14 @@ class AutomationScheduler:
         self.stop_event = threading.Event()
         self.tick_lock = threading.Lock()
         self.thread = None
+        self._archive_failure_day = None
+        self._archive_failures = 0
+        self._archive_retry_after = None
+
+    def _reset_archive_backoff(self):
+        self._archive_failure_day = None
+        self._archive_failures = 0
+        self._archive_retry_after = None
 
     def tick(self, now=None):
         # One scheduler owns a notebook; serialize overlapping ticks as well.
@@ -122,6 +136,9 @@ class AutomationScheduler:
             if self.stop_event.is_set():
                 return
             now = (now or self.clock()).astimezone(TZ)
+            today_str = now.date().isoformat()
+            if self._archive_failure_day and self._archive_failure_day != today_str:
+                self._reset_archive_backoff()
             try:
                 with self.store.lock:
                     if self.store._import_unavailable:
@@ -130,14 +147,27 @@ class AutomationScheduler:
                     if not due(now, settings):
                         return
                     if settings['archive_enabled']:
-                        try:
-                            self.store.daily(now)
-                        except Exception:
-                            # Retry missing backup receipts next tick, independently of networking.
-                            LOG.exception('自动归档未完成，将在下次调度重试')
+                        if self._archive_retry_after is None or now >= self._archive_retry_after:
+                            try:
+                                self.store.daily(now)
+                                self._reset_archive_backoff()
+                            except Exception:
+                                self._archive_failure_day = today_str
+                                self._archive_failures += 1
+                                # First two failures retry on next tick; further failures back off up to 30 min.
+                                if self._archive_failures >= 3:
+                                    from datetime import timedelta
+                                    delay = min(1800, 60 * (2 ** (self._archive_failures - 2)))
+                                    self._archive_retry_after = now + timedelta(seconds=delay)
+                                    LOG.warning('自动归档连续失败 %d 次，%d 秒后重试', self._archive_failures, delay)
+                                else:
+                                    self._archive_retry_after = None
+                                    LOG.exception('自动归档未完成，将在下次调度重试')
+                    else:
+                        self._reset_archive_backoff()
                     if not settings['update_check_enabled'] or self.stop_event.is_set():
                         return
-                    if not self.config.begin_check(now.date().isoformat()):
+                    if not self.config.begin_check(today_str):
                         return
                 # No data, SQLite, or template registry lock can span a network request.
                 checker = self.checker

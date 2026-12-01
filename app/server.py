@@ -192,7 +192,7 @@ def backend_directory_lock(data_dir):
 
 def make_server(data_dir=DEFAULT_DATA, port=8875, *, mobile_port=8876):
     store = Store(data_dir)
-    from backup_import import BackupImporter, MAX_ARCHIVE_BYTES
+    from backup_import import BackupImporter, ImportUnavailableError, MAX_ARCHIVE_BYTES
     backup_importer = BackupImporter(store)
     token = secrets.token_urlsafe(32)
     sharing = MobileAccess(store.directory, mobile_port)
@@ -564,10 +564,10 @@ def make_server(data_dir=DEFAULT_DATA, port=8875, *, mobile_port=8876):
                     blob = self.rfile.read(size)
                     if len(blob) != size:
                         raise ValueError('备份上传未完成，请重新选择文件')
-                    with self.defer_response(), store.lock:
-                        if store._import_unavailable:
-                            return self.send(503, {'error':'导入恢复尚未完成，已暂停读写；请检查磁盘后重启工作台'})
+                    try:
                         return self.send(200, backup_importer.preview(blob))
+                    except ImportUnavailableError:
+                        return self.send(503, {'error':'导入恢复尚未完成，已暂停读写；请检查磁盘后重启工作台'})
                 if self.headers.get_content_type() != 'application/json':
                     return self.send(415, {'error':'需要 JSON 请求'})
                 size = int(self.headers.get('Content-Length', '0'))
@@ -631,16 +631,15 @@ def make_server(data_dir=DEFAULT_DATA, port=8875, *, mobile_port=8876):
             if self.path == '/api/backup-import/commit':
                 return self.send(200, backup_importer.commit(data.get('import_id'), data.get('revision'), data.get('confirm_replace')))
             if self.path=='/api/lab/word':
-                with store.lock:
-                    rec=store.get_lab_record(data.get('record_id'),data.get('snapshot'))
-                    if rec['version']!=data.get('version') or rec['updated_at']!=data.get('record_updated_at'):raise Conflict('版本已变化，请重新打开记录')
-                    if word_config().get('confirm_before_export') and data.get('format_confirmed') is not True:raise ValueError('请先确认文档格式')
-                    tpl=word_templates.resolve_active_template(store.directory, data.get('template_id'))
-                    blob=make_word(rec,load_schema(),data.get('format'),template=tpl);ed=edition_meta(rec,blob)
-                    result={'edition':ed,'document':base64.b64encode(blob).decode('ascii'),'template_id':tpl['id'],'template_name':tpl['name']}
-                    if not data.get('snapshot'):
-                        result['state']=store.mutate('word_issue',{'edition':ed},data.get('revision'));result['undo']=store.undo_info()
-                    return self.send(200,result)
+                rec=store.get_lab_record(data.get('record_id'),data.get('snapshot'))
+                if rec['version']!=data.get('version') or rec['updated_at']!=data.get('record_updated_at'):raise Conflict('版本已变化，请重新打开记录')
+                if word_config().get('confirm_before_export') and data.get('format_confirmed') is not True:raise ValueError('请先确认文档格式')
+                tpl=word_templates.resolve_active_template(store.directory, data.get('template_id'))
+                blob=make_word(rec,load_schema(),data.get('format'),template=tpl);ed=edition_meta(rec,blob)
+                result={'edition':ed,'document':base64.b64encode(blob).decode('ascii'),'template_id':tpl['id'],'template_name':tpl['name']}
+                if not data.get('snapshot'):
+                    result['state']=store.mutate('word_issue',{'edition':ed},data.get('revision'));result['undo']=store.undo_info()
+                return self.send(200,result)
             if self.path == '/api/word-templates/import':
                 raw_b64 = data.get('content_base64')
                 if not isinstance(raw_b64, str) or not raw_b64.strip():
@@ -651,22 +650,19 @@ def make_server(data_dir=DEFAULT_DATA, port=8875, *, mobile_port=8876):
                     raise ValueError('模板文件 Base64 编码无效') from exc
                 if len(blob) > 10 * 1024 * 1024:
                     raise ValueError('模板文件不能超过 10 MiB')
-                with store.lock:
-                    entry = word_templates.import_template(
-                        store.directory,
-                        name=data.get('name', ''),
-                        filename=data.get('filename', 'template.docx'),
-                        content_bytes=blob,
-                        notes=data.get('notes', ''),
-                        set_as_default=bool(data.get('set_as_default', False)),
-                    )
-                    return self.send(200, {'template': entry, **word_templates.list_templates(store.directory)})
+                entry = word_templates.import_template(
+                    store.directory,
+                    name=data.get('name', ''),
+                    filename=data.get('filename', 'template.docx'),
+                    content_bytes=blob,
+                    notes=data.get('notes', ''),
+                    set_as_default=bool(data.get('set_as_default', False)),
+                )
+                return self.send(200, {'template': entry, **word_templates.list_templates(store.directory)})
             if self.path == '/api/word-templates/default':
-                with store.lock:
-                    return self.send(200, word_templates.set_default_template(store.directory, data.get('template_id')))
+                return self.send(200, word_templates.set_default_template(store.directory, data.get('template_id')))
             if self.path == '/api/word-templates/delete':
-                with store.lock:
-                    return self.send(200, word_templates.delete_template(store.directory, data.get('template_id')))
+                return self.send(200, word_templates.delete_template(store.directory, data.get('template_id')))
             if self.path == '/api/command':
                 if data.get('action') == 'word_issue':
                     raise ValueError('请从 Word 导出入口生成文档')

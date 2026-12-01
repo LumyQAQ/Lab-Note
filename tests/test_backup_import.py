@@ -575,4 +575,39 @@ class BackupImportHttpTests(unittest.TestCase):
             status, result = self.request('POST', path, payload)
             self.assertEqual(status, 503, result)
         self.assertEqual(self.request('GET', '/api/word-templates')[0], 503)
+        self.assertEqual(self.request('POST', '/api/backup-import/preview', b'PK\x05\x06' + b'\x00'*18,
+                                      content_type='application/zip')[0], 503)
         self.assertEqual(wt.list_templates(self.server.store.directory)['default_template_id'], 'builtin-standard-v1')
+
+    def test_preview_validation_does_not_block_state_reads(self):
+        import threading
+        import backup_import as bi
+        source_dir = tempfile.TemporaryDirectory()
+        self.addCleanup(source_dir.cleanup)
+        source_store = Store(source_dir.name)
+        source_store.mutate('create', {'name': 'Preview Source', 'type': 'T25'}, 0)
+        blob = bundle(source_store)
+        entered, release = threading.Event(), threading.Event()
+        real_validate = bi._validate_database
+
+        def slow_validate(directory):
+            entered.set()
+            release.wait(5)
+            return real_validate(directory)
+
+        preview_result = []
+        def run_preview():
+            preview_result.append(self.request('POST', '/api/backup-import/preview', blob, content_type='application/zip'))
+
+        with patch.object(bi, '_validate_database', side_effect=slow_validate):
+            worker = threading.Thread(target=run_preview, daemon=True)
+            worker.start()
+            self.assertTrue(entered.wait(3))
+            try:
+                status, body = self.request('GET', '/api/state')
+                self.assertEqual(status, 200)
+                self.assertIn('state', body)
+            finally:
+                release.set()
+                worker.join(5)
+        self.assertEqual(preview_result[0][0], 200)

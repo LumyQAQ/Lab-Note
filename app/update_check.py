@@ -121,7 +121,9 @@ def _select_release(windows, fetch, channel='stable'):
                 continue
             candidate_channel = _channel(tag)
             if channel == 'beta':
-                if candidate_channel != 'beta':
+                if not version[3] and candidate_channel != 'beta':
+                    continue
+                if version[3] and item.get('prerelease'):
                     continue
             elif channel == 'preview':
                 if not version[3] and candidate_channel != 'preview':
