@@ -11,17 +11,20 @@ import json
 import os
 from pathlib import Path
 import queue
+import re
 import runpy
 import subprocess
 import tempfile
 import threading
 import time
+import traceback
 import urllib.error
 import urllib.request
 import zipfile
 
 ROOT = Path(__file__).resolve().parents[2]
 DIRECT = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+_DIAGNOSTIC_SECRETS = set()
 
 
 def require(condition, message):
@@ -119,6 +122,8 @@ def verify_backend(resources, python):
             require(ready['ready'] is True and ready['pid'] == backend.pid, 'Invalid ready JSON')
             require(ready['url'] == f'http://127.0.0.1:{ready["port"]}', 'Non-loopback backend')
             runtime = json.loads((data/'runtime.json').read_text())
+            if runtime.get('token'):
+                _DIAGNOSTIC_SECRETS.add(str(runtime['token']))
             require(runtime['pid'] == backend.pid, 'Wrong runtime PID')
             if os.name != 'nt':
                 require((data/'runtime.json').stat().st_mode & 0o777 == 0o600, 'Runtime token permissions')
@@ -202,6 +207,8 @@ def verify_native(executable):
                 require(proc.poll() is None and time.monotonic() < deadline, 'Native app failed before backend ready')
                 time.sleep(.05)
             runtime = json.loads((data/'runtime.json').read_text())
+            if runtime.get('token'):
+                _DIAGNOSTIC_SECRETS.add(str(runtime['token']))
             second = subprocess.Popen([str(executable), '--data-dir', str(data)], env=clean_env(), cwd=data)
             require(second.wait(timeout=10) == 0, 'Second instance did not focus existing process')
             if (data/'runtime.json').exists():
@@ -220,20 +227,50 @@ def verify_native(executable):
             stop(proc)
 
 
+def safe_diagnostic(text):
+    """Remove runtime secrets from diagnostics without inspecting user data."""
+    for secret in _DIAGNOSTIC_SECRETS:
+        text = text.replace(secret, '[REDACTED]')
+    text = re.sub(r"(?i)(authorization[\"']?\s*[:=]\s*[\"']?bearer\s+)[^\"'\s,}]+", r"\1[REDACTED]", text)
+    text = re.sub(r"(?i)((?:x-lab-token|lab_note_token|token)[\"']?\s*[:=]\s*[\"']?)[^\"'\s,}]+", r"\1[REDACTED]", text)
+    return text
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--resources', required=True, type=Path)
     parser.add_argument('--executable', type=Path)
     parser.add_argument('--report', required=True, type=Path)
     args = parser.parse_args()
-    resources = args.resources.resolve()
-    python, count = verify_resources(resources)
-    result = {'public_app_files':count, 'resources':str(resources), **verify_backend(resources, python)}
-    if args.executable:
-        result.update(verify_native(args.executable.resolve()))
-    args.report.parent.mkdir(parents=True, exist_ok=True)
-    args.report.write_text(json.dumps(result, ensure_ascii=False, indent=2)+'\n', encoding='utf-8')
-    print(json.dumps(result, ensure_ascii=False))
+    phase = 'resources'
+    try:
+        resources = args.resources.resolve()
+        python, count = verify_resources(resources)
+        phase = 'backend'
+        result = {'public_app_files':count, 'resources':str(resources), **verify_backend(resources, python)}
+        if args.executable:
+            phase = 'native'
+            result.update(verify_native(args.executable.resolve()))
+        phase = 'report'
+        args.report.parent.mkdir(parents=True, exist_ok=True)
+        args.report.write_text(json.dumps(result, ensure_ascii=False, indent=2)+'\n', encoding='utf-8')
+        print(json.dumps(result, ensure_ascii=False))
+    except Exception as error:
+        # The existing always-upload *smoke.json evidence includes failures too.
+        # format_exc includes stack frames but never dumps locals/runtime.json.
+        detail = safe_diagnostic(traceback.format_exc())
+        failure = {'ok':False, 'phase':phase, 'error':safe_diagnostic(str(error)), 'traceback':detail}
+        try:
+            args.report.parent.mkdir(parents=True, exist_ok=True)
+            args.report.write_text(json.dumps(failure, ensure_ascii=False, indent=2)+'\n', encoding='utf-8')
+        except OSError:
+            # An unwritable report path must not hide the original CI failure.
+            pass
+        annotation = '\n'.join(detail.splitlines()[-70:])[-24000:]
+        annotation = annotation.replace('%', '%25').replace('\r', '%0D').replace('\n', '%0A')
+        print(f'::error title=Packaged verification failed ({phase})::{annotation}', flush=True)
+        # Suppress an unsanitized duplicate exception message on stderr.
+        raise RuntimeError(f'Packaged verification failed ({phase}): {safe_diagnostic(str(error))}') from None
 
 
 if __name__ == '__main__':

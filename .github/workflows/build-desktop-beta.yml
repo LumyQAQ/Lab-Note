@@ -116,7 +116,8 @@ jobs:
 
       - name: Build locked Tauri installer
         working-directory: desktop-tauri
-        run: npm exec tauri -- build --bundles ${{ matrix.bundle }} -- --locked
+        shell: bash
+        run: python -B scripts/run_preflight.py --log desktop-build.log -- bash -c 'npm exec tauri -- build --bundles ${{ matrix.bundle }} -- --locked'
 
       - name: Install macOS DMG and validate installed application
         if: matrix.platform == 'macos-arm64'
@@ -192,6 +193,7 @@ jobs:
           path: |
             *smoke.json
             python-preflight.log
+            desktop-tauri/desktop-build.log
           if-no-files-found: ignore
           retention-days: 14
 

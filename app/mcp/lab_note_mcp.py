@@ -75,11 +75,11 @@ TOOLS = [
     },
     {
         'name': 'lab_note_list_records',
-        'description': '检索实验记录列表（流式、WB、PCR/qPCR、ELISA、慢病毒感染、Transwell、类器官培养/共培养等）。',
+        'description': '检索实验记录列表（流式、WB、PCR/qPCR、ELISA、Transwell、类器官培养/共培养等）。',
         'inputSchema': {
             'type': 'object',
             'properties': {
-                'type': {'type': 'string', 'description': '模块类型，如 flow、wb、pcr、elisa、infection、transwell、organoid、all'},
+                'type': {'type': 'string', 'description': '模块类型，如 flow、western、pcr、elisa、transwell、organoid、all'},
                 'status': {'type': 'string', 'description': '状态过滤，如 draft、in_progress、completed、all'},
                 'query': {'type': 'string', 'description': '按标题、编号或备注搜索'},
                 'limit': {'type': 'integer', 'minimum': 1, 'maximum': 100, 'default': 20},

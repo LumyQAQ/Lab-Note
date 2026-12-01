@@ -21,7 +21,7 @@ import threading
 import traceback
 import zipfile
 from contextlib import closing, contextmanager
-from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from http.server import BaseHTTPRequestHandler
 from pathlib import Path
 from datetime import date
 from urllib.parse import urlparse, parse_qs, quote
@@ -39,7 +39,7 @@ import word_templates
 import agent_api
 from group_units import member_active
 from platform_config import default_data_dir, port_value
-from mobile_access import COOKIE, DEVICE_LIFETIME, MobileAccess, MobileListener
+from mobile_access import COOKIE, DEVICE_LIFETIME, MobileAccess, MobileListener, NotebookListener
 
 DEFAULT_DATA = default_data_dir()
 STATIC_MIME = {'.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css'}
@@ -643,7 +643,7 @@ def make_server(data_dir=DEFAULT_DATA, port=8875, *, mobile_port=8876):
                 traceback.print_exc()
                 self.send(500, {'error':'操作未能完成，请刷新核对记录，并检查服务日志'})
 
-    class LocalListener(ThreadingHTTPServer):
+    class LocalListener(NotebookListener):
         request_queue_size = 64
         allow_reuse_address = os.name != 'nt'
 

@@ -18,6 +18,30 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]/'app'))
 from server import make_server
 
 
+class ListenerStartupTests(unittest.TestCase):
+    def test_numeric_loopback_startup_never_reverse_resolves_hostname(self):
+        with tempfile.TemporaryDirectory() as folder, \
+                patch('socket.getfqdn', side_effect=AssertionError('startup must not resolve DNS')):
+            server = make_server(folder, 0, mobile_port=0)
+            try:
+                self.assertEqual(server.server_name, '127.0.0.1')
+                self.assertEqual(server.server_port, server.server_address[1])
+                self.assertGreater(server.server_port, 0)
+            finally:
+                server.server_close()
+
+    def test_mobile_numeric_binding_never_reverse_resolves_hostname(self):
+        from http.server import BaseHTTPRequestHandler
+        from mobile_access import MobileListener
+        with patch('socket.getfqdn', side_effect=AssertionError('startup must not resolve DNS')):
+            server = MobileListener(('127.0.0.1', 0), BaseHTTPRequestHandler)
+            try:
+                self.assertEqual(server.server_name, '127.0.0.1')
+                self.assertEqual(server.server_port, server.server_address[1])
+            finally:
+                server.server_close()
+
+
 class PublicNotebookTests(unittest.TestCase):
     def setUp(self):
         folder=tempfile.TemporaryDirectory()

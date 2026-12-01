@@ -15,6 +15,7 @@ import threading
 import time
 from http.cookies import CookieError, SimpleCookie
 from http.server import ThreadingHTTPServer
+from socketserver import TCPServer
 
 from mobile_tls import tls_identity
 
@@ -125,6 +126,12 @@ def lan_interfaces(tailscale=None):
 
 class NotebookListener(ThreadingHTTPServer):
     request_queue_size = 64
+
+    def server_bind(self):
+        # All notebook listeners bind numeric local IPs. HTTPServer's reverse
+        # DNS lookup adds no useful identity and can block desktop readiness.
+        TCPServer.server_bind(self)
+        self.server_name, self.server_port = self.server_address[:2]
 
 
 class MobileListener(NotebookListener):
