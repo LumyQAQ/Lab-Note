@@ -351,7 +351,7 @@ function updateHeroAndInstall(releases) {
   for (const platform of ['mac', 'win']) {
     const pkg = releases.find(r => r[platform]?.download_url)?.[platform];
     if (!pkg) continue;
-    for (const section of ['guide']) {
+    for (const section of ['portable', 'guide']) {
       const link = document.getElementById(`${section}-${platform}-dl`);
       const version = document.getElementById(`${section}-${platform}-ver`);
       if (link) link.href = pkg.download_url;

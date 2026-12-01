@@ -21,8 +21,8 @@
       } catch (_) {}
     })();
   </script>
-  <link rel="stylesheet" href="share.css?v=1.8.0-beta.1-2">
-  <script defer src="share.js?v=1.8.0-beta.1-2"></script>
+  <link rel="stylesheet" href="share.css?v=1.8.0-beta.1-3">
+  <script defer src="share.js?v=1.8.0-beta.1-3"></script>
 </head>
 <body>
   <a class="skip" href="#main">跳到正文</a>
@@ -54,16 +54,40 @@
           </div>
           <h1 lang="en">Lab Note<span aria-hidden="true">.</span></h1>
           <p class="lead">从培养瓶、培养皿、多孔板到冻存盒，查清每份细胞的来源、每日观察与后续实验。</p>
-          <div class="hero-actions">
-            <a class="button" id="hero-mac-dl" href="https://github.com/LumyQAQ/Lab-Note/releases/download/v1.8.0-beta.1/Lab-Note-v1.8.0-beta.1-macOS-arm64.dmg">
-              <span>macOS Apple silicon · Beta <small id="hero-mac-ver">v1.8.0-beta.1</small></span>
-              <span class="arrow" aria-hidden="true">↓</span>
-            </a>
-            <a class="button secondary-download" id="hero-win-dl" href="https://github.com/LumyQAQ/Lab-Note/releases/download/v1.8.0-beta.1/Lab-Note-v1.8.0-beta.1-Windows-x64-Setup.exe">
-              <span>Windows x64 · Beta <small id="hero-win-ver">v1.8.0-beta.1</small></span>
-              <span class="arrow" aria-hidden="true">↓</span>
-            </a>
-          </div>
+          <section class="version-choice" aria-labelledby="version-choice-title">
+            <h2 id="version-choice-title">先选版本，再下载安装</h2>
+            <article class="version-option version-option-beta" aria-labelledby="beta-choice-title">
+              <div class="version-heading">
+                <h3 id="beta-choice-title">桌面安装版</h3>
+                <strong class="channel-badge beta-badge">BETA 测试版</strong>
+              </div>
+              <p class="version-description">原生窗口、系统托盘与 WorkBuddy 接口。内置 Python，安装后直接打开。</p>
+              <p class="version-caution"><strong>适合尝鲜与反馈。</strong>仍在测试，可能遇到兼容性问题；尚未完成开发者签名与 Apple 公证，首次打开可能出现系统拦截提示。</p>
+              <div class="hero-actions">
+                <a class="button" id="hero-mac-dl" href="https://github.com/LumyQAQ/Lab-Note/releases/download/v1.8.0-beta.1/Lab-Note-v1.8.0-beta.1-macOS-arm64.dmg" aria-describedby="beta-platform-note">
+                  <span>下载 macOS DMG <small id="hero-mac-ver">v1.8.0-beta.1</small></span>
+                  <span class="arrow" aria-hidden="true">↓</span>
+                </a>
+                <a class="button secondary-download" id="hero-win-dl" href="https://github.com/LumyQAQ/Lab-Note/releases/download/v1.8.0-beta.1/Lab-Note-v1.8.0-beta.1-Windows-x64-Setup.exe" aria-describedby="beta-platform-note">
+                  <span>下载 Windows EXE <small id="hero-win-ver">v1.8.0-beta.1</small></span>
+                  <span class="arrow" aria-hidden="true">↓</span>
+                </a>
+              </div>
+              <p class="version-footnote" id="beta-platform-note">macOS 仅支持 Apple silicon · Windows x64 · <a href="#desktop-beta">安装说明</a></p>
+            </article>
+            <article class="version-option" aria-labelledby="portable-choice-title">
+              <div class="version-heading">
+                <h3 id="portable-choice-title">便携版</h3>
+                <strong class="channel-badge stable-badge">macOS 正式版</strong>
+              </div>
+              <p class="version-description">日常使用可选 macOS 正式版。解压后在浏览器打开工作台；macOS 需 Python 3.9+，Windows 已内置运行环境。</p>
+              <div class="portable-actions">
+                <a id="portable-mac-dl" href="downloads/lab-note-v1.7.1.zip">macOS 正式版 ZIP <small id="portable-mac-ver">v1.7.1</small><span aria-hidden="true"> ↓</span></a>
+                <a id="portable-win-dl" href="https://github.com/LumyQAQ/Lab-Note/releases/download/v1.7.1-preview.1/Lab-Note-1.7.1-preview.1-Windows-x64.zip">Windows 预览版 ZIP <small id="portable-win-ver">v1.7.1-preview.1</small><span aria-hidden="true"> ↓</span></a>
+              </div>
+              <p class="version-footnote">Windows 便携包仍为预览版。<a href="#install-latest-summary">查看便携包安装与升级</a></p>
+            </article>
+          </section>
           <p class="platforms">
             <a href="#desktop-beta">桌面版安装说明</a>
             <b>·</b>

@@ -238,6 +238,44 @@ nav a:hover, .inline:hover, .footer a:hover { text-decoration-color: currentColo
   text-underline-offset: 3px;
 }
 
+/* Release choice stays visible before any download. */
+.intro-copy { min-width: 0; }
+.version-choice { margin-top: 24px; }
+.version-choice > h2 { margin-bottom: 10px; font-size: 15px; font-weight: 650; }
+.version-option { padding: 16px 18px; border: 1px solid var(--line-strong); border-radius: 12px; background: var(--surface); }
+.version-option + .version-option { margin-top: 12px; }
+.version-heading { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px; }
+.version-heading h3 { font-size: 18px; line-height: 1.3; }
+.channel-badge { padding: 3px 9px; border-radius: 5px; font-size: 12px; letter-spacing: .03em; }
+.beta-badge { background: #8a4b08; color: #fff6df; }
+.stable-badge { background: var(--pill-bg); color: var(--ink); }
+.version-option-beta { border: 2px solid #b47926; background: #fff9ec; }
+.version-description { margin-top: 9px; color: var(--ink-soft); font-size: 13px; line-height: 1.65; }
+.version-caution { margin-top: 8px; color: #794408; font-size: 12px; line-height: 1.65; }
+.version-choice .hero-actions { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; margin-top: 12px; }
+.version-choice .button { justify-content: space-between; gap: 5px; padding: 9px 12px; font-size: 13px; }
+.version-choice .button small { display: block; margin: 5px 0 0; white-space: nowrap; font-size: 11px; }
+.version-footnote { margin-top: 9px; font-size: 11px; color: var(--muted); }
+.version-footnote a { text-decoration: underline; text-underline-offset: 3px; }
+.portable-actions { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; margin-top: 10px; }
+.portable-actions a { display: block; min-height: 44px; padding-block: 4px; font-size: 12px; font-weight: 650; text-decoration: underline; text-underline-offset: 3px; }
+.portable-actions small { display: block; font: 11px/1.4 var(--mono); white-space: nowrap; text-decoration: none; }
+.portable-actions a:hover { color: var(--forest); }
+:root[data-theme="dark"] .version-option-beta { background: #292316; border-color: #c69a4e; }
+:root[data-theme="dark"] .beta-badge { background: #f2ca7c; color: #352407; }
+:root[data-theme="dark"] .version-caution { color: #f2ca7c; }
+@media (min-width: 861px) {
+  .intro h1 { font-size: clamp(54px, 5vw, 72px); margin-block: 12px; }
+  .intro .lead { font-size: 18px; }
+  .hero { align-items: start; padding-block: 32px; }
+  .demo { align-self: center; }
+}
+@media (max-width: 420px) {
+  .version-option { padding: 14px; }
+  .version-choice .hero-actions, .portable-actions { grid-template-columns: 1fr; gap: 8px; }
+  .version-choice .button small { display: inline-block; margin: 0 0 0 6px; }
+}
+
 /* Interactive Demo Card */
 .demo {
   min-width: 0;
