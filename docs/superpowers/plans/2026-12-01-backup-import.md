@@ -20,4 +20,6 @@ Constraints: No private data access. No cloud upload. Preserve existing stable p
 - Custom backup directory errors fail safely; new recovery copy is retained independently.
 - Existing records are never silently overwritten and mobile clients cannot invoke import.
 
-Validation checkpoint: 136 Python tests (one Windows-native test skipped on macOS), 26 Node/browser tests, 5 packaging tests, embedded macOS runtime import/MCP/EOF checks passed. Independent UI review issue fixed and re-reviewed; backend review fixes cover legacy schema, unavailable recovery and malformed entities. Cloud installation validation pending.
+Validation checkpoint: 138 Python tests (one Windows-native test skipped on macOS), 26 Node/browser tests, 5 packaging tests, embedded macOS runtime import/MCP/EOF checks passed. Independent UI review issue fixed and re-reviewed; backend review fixes cover legacy schema, unavailable recovery and malformed entities. Cloud installation validation pending.
+
+Review fix: upload reads and native folder selection run outside the store lock; two real-connection regressions pass. Data/template changes retain atomic recovery guards. Full browser suite (26) and embedded-runtime import checks passed again.

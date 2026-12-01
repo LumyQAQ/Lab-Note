@@ -500,15 +500,6 @@ def make_server(data_dir=DEFAULT_DATA, port=8875, *, mobile_port=8876):
                 self.send(500, {'error':'读取失败，请检查本地服务日志'})
 
         def do_POST(self):
-            # Sharing shutdown must not wait for mobile requests holding this lock.
-            if self.path in ('/api/sharing', '/api/stop'):
-                return self._do_POST_locked()
-            with store.lock:
-                if store._import_unavailable and self.path != '/api/stop':
-                    return self.send(503, {'error':'导入恢复尚未完成，已暂停读写；请检查磁盘后重启工作台'})
-                return self._do_POST_locked()
-
-        def _do_POST_locked(self):
             if not self.valid_host():return self.send(403,{'error':'工作台地址无效'})
             origins = self.headers.get_all('Origin', [])
             if self.mobile:
@@ -543,7 +534,11 @@ def make_server(data_dir=DEFAULT_DATA, port=8875, *, mobile_port=8876):
                     blob = self.rfile.read(size)
                     if len(blob) != size:
                         raise ValueError('备份上传未完成，请重新选择文件')
-                    return self.send(200, backup_importer.preview(blob))
+                    with store.lock:
+                        if store._import_unavailable:
+                            return self.send(503, {'error':'导入恢复尚未完成，已暂停读写；请检查磁盘后重启工作台'})
+                        result = backup_importer.preview(blob)
+                    return self.send(200, result)
                 if self.headers.get_content_type() != 'application/json':
                     return self.send(415, {'error':'需要 JSON 请求'})
                 size = int(self.headers.get('Content-Length', '0'))
@@ -553,8 +548,6 @@ def make_server(data_dir=DEFAULT_DATA, port=8875, *, mobile_port=8876):
                 data = json.loads(self.rfile.read(size))
                 if not isinstance(data, dict):
                     raise ValueError('无效请求')
-                if self.path == '/api/backup-import/commit':
-                    return self.send(200, backup_importer.commit(data.get('import_id'), data.get('revision'), data.get('confirm_replace')))
                 if self.path == '/api/sharing':
                     action = data.get('action')
                     if action == 'start':
@@ -576,104 +569,25 @@ def make_server(data_dir=DEFAULT_DATA, port=8875, *, mobile_port=8876):
                     self.send(200,{'stopping':True})
                     self.server.shutdown()
                     return
-                if self.path=='/api/lab/word':
+                picked = None
+                if self.path == '/api/backup-dir/pick':
                     with store.lock:
-                        rec=store.get_lab_record(data.get('record_id'),data.get('snapshot'))
-                        if rec['version']!=data.get('version') or rec['updated_at']!=data.get('record_updated_at'):raise Conflict('版本已变化，请重新打开记录')
-                        if word_config().get('confirm_before_export') and data.get('format_confirmed') is not True:raise ValueError('请先确认文档格式')
-                        tpl=word_templates.resolve_active_template(store.directory, data.get('template_id'))
-                        blob=make_word(rec,load_schema(),data.get('format'),template=tpl);ed=edition_meta(rec,blob)
-                        result={'edition':ed,'document':base64.b64encode(blob).decode('ascii'),'template_id':tpl['id'],'template_name':tpl['name']}
-                        if not data.get('snapshot'):
-                            result['state']=store.mutate('word_issue',{'edition':ed},data.get('revision'));result['undo']=store.undo_info()
-                        return self.send(200,result)
-                if self.path == '/api/word-templates/import':
-                    raw_b64 = data.get('content_base64')
-                    if not isinstance(raw_b64, str) or not raw_b64.strip():
-                        raise ValueError('请上传有效的 .docx 模板文件')
-                    try:
-                        blob = base64.b64decode(raw_b64, validate=True)
-                    except (ValueError, binascii.Error) as exc:
-                        raise ValueError('模板文件 Base64 编码无效') from exc
-                    if len(blob) > 10 * 1024 * 1024:
-                        raise ValueError('模板文件不能超过 10 MiB')
-                    with store.lock:
-                        entry = word_templates.import_template(
-                            store.directory,
-                            name=data.get('name', ''),
-                            filename=data.get('filename', 'template.docx'),
-                            content_bytes=blob,
-                            notes=data.get('notes', ''),
-                            set_as_default=bool(data.get('set_as_default', False)),
-                        )
-                        return self.send(200, {'template': entry, **word_templates.list_templates(store.directory)})
-                if self.path == '/api/word-templates/default':
-                    with store.lock:
-                        return self.send(200, word_templates.set_default_template(store.directory, data.get('template_id')))
-                if self.path == '/api/word-templates/delete':
-                    with store.lock:
-                        return self.send(200, word_templates.delete_template(store.directory, data.get('template_id')))
-                if self.path == '/api/command':
-                    if data.get('action') == 'word_issue':
-                        raise ValueError('请从 Word 导出入口生成文档')
-                    state = store.mutate(data.get('action'), data.get('payload', {}), data.get('revision'),
-                                         client_request_id=data.get('client_request_id'))
-                    result={'state':state,'undo':store.undo_info(),'workday':store.workday(),
-                            'medium_recipes':store.medium_recipes()}
-                    if data.get('action')=='undo':
-                        result['histories']={'cell_names':store.cell_names(),'treatments':store.treatments(),
-                                             'medium_history':store.medium_history(),'count_history':store.count_history()}
-                    elif (data['action'] in ('transfer','relocate')
-                          or (data['action']=='create' and 'medium' in data['payload'])
-                          or (data['action']=='activity' and 'medium_patch' in data['payload'])
-                          or (data['action']=='wells' and 'medium' in data['payload'].get('patch',{}))):
-                        result['histories']={'medium_history':store.medium_history()}
-                    self.send(200,result)
-                elif self.path == '/api/snapshot':
-                    if not isinstance(data.get('revision'), int):
-                        raise ValueError('快照缺少版本')
-                    snap = store.snapshot(expected_revision=data['revision'])
-                    self.send(200, snap)
-                elif self.path == '/api/compact':
-                    with store.lock:
-                        backup = store.backup()
-                        result = store.compact_storage(keep_recent=10, vacuum=True)
-                    self.send(200, {**result, 'backup':backup.name, 'last_backup':backup.name})
-                elif self.path == '/api/backup-dir':
-                    if data.get('reset') is True:
-                        info = store.set_backup_dir(None)
-                    else:
-                        if 'path' not in data:
-                            raise ValueError('请提供备份目录路径')
-                        info = store.set_backup_dir(data.get('path'))
-                    self.send(200, info)
-                elif self.path == '/api/backup-dir/open':
-                    target = open_local_directory(store.backup_dir())
-                    self.send(200, {'opened': str(target)})
-                elif self.path == '/api/backup-dir/pick':
-                    picked = pick_local_directory(store.backup_dir())
+                        if store._import_unavailable:
+                            return self.send(503, {'error':'导入恢复尚未完成，已暂停读写；请检查磁盘后重启工作台'})
+                        initial_dir = store.backup_dir()
+                    # A native dialog may remain open indefinitely. Recheck the
+                    # recovery guard under the lock before applying its result.
+                    picked = pick_local_directory(initial_dir)
                     if not picked:
                         return self.send(200, {'cancelled': True})
-                    if data.get('apply') is True:
-                        return self.send(200, {'cancelled': False, 'path': picked, **store.set_backup_dir(picked)})
-                    self.send(200, {'cancelled': False, 'path': picked})
-                elif self.path == '/api/v1/actions/culture-check':
-                    self.send(200, agent_api.v1_action_culture_check(store, data))
-                elif self.path == '/api/v1/actions/cryo-store':
-                    self.send(200, agent_api.v1_action_cryo_store(store, data))
-                elif self.path == '/api/v1/actions/cryo-withdraw':
-                    self.send(200, agent_api.v1_action_cryo_withdraw(store, data))
-                elif self.path == '/api/v1/actions/record-save':
-                    self.send(200, agent_api.v1_action_record_save(store, data))
-                elif self.path == '/api/v1/actions/record-export-word':
-                    self.send(200, agent_api.v1_action_record_export_word(store, data))
-                elif self.path == '/api/v1/actions/undo':
-                    self.send(200, agent_api.v1_action_undo(store, data))
-                elif self.path == '/api/backup':
-                    backup = store.backup()
-                    self.send(200, {'filename':backup.name,'url':'/api/backups/'+backup.name,'backup_dir':str(backup.parent)})
-                else:
-                    self.send(404, {'error':'操作不存在'})
+                    if data.get('apply') is not True:
+                        return self.send(200, {'cancelled': False, 'path': picked})
+                # Authentication, body reads and JSON parsing never hold the
+                # data lock. Keep the guard atomic with state/template changes.
+                with store.lock:
+                    if store._import_unavailable:
+                        return self.send(503, {'error':'导入恢复尚未完成，已暂停读写；请检查磁盘后重启工作台'})
+                    return self._do_POST_locked(data, picked)
             except Conflict as error:
                 self.send(409, {'error':str(error), 'conflict':error.conflict})
             except (ValueError, KeyError, TypeError) as error:
@@ -681,6 +595,103 @@ def make_server(data_dir=DEFAULT_DATA, port=8875, *, mobile_port=8876):
             except Exception:
                 traceback.print_exc()
                 self.send(500, {'error':'操作未能完成，请刷新核对记录，并检查服务日志'})
+
+        def _do_POST_locked(self, data, picked=None):
+            if self.path == '/api/backup-import/commit':
+                return self.send(200, backup_importer.commit(data.get('import_id'), data.get('revision'), data.get('confirm_replace')))
+            if self.path=='/api/lab/word':
+                with store.lock:
+                    rec=store.get_lab_record(data.get('record_id'),data.get('snapshot'))
+                    if rec['version']!=data.get('version') or rec['updated_at']!=data.get('record_updated_at'):raise Conflict('版本已变化，请重新打开记录')
+                    if word_config().get('confirm_before_export') and data.get('format_confirmed') is not True:raise ValueError('请先确认文档格式')
+                    tpl=word_templates.resolve_active_template(store.directory, data.get('template_id'))
+                    blob=make_word(rec,load_schema(),data.get('format'),template=tpl);ed=edition_meta(rec,blob)
+                    result={'edition':ed,'document':base64.b64encode(blob).decode('ascii'),'template_id':tpl['id'],'template_name':tpl['name']}
+                    if not data.get('snapshot'):
+                        result['state']=store.mutate('word_issue',{'edition':ed},data.get('revision'));result['undo']=store.undo_info()
+                    return self.send(200,result)
+            if self.path == '/api/word-templates/import':
+                raw_b64 = data.get('content_base64')
+                if not isinstance(raw_b64, str) or not raw_b64.strip():
+                    raise ValueError('请上传有效的 .docx 模板文件')
+                try:
+                    blob = base64.b64decode(raw_b64, validate=True)
+                except (ValueError, binascii.Error) as exc:
+                    raise ValueError('模板文件 Base64 编码无效') from exc
+                if len(blob) > 10 * 1024 * 1024:
+                    raise ValueError('模板文件不能超过 10 MiB')
+                with store.lock:
+                    entry = word_templates.import_template(
+                        store.directory,
+                        name=data.get('name', ''),
+                        filename=data.get('filename', 'template.docx'),
+                        content_bytes=blob,
+                        notes=data.get('notes', ''),
+                        set_as_default=bool(data.get('set_as_default', False)),
+                    )
+                    return self.send(200, {'template': entry, **word_templates.list_templates(store.directory)})
+            if self.path == '/api/word-templates/default':
+                with store.lock:
+                    return self.send(200, word_templates.set_default_template(store.directory, data.get('template_id')))
+            if self.path == '/api/word-templates/delete':
+                with store.lock:
+                    return self.send(200, word_templates.delete_template(store.directory, data.get('template_id')))
+            if self.path == '/api/command':
+                if data.get('action') == 'word_issue':
+                    raise ValueError('请从 Word 导出入口生成文档')
+                state = store.mutate(data.get('action'), data.get('payload', {}), data.get('revision'),
+                                     client_request_id=data.get('client_request_id'))
+                result={'state':state,'undo':store.undo_info(),'workday':store.workday(),
+                        'medium_recipes':store.medium_recipes()}
+                if data.get('action')=='undo':
+                    result['histories']={'cell_names':store.cell_names(),'treatments':store.treatments(),
+                                         'medium_history':store.medium_history(),'count_history':store.count_history()}
+                elif (data['action'] in ('transfer','relocate')
+                      or (data['action']=='create' and 'medium' in data['payload'])
+                      or (data['action']=='activity' and 'medium_patch' in data['payload'])
+                      or (data['action']=='wells' and 'medium' in data['payload'].get('patch',{}))):
+                    result['histories']={'medium_history':store.medium_history()}
+                self.send(200,result)
+            elif self.path == '/api/snapshot':
+                if not isinstance(data.get('revision'), int):
+                    raise ValueError('快照缺少版本')
+                snap = store.snapshot(expected_revision=data['revision'])
+                self.send(200, snap)
+            elif self.path == '/api/compact':
+                with store.lock:
+                    backup = store.backup()
+                    result = store.compact_storage(keep_recent=10, vacuum=True)
+                self.send(200, {**result, 'backup':backup.name, 'last_backup':backup.name})
+            elif self.path == '/api/backup-dir':
+                if data.get('reset') is True:
+                    info = store.set_backup_dir(None)
+                else:
+                    if 'path' not in data:
+                        raise ValueError('请提供备份目录路径')
+                    info = store.set_backup_dir(data.get('path'))
+                self.send(200, info)
+            elif self.path == '/api/backup-dir/open':
+                target = open_local_directory(store.backup_dir())
+                self.send(200, {'opened': str(target)})
+            elif self.path == '/api/backup-dir/pick':
+                self.send(200, {'cancelled': False, 'path': picked, **store.set_backup_dir(picked)})
+            elif self.path == '/api/v1/actions/culture-check':
+                self.send(200, agent_api.v1_action_culture_check(store, data))
+            elif self.path == '/api/v1/actions/cryo-store':
+                self.send(200, agent_api.v1_action_cryo_store(store, data))
+            elif self.path == '/api/v1/actions/cryo-withdraw':
+                self.send(200, agent_api.v1_action_cryo_withdraw(store, data))
+            elif self.path == '/api/v1/actions/record-save':
+                self.send(200, agent_api.v1_action_record_save(store, data))
+            elif self.path == '/api/v1/actions/record-export-word':
+                self.send(200, agent_api.v1_action_record_export_word(store, data))
+            elif self.path == '/api/v1/actions/undo':
+                self.send(200, agent_api.v1_action_undo(store, data))
+            elif self.path == '/api/backup':
+                backup = store.backup()
+                self.send(200, {'filename':backup.name,'url':'/api/backups/'+backup.name,'backup_dir':str(backup.parent)})
+            else:
+                self.send(404, {'error':'操作不存在'})
 
     class LocalListener(NotebookListener):
         request_queue_size = 64

@@ -366,6 +366,83 @@ class BackupImportHttpTests(unittest.TestCase):
             return response.status, json.loads(data) if response.headers.get_content_type() == 'application/json' else data
         finally: connection.close()
 
+    def test_partial_upload_does_not_block_state_read(self):
+        from http.client import HTTPConnection
+        import threading
+        archive = bundle(Store(Path(self.tmp.name) / 'source'))
+        reading, finished = threading.Event(), threading.Event()
+        results = []
+        handler = self.server.RequestHandlerClass
+        original_post = handler.do_POST
+
+        def observe_read(request):
+            original_read = request.rfile.read
+            def read(size):
+                reading.set()
+                return original_read(size)
+            with patch.object(request.rfile, 'read', side_effect=read):
+                return original_post(request)
+
+        def get_state():
+            results.append(self.request('GET', '/api/state'))
+            finished.set()
+
+        upload = HTTPConnection('127.0.0.1', self.server.server_port, timeout=5)
+        worker = threading.Thread(target=get_state)
+        try:
+            with patch.object(handler, 'do_POST', observe_read):
+                upload.putrequest('POST', '/api/backup-import/preview')
+                upload.putheader('X-Lab-Token', self.token)
+                upload.putheader('Content-Type', 'application/zip')
+                upload.putheader('Content-Length', str(len(archive)))
+                upload.endheaders(archive[:1])
+                self.assertTrue(reading.wait(2))
+                worker.start()
+                responsive = finished.wait(1)
+                # Finish the upload before asserting so a failing implementation
+                # also releases the blocked reader and closes both connections.
+                upload.send(archive[1:])
+                response = upload.getresponse()
+                response.read()
+                self.assertEqual(response.status, 200)
+        finally:
+            upload.close()
+            if worker.ident is not None:
+                worker.join(5)
+        self.assertTrue(responsive, 'partial ZIP upload blocked GET /api/state')
+        self.assertEqual(results[0][0], 200)
+        self.assertEqual(results[0][1]['state']['revision'], 0)
+
+    def test_native_directory_picker_does_not_block_state_read(self):
+        import threading
+        entered, release, finished = threading.Event(), threading.Event(), threading.Event()
+        results, state_results = [], []
+        def pick(initial_dir):
+            entered.set()
+            if not release.wait(5):
+                raise RuntimeError('test picker was not released')
+            return None
+        def get_state():
+            state_results.append(self.request('GET', '/api/state'))
+            finished.set()
+        picker = threading.Thread(target=lambda: results.append(
+            self.request('POST', '/api/backup-dir/pick', {'apply':True})))
+        reader = threading.Thread(target=get_state)
+        with patch('server.pick_local_directory', side_effect=pick):
+            picker.start()
+            try:
+                self.assertTrue(entered.wait(2))
+                reader.start()
+                responsive = finished.wait(1)
+            finally:
+                release.set()
+                picker.join(5)
+                if reader.ident is not None:
+                    reader.join(5)
+        self.assertTrue(responsive, 'native directory picker blocked GET /api/state')
+        self.assertEqual(state_results[0][0], 200)
+        self.assertEqual(results, [(200, {'cancelled':True})])
+
     def test_authentic_export_http_round_trip_and_conflict(self):
         self.server.store.mutate('create', {'type':'T25','name':'HTTP synthetic'}, 0)
         status, backup = self.request('POST', '/api/backup', {})
