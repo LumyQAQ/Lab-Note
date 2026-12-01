@@ -220,3 +220,4 @@
 !/desktop-tauri/src-tauri/icons/128x128@2x.png
 !/desktop-tauri/.gitignore
 !/desktop-tauri/scripts/run_preflight.py
+!/tests/test_launch_diagnostics.py

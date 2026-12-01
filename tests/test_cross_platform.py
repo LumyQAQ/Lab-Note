@@ -21,6 +21,16 @@ import platform_config
 
 
 class CrossPlatformTests(unittest.TestCase):
+    def run_launcher(self, args, **kwargs):
+        """Include launcher diagnostics in CI failures before temp dirs disappear."""
+        kwargs.pop('check', None)
+        kwargs.setdefault('capture_output', True)
+        kwargs.setdefault('encoding', 'utf-8')
+        result = subprocess.run(args, **kwargs)
+        self.assertEqual(result.returncode, 0,
+                         f'Launcher exit {result.returncode}\nstdout:\n{result.stdout}\nstderr:\n{result.stderr}')
+        return result
+
     def test_data_locations_and_timezone_fallback(self):
         with tempfile.TemporaryDirectory() as folder:
             with patch.dict(os.environ, {'LOCALAPPDATA': folder}), patch.object(sys, 'platform', 'win32'):
@@ -76,11 +86,11 @@ class CrossPlatformTests(unittest.TestCase):
             args=entry+['--no-open','--data-dir',str(data),'--port',str(port)]
             pidfile=data/'server.pid'
             try:
-                subprocess.run(args,cwd=ROOT,check=True,stdin=subprocess.DEVNULL,timeout=35)
+                self.run_launcher(args,cwd=ROOT,check=True,stdin=subprocess.DEVNULL,timeout=35)
                 b=json.loads(get('/api/state'));self.assertEqual(Path(b['data_dir']),data.resolve())
                 self.assertEqual(b['state']['containers'],[]);self.assertEqual(b['state'].get('lab_records',[]),[])
                 pid=pidfile.read_text()
-                subprocess.run(args,cwd=ROOT,check=True,stdin=subprocess.DEVNULL,timeout=20)
+                self.run_launcher(args,cwd=ROOT,check=True,stdin=subprocess.DEVNULL,timeout=20)
                 self.assertEqual(pid,pidfile.read_text())
                 cmd=post('/api/command',{'action':'create','payload':{'name':'临时核验','type':'6孔板'},'revision':b['state']['revision']},b['token'])
                 self.assertEqual(cmd['state']['containers'][0]['name'],'临时核验')
@@ -91,7 +101,7 @@ class CrossPlatformTests(unittest.TestCase):
                 self.assertEqual(json.loads(get('/api/state'))['state']['revision'],cmd['state']['revision'])
             finally:
                 if pidfile.exists():
-                    subprocess.run([*entry,'--stop','--data-dir',str(data)],cwd=ROOT,check=True,stdin=subprocess.DEVNULL,timeout=20)
+                    self.run_launcher([*entry,'--stop','--data-dir',str(data)],cwd=ROOT,check=True,stdin=subprocess.DEVNULL,timeout=20)
                     for _ in range(60):
                         with socket.socket() as s:
                             if s.connect_ex(('127.0.0.1',port))!=0:break
@@ -116,13 +126,13 @@ class CrossPlatformTests(unittest.TestCase):
                 pass  # An existing local service also exercises the fallback.
             command=[sys.executable,'-X','utf8',str(ROOT/'app'/'launch.py'),'--data-dir',tmp]
             try:
-                first=subprocess.run(command+['--no-open'],check=True,capture_output=True,encoding='utf-8',timeout=25)
+                first=self.run_launcher(command+['--no-open'],check=True,capture_output=True,encoding='utf-8',timeout=25)
                 meta=json.loads((Path(tmp)/'server.json').read_text())
                 self.assertNotEqual(meta['port'],8875)
                 self.assertIn(':'+str(meta['port']),first.stdout)
-                subprocess.run(command+['--no-open'],check=True,capture_output=True,timeout=15)
+                self.run_launcher(command+['--no-open'],check=True,capture_output=True,timeout=15)
                 self.assertEqual(meta,json.loads((Path(tmp)/'server.json').read_text()))
                 status=subprocess.check_output(command+['--status'],encoding='utf-8')
                 self.assertIn(':'+str(meta['port']),status)
             finally:
-                subprocess.run(command+['--stop'],check=True,capture_output=True,timeout=15)
+                self.run_launcher(command+['--stop'],check=True,capture_output=True,timeout=15)

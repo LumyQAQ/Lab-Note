@@ -26,20 +26,29 @@ def endpoint(port):
     return f'http://127.0.0.1:{port}'
 
 
-def running_server(port,data):
+def running_server(port,data,*,diagnostic=None):
     url=endpoint(port)
+    details = diagnostic if diagnostic is not None else {}
+    details.clear()
+    details["health_port"] = port
     try:
         try:
             response=HTTP.open(url+'/api/health',timeout=.8)
         except HTTPError as error:
+            details['health_status'] = error.code
             if error.code!=404 or port!=8875 or data!=default_data_dir().resolve():raise
             error.close()
             response=HTTP.open(url+'/api/state',timeout=10)  # Recognize an existing v1.0 service.
-        with response:info=json.load(response)
+        with response:
+            details['health_status'] = getattr(response, 'status', 200)
+            info=json.load(response)
+        details['health_app_match'] = info.get('app') == 'lab-culture-v1'
+        details['health_pid'] = info.get('pid') if type(info.get('pid')) is int else None
+        details['health_data_dir_match'] = bool(info.get('data_dir') and Path(info['data_dir']).resolve() == data)
         if info.get('app')=='lab-culture-v1' and info.get('data_dir') and Path(info['data_dir']).resolve()==data:
             return info
-    except (OSError,ValueError,TypeError,AttributeError):
-        pass
+    except (OSError,ValueError,TypeError,AttributeError) as error:
+        details['health_error'] = type(error).__name__
     return None
 
 
@@ -88,10 +97,14 @@ def start(data,port):
             child=subprocess.Popen(args,cwd=ROOT,stdin=subprocess.DEVNULL,stdout=log,stderr=log,**options)
         try:
             until=time.monotonic()+15
+            diagnostic = {'child_pid': child.pid}
+            health_diagnostic = {}
             while time.monotonic()<until:
                 if ready.is_file():
-                    bound=json.loads(ready.read_text(encoding='ascii'))['port']
-                    info=running_server(bound,data)
+                    ready_info=json.loads(ready.read_text(encoding='ascii'))
+                    bound=ready_info['port']
+                    diagnostic.update({'ready_port': bound, 'ready_pid': ready_info.get('pid')})
+                    info=running_server(bound,data,diagnostic=health_diagnostic)
                     if info and info.get('pid')==child.pid:
                         (data/'server.pid').write_text(str(child.pid),encoding='ascii')
                         metadata=data/'server.json.tmp'
@@ -108,7 +121,13 @@ def start(data,port):
                     reason=lines[-1] if lines else f'后台进程退出，代码 {code}'
                     raise SystemExit(f'启动失败：{reason}\n详细日志：{log_path}')
                 time.sleep(.12)
-            raise SystemExit(f'工作台在 15 秒内未就绪。请查看本次启动日志：{log_path}')
+            diagnostic.update({'ready_exists': ready.is_file(), 'child_exit': child.poll(),
+                               'new_log_bytes': max(0, log_path.stat().st_size - offset),
+                               **health_diagnostic})
+            # Never echo HTTP response bodies, runtime.json, or arbitrary log lines:
+            # these can contain desktop credentials or notebook content.
+            safe = json.dumps(diagnostic, ensure_ascii=True, sort_keys=True)
+            raise SystemExit(f'工作台在 15 秒内未就绪。启动诊断：{safe}\n本次启动日志：{log_path}')
         except BaseException:
             if child.poll() is None:
                 child.terminate();child.wait(timeout=5)
