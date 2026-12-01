@@ -30,6 +30,19 @@ impl OwnedChild {
 }
 impl Drop for OwnedChild { fn drop(&mut self) { self.shutdown(); } }
 
+
+fn cleanup_owned_metadata(data_dir: &Path, pid: u32, reaped: bool) {
+    if !reaped { return; }
+    for name in ["runtime.json", "server.json"] {
+        let path = data_dir.join(name);
+        if let Ok(bytes) = fs::read(&path) {
+            if serde_json::from_slice::<Value>(&bytes).ok().and_then(|v| v["pid"].as_u64()) == Some(pid as u64) {
+                let _ = fs::remove_file(path);
+            }
+        }
+    }
+}
+
 struct State {
     child: Mutex<Option<OwnedChild>>,
     stopped: AtomicBool,
@@ -46,12 +59,8 @@ impl State {
         if let Some(mut child) = self.child.lock().unwrap_or_else(|e| e.into_inner()).take() {
             let pid = child.child.id();
             let outcome = child.shutdown();
-            // Only remove launcher metadata belonging to our own child.
-            if let Ok(bytes) = fs::read(self.data_dir.join("server.json")) {
-                if serde_json::from_slice::<Value>(&bytes).ok().and_then(|v| v["pid"].as_u64()) == Some(pid as u64) {
-                    let _ = fs::remove_file(self.data_dir.join("server.json"));
-                }
-            }
+            // A forced exit cannot run Python's finally block. Clean up only this reaped child's metadata.
+            cleanup_owned_metadata(&self.data_dir, pid, outcome.reaped);
             let mut report = self.smoke_result.lock().unwrap();
             report["forced"] = json!(outcome.forced);
             report["reaped"] = json!(outcome.reaped);

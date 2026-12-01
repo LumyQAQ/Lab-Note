@@ -51,11 +51,27 @@ fn owned_child_forces_only_after_grace_period_and_reaps() {
     let python = if cfg!(windows) { "python" } else { "python3" };
     let child = Command::new(python).args(["-c", "import time; time.sleep(60)"])
         .stdin(Stdio::piped()).stdout(Stdio::null()).spawn().unwrap();
-    let mut owned = OwnedChild { child };
+    let pid = child.id();
+    let dir = tempfile::tempdir().unwrap();
+    for name in ["runtime.json", "server.json"] {
+        fs::write(dir.path().join(name), serde_json::to_vec(&json!({"pid": pid})).unwrap()).unwrap();
+    }
+    let state = State {
+        child: Mutex::new(Some(OwnedChild { child })), stopped: AtomicBool::new(false),
+        page_loaded: AtomicBool::new(false), allowed_origin: Mutex::new(None),
+        data_dir: dir.path().into(), smoke: true, smoke_result: Mutex::new(json!({"ok": true})),
+        second_instances: AtomicUsize::new(0),
+    };
     let start = Instant::now();
-    assert!(owned.shutdown().forced);
+    state.shutdown();
     assert!(start.elapsed() >= Duration::from_secs(3));
-    assert!(owned.child.try_wait().unwrap().is_some());
+    assert!(!process_alive(pid));
+    assert!(state.child.lock().unwrap().is_none());
+    let report = state.smoke_result.lock().unwrap();
+    assert_eq!(report["forced"], true);
+    assert_eq!(report["reaped"], true);
+    assert_eq!(report["runtime_removed"], true);
+    for name in ["runtime.json", "server.json"] { assert!(!dir.path().join(name).exists()); }
 }
 
 #[test]
@@ -82,4 +98,29 @@ fn child_drop_reaps_without_explicit_shutdown() {
     let pid = child.id();
     drop(OwnedChild { child });
     assert!(!process_alive(pid));
+}
+
+
+#[test]
+fn metadata_cleanup_requires_reaped_child_and_matching_pid() {
+    let dir = tempfile::tempdir().unwrap();
+    for name in ["runtime.json", "server.json"] {
+        fs::write(dir.path().join(name), b"{\"pid\":42}").unwrap();
+    }
+    cleanup_owned_metadata(dir.path(), 42, false);
+    for name in ["runtime.json", "server.json"] { assert!(dir.path().join(name).exists()); }
+    cleanup_owned_metadata(dir.path(), 43, true);
+    for name in ["runtime.json", "server.json"] { assert!(dir.path().join(name).exists()); }
+    cleanup_owned_metadata(dir.path(), 42, true);
+    for name in ["runtime.json", "server.json"] { assert!(!dir.path().join(name).exists()); }
+}
+
+#[test]
+fn metadata_cleanup_preserves_malformed_or_missing_pid_files() {
+    let dir = tempfile::tempdir().unwrap();
+    for bytes in [b"partial-write".as_slice(), b"{}", b"{\"pid\":\"42\"}"] {
+        for name in ["runtime.json", "server.json"] { fs::write(dir.path().join(name), bytes).unwrap(); }
+        cleanup_owned_metadata(dir.path(), 42, true);
+        for name in ["runtime.json", "server.json"] { assert_eq!(fs::read(dir.path().join(name)).unwrap(), bytes); }
+    }
 }
