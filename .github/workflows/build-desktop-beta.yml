@@ -117,7 +117,7 @@ jobs:
       - name: Build locked Tauri installer
         working-directory: desktop-tauri
         shell: bash
-        run: python -B scripts/run_preflight.py --log desktop-build.log -- bash -c 'npm exec tauri -- build --bundles ${{ matrix.bundle }} -- --locked'
+        run: python -B scripts/run_preflight.py --log desktop-build.log -- npm exec tauri -- build --bundles ${{ matrix.bundle }} -- --locked
 
       - name: Install macOS DMG and validate installed application
         if: matrix.platform == 'macos-arm64'

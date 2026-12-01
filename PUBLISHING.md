@@ -29,3 +29,12 @@ Windows 与 macOS 共用主分支的应用源码。Windows 预览包由 `packagi
 5. 推送至 `main` 后等待 GitHub Pages 部署成功，到正式安装页复核版本时间线、下载和验签入口。[线上版本演进](https://lumyqaq.github.io/Lab-Note/#changelog)
 
 Windows 共享或证书代码变更时，先在待发布提交的验证分支运行 Windows 工作流，勾选 `source_preflight`。它会构建临时预览包并用随包 Python 验证 Windows 网卡发现、HTTPS 证书和启动入口。发布后再使用默认选项校验 GitHub 上的实际 ZIP。
+
+
+## 桌面 Beta 构建与验收
+
+桌面安装器使用 desktop-tauri/ 和 build-desktop-beta.yml。先对验证分支运行工作流，publish_release 保持 false；两个平台从实际安装位置检查冷启动、MCP、单一实例和后端退出。确认 DMG、NSIS 安装器和构建报告后，再以相同版本运行 publish_release=true。工作流仅在两端验收成功后创建预发布，且不会把 Beta 标记为稳定版 latest。
+
+发布时核对应用 VERSION、Tauri 配置和标签一致，更新桌面 Beta 的 Release 说明和 docs/releases.json 的 desktop 条目。便携包 mac/win 条目继续使用各自的稳定发行路径。原安装器下载后通过随附 Desktop-SHA256SUMS.txt 核对 SHA-256。
+
+资源仅由 scripts/build_release.py 的显式 app 文件清单加 VERSION、AUTHORS.md 组成，再加入哈希锁定的内嵌 Python。请保持三份 app/templates/*.docx、app/mcp/lab_note_mcp.py、app/integrations/workbuddy/lab-note-skill/SKILL.md 都在清单内。生成的 node_modules、target、resources 和任何运行数据均不提交。
