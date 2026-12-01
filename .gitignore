@@ -76,6 +76,7 @@
 !/docs/share.css
 !/docs/share.js
 !/scripts/build_release.py
+!/scripts/prepare_release.py
 !/tests/test_public_app.py
 !/启动实验日记.command
 !/AUTHORS.md

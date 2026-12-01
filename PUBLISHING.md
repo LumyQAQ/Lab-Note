@@ -33,9 +33,22 @@ Windows 共享或证书代码变更时，先在待发布提交的验证分支运
 
 ## 桌面 Beta 构建与验收
 
-桌面安装器使用 desktop-tauri/ 和 build-desktop-beta.yml。先对验证分支运行工作流，publish_release 保持 false；两个平台从实际安装位置检查冷启动、MCP、单一实例和后端退出。确认 DMG、NSIS 安装器和构建报告后，再以相同版本运行 publish_release=true。工作流仅在两端验收成功后创建预发布，且不会把 Beta 标记为稳定版 latest。
+桌面安装器使用 `desktop-tauri/` 和 `build-desktop-beta.yml`。版本同步先运行：
 
-发布时核对应用 VERSION、Tauri 配置和标签一致，更新桌面 Beta 的 Release 说明和 docs/releases.json 的 desktop 条目。便携包 mac/win 条目继续使用各自的稳定发行路径。原安装器下载后通过随附 Desktop-SHA256SUMS.txt 核对 SHA-256。
+```bash
+python3 scripts/prepare_release.py --desktop 1.8.3-beta.1
+# 仅核对一致性：
+python3 scripts/prepare_release.py --check
+```
+
+`publish-beta` 以 `needs: build-desktop` 为硬闸门，仅在 macOS 与 Windows 两端全部单测（Python 并行预检 + Node/Playwright + Rust `cargo test`）与实际安装位置冒烟自检全部通过后才会创建预发布，并在发布后立即于 GitHub 内网拉取线上公开链接逐个复核 SHA-256（无需再从本机慢速代理重复下载大包校验）。支持两种高速发版路径（均避免对同一 commit 编译两遍）：
+
+1. **单次直发 / 草稿发布（最快，省去二次构建）**：直接以 `publish_release=true`（如需人工确认再公开可加 `publish_draft=true`）触发工作流，两端验收全绿后直接创建预发布并完成线上 SHA-256 复核，不会把 Beta 标记为稳定版 `latest`。
+2. **预检后 15 秒复用产物发布（零重编译）**：若先在验证分支以 `publish_release=false` 跑预检并检查 artifact，确认无误合入同一 commit 到 `main` 后，只需传 `publish_release=true` 与 `publish_from_run_id=<预检 Run ID>`。工作流会自动校验该 Run 属于本仓库同一工作流、结论为 `success` 且 `head_sha` 与当前 `github.sha` 完全一致，随后直接复用已验证的 DMG/EXE 与 `BUILD-*.json` 发布并做线上下载校验。
+
+仅修改 `desktop-tauri/` 桌面壳而未改动 `app/*` 核心逻辑时，可只发桌面 Beta，不必每次同步发布 `v1.7.x` 便携包。
+
+发布时核对应用 `VERSION`、Tauri 配置和标签一致（`prepare_release.py --check`），更新桌面 Beta 的 Release 说明和 `docs/releases.json` 的 `desktop` 条目。便携包 `mac`/`win` 条目继续使用各自的稳定发行路径。原安装器下载后可通过随附 `Desktop-SHA256SUMS.txt` 核对 SHA-256。
 
 资源仅由 scripts/build_release.py 的显式 app 文件清单加 VERSION、AUTHORS.md 组成，再加入哈希锁定的内嵌 Python。请保持三份 app/templates/*.docx、app/mcp/lab_note_mcp.py、app/integrations/workbuddy/lab-note-skill/SKILL.md 都在清单内。生成的 node_modules、target、resources 和任何运行数据均不提交。
 

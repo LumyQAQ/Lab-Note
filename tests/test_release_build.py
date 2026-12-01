@@ -153,4 +153,60 @@ class WindowsBuildTests(unittest.TestCase):
             self.assertFalse((root / 'out').exists())
 
 
+class ReleaseAutomationHelperTests(unittest.TestCase):
+    def test_prepare_release_check_passes_on_repository(self):
+        prep = load('prepare_release', 'scripts/prepare_release.py')
+        expected, mismatches = prep.check_versions(ROOT)
+        self.assertTrue(expected)
+        self.assertEqual(mismatches, {})
+
+    def test_prepare_release_syncs_all_seven_version_targets_and_rejects_invalid(self):
+        prep = load('prepare_release', 'scripts/prepare_release.py')
+        with tempfile.TemporaryDirectory() as temp:
+            sandbox = Path(temp)
+            rel_paths = [
+                'VERSION',
+                'desktop-tauri/src-tauri/tauri.conf.json',
+                'desktop-tauri/package.json',
+                'desktop-tauri/package-lock.json',
+                'desktop-tauri/src-tauri/Cargo.toml',
+                'desktop-tauri/src-tauri/Cargo.lock',
+                '.github/workflows/build-desktop-beta.yml',
+            ]
+            for rel in rel_paths:
+                dst = sandbox / rel
+                dst.parent.mkdir(parents=True, exist_ok=True)
+                shutil.copyfile(ROOT / rel, dst)
+            with self.assertRaises(ValueError):
+                prep.sync_desktop_version('1.8.3', sandbox)
+            synced = prep.sync_desktop_version('1.8.9-beta.2', sandbox)
+            self.assertEqual(set(synced.values()), {'1.8.9-beta.2'})
+            expected, mismatches = prep.check_versions(sandbox)
+            self.assertEqual(expected, '1.8.9-beta.2')
+            self.assertEqual(mismatches, {})
+
+    def test_parallel_preflight_runner_executes_modules_and_reports_failures(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            tests_dir = root / 'tests'
+            tests_dir.mkdir()
+            (tests_dir / 'test_one.py').write_text('import unittest\nclass T(unittest.TestCase):\n def test_ok(self): self.assertEqual(1+1,2)\n')
+            (tests_dir / 'test_two.py').write_text('import unittest\nclass T(unittest.TestCase):\n def test_ok(self): self.assertTrue(True)\n')
+            log_file = root / 'ok.log'
+            ok = subprocess.run([sys.executable, '-B', str(ROOT / 'desktop-tauri/scripts/run_preflight.py'),
+                                 '--parallel', '2', '--tests-dir', str(tests_dir), '--log', str(log_file)],
+                                capture_output=True, text=True, timeout=30)
+            self.assertEqual(ok.returncode, 0, ok.stdout + ok.stderr)
+            self.assertIn('All 2 Python test modules passed', log_file.read_text(encoding='utf-8'))
+
+            (tests_dir / 'test_bad.py').write_text('import unittest\nclass T(unittest.TestCase):\n def test_fail(self): self.fail("boom")\n')
+            bad_log = root / 'bad.log'
+            bad = subprocess.run([sys.executable, '-B', str(ROOT / 'desktop-tauri/scripts/run_preflight.py'),
+                                  '--parallel', '2', '--tests-dir', str(tests_dir), '--log', str(bad_log)],
+                                 capture_output=True, text=True, timeout=30)
+            self.assertNotEqual(bad.returncode, 0)
+            self.assertIn('boom', bad_log.read_text(encoding='utf-8'))
+            self.assertIn('::error title=', bad.stdout)
+
+
 if __name__ == '__main__': unittest.main()
