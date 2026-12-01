@@ -192,6 +192,8 @@ def backend_directory_lock(data_dir):
 
 def make_server(data_dir=DEFAULT_DATA, port=8875, *, mobile_port=8876):
     store = Store(data_dir)
+    from backup_import import BackupImporter, MAX_ARCHIVE_BYTES
+    backup_importer = BackupImporter(store)
     token = secrets.token_urlsafe(32)
     sharing = MobileAccess(store.directory, mobile_port)
 
@@ -277,6 +279,15 @@ def make_server(data_dir=DEFAULT_DATA, port=8875, *, mobile_port=8876):
             return ''
 
         def do_GET(self):
+            path = urlparse(self.path).path
+            if path.startswith('/api/') and path not in ('/api/update-check', '/api/sharing', '/api/health', '/api/version', '/api/mcp-config'):
+                with store.lock, word_templates._registry_lock:
+                    if store._import_unavailable:
+                        return self.send(503, {'error':'导入恢复尚未完成，已暂停读写；请检查磁盘后重启工作台'})
+                    return self._do_GET_locked()
+            self._do_GET_locked()
+
+        def _do_GET_locked(self):
             if not self.valid_host():
                 return self.send(403, {'error':'工作台地址无效'})
             parsed = urlparse(self.path)
@@ -477,7 +488,7 @@ def make_server(data_dir=DEFAULT_DATA, port=8875, *, mobile_port=8876):
                         archive.writestr('original-file.sha256', backup.with_suffix('.sha256').read_text().split()[0]+'  culture.sqlite3\n')
                         archive.writestr('恢复说明.txt', '数据库含完整当前记录、操作历史和每日快照。若包含 word_templates 文件夹，请一并复制到恢复目录以恢复个人模板和默认模板设置。\n将 culture.sqlite3 放入新的恢复目录；运行 python3 server.py --data-dir /恢复目录 --port 8890 验证。不要覆盖正在使用的数据库。完整步骤见程序 README.md。')
                     self.send(200, buffer.getvalue(), 'application/zip', name.replace('.sqlite3','.zip'))
-                elif path in ['/', '/index.html', '/theme.js', '/theme-dark.css', '/cryo-print.js', '/groups.js', '/well-groups.js', '/well-groups.css', '/assay-groups.js', '/manual-groups.js', '/manual-groups.css', '/app.js', '/style.css', '/selection.js', '/source-picker.js', '/source-picker.css', '/replate.js', '/replate.css', '/quick-medium.js', '/quick-medium.css', '/transfer.js', '/transfer-cards.js', '/occupied-targets.js', '/occupied-targets.css', '/archived-cultures.js', '/archived-cultures.css', '/lineage-links.js', '/relocation.js', '/relocation.css', '/autocomplete.js', '/medium.js', '/medium.css','/count.js','/count.css','/workday.js','/workday.css','/home.js','/home.css','/experiments.js','/experiments.css','/result-paste.js', '/word-editions.js', '/plate-today.js', '/cryo-storage.js', '/cryo-storage.css']:
+                elif path in ['/', '/index.html', '/theme.js', '/theme-dark.css', '/cryo-print.js', '/groups.js', '/well-groups.js', '/well-groups.css', '/assay-groups.js', '/manual-groups.js', '/manual-groups.css', '/app.js', '/style.css', '/selection.js', '/source-picker.js', '/source-picker.css', '/replate.js', '/replate.css', '/quick-medium.js', '/quick-medium.css', '/transfer.js', '/transfer-cards.js', '/occupied-targets.js', '/occupied-targets.css', '/archived-cultures.js', '/archived-cultures.css', '/lineage-links.js', '/relocation.js', '/relocation.css', '/autocomplete.js', '/medium.js', '/medium.css','/count.js','/count.css','/workday.js','/workday.css','/home.js','/home.css','/experiments.js','/experiments.css','/result-paste.js', '/word-editions.js', '/plate-today.js', '/cryo-storage.js', '/cryo-storage.css', '/backup-import.js', '/backup-import.css']:
                     file = ROOT / 'static' / ('index.html' if path == '/' else path[1:])
                     self.send(200, index if path in ('/','/index.html') else file.read_bytes(), STATIC_MIME[file.suffix] + '; charset=utf-8')
                 else:
@@ -489,6 +500,15 @@ def make_server(data_dir=DEFAULT_DATA, port=8875, *, mobile_port=8876):
                 self.send(500, {'error':'读取失败，请检查本地服务日志'})
 
         def do_POST(self):
+            # Sharing shutdown must not wait for mobile requests holding this lock.
+            if self.path in ('/api/sharing', '/api/stop'):
+                return self._do_POST_locked()
+            with store.lock:
+                if store._import_unavailable and self.path != '/api/stop':
+                    return self.send(503, {'error':'导入恢复尚未完成，已暂停读写；请检查磁盘后重启工作台'})
+                return self._do_POST_locked()
+
+        def _do_POST_locked(self):
             if not self.valid_host():return self.send(403,{'error':'工作台地址无效'})
             origins = self.headers.get_all('Origin', [])
             if self.mobile:
@@ -507,6 +527,23 @@ def make_server(data_dir=DEFAULT_DATA, port=8875, *, mobile_port=8876):
             if not secrets.compare_digest(sent_token.encode(),csrf.encode()):
                 return self.send(403, {'error':'请求来源无效，请重新打开工作台。'})
             try:
+                if self.path.startswith('/api/backup-import/'):
+                    import ipaddress
+                    if self.mobile or not ipaddress.ip_address(self.client_address[0]).is_loopback:
+                        return self.send(403, {'error':'请在本机电脑导入完整备份'})
+                if self.path == '/api/backup-import/preview':
+                    if self.headers.get_content_type() != 'application/zip':
+                        return self.send(415, {'error':'请选择完整备份 ZIP 文件'})
+                    lengths = self.headers.get_all('Content-Length', [])
+                    if len(lengths) != 1 or self.headers.get('Transfer-Encoding'):
+                        raise ValueError('备份上传长度无效')
+                    size = int(lengths[0])
+                    if not 0 < size <= MAX_ARCHIVE_BYTES:
+                        raise ValueError('完整备份 ZIP 不能为空或超过 64 MiB')
+                    blob = self.rfile.read(size)
+                    if len(blob) != size:
+                        raise ValueError('备份上传未完成，请重新选择文件')
+                    return self.send(200, backup_importer.preview(blob))
                 if self.headers.get_content_type() != 'application/json':
                     return self.send(415, {'error':'需要 JSON 请求'})
                 size = int(self.headers.get('Content-Length', '0'))
@@ -516,6 +553,8 @@ def make_server(data_dir=DEFAULT_DATA, port=8875, *, mobile_port=8876):
                 data = json.loads(self.rfile.read(size))
                 if not isinstance(data, dict):
                     raise ValueError('无效请求')
+                if self.path == '/api/backup-import/commit':
+                    return self.send(200, backup_importer.commit(data.get('import_id'), data.get('revision'), data.get('confirm_replace')))
                 if self.path == '/api/sharing':
                     action = data.get('action')
                     if action == 'start':

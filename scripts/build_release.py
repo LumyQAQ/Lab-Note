@@ -13,6 +13,9 @@ docs/downloads/allowed_signers
 app/update_check.py
 app/mac_update.py
 app/agent_api.py
+app/backup_import.py
+app/static/backup-import.js
+app/static/backup-import.css
 app/mcp/lab_note_mcp.py
 app/integrations/workbuddy/README.md
 app/integrations/workbuddy/workbuddy-mcp-config.example.json

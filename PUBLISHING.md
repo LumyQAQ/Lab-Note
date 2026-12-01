@@ -38,3 +38,6 @@ Windows 共享或证书代码变更时，先在待发布提交的验证分支运
 发布时核对应用 VERSION、Tauri 配置和标签一致，更新桌面 Beta 的 Release 说明和 docs/releases.json 的 desktop 条目。便携包 mac/win 条目继续使用各自的稳定发行路径。原安装器下载后通过随附 Desktop-SHA256SUMS.txt 核对 SHA-256。
 
 资源仅由 scripts/build_release.py 的显式 app 文件清单加 VERSION、AUTHORS.md 组成，再加入哈希锁定的内嵌 Python。请保持三份 app/templates/*.docx、app/mcp/lab_note_mcp.py、app/integrations/workbuddy/lab-note-skill/SKILL.md 都在清单内。生成的 node_modules、target、resources 和任何运行数据均不提交。
+
+
+完整备份导入相关版本还须运行 `tests/test_backup_import.py` 与 `tests/test_backup_import_ui.cjs`。双端安装后报告必须包含 `backup_import: true`，验证已安装资源的内嵌 Python 能从真实导出的完整 ZIP 预览并恢复记录，同时保留导入前备份。校验旧格式、损坏文件、并发修改与失败恢复，始终使用临时合成数据。

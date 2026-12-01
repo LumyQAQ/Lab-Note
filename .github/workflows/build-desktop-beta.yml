@@ -6,7 +6,7 @@ on:
       tag:
         description: Reviewed desktop Beta tag
         required: true
-        default: v1.8.0-beta.1
+        default: v1.8.1-beta.1
       publish_release:
         description: Publish only after both installed desktop builds pass
         type: boolean
@@ -228,6 +228,7 @@ jobs:
               build = json.loads((root/f'BUILD-{target}.json').read_text())
               assert build['commit'] == os.environ['COMMIT'] and build['tag'] == os.environ['TAG']
               assert build['validation']['native']['ok'] and build['validation']['no_zombie'] and build['validation']['single_instance']
+              assert build['validation']['backup_import'], 'Installed backup import verification missing'
               assert hashlib.sha256((root/build['asset']).read_bytes()).hexdigest() == build['sha256']
               sums.append(f"{build['sha256']}  {build['asset']}\n")
           (root/f"Lab-Note-{os.environ['TAG']}-Desktop-SHA256SUMS.txt").write_text(''.join(sums))

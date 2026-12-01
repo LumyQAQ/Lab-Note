@@ -184,6 +184,33 @@ def verify_backend(resources, python):
             command('wells', {'id':container, 'wells':['培养瓶'], 'patch':{'cell':'Synthetic QA', 'kind':'细胞系', 'day0':today['today'], 'anchor':'传代'}})
             call('lab_note_log_culture_action', {'container_id':container, 'mode':'check'})
             require(called == names, f'Untested MCP tools: {names-called}')
+            # Exercise restore through the packaged backend, never a developer Python.
+            def admin(path, body, mime='application/json'):
+                request = urllib.request.Request(ready['url']+path,
+                    data=body if isinstance(body, bytes) else json.dumps(body).encode(),
+                    headers={'Content-Type':mime, 'X-Lab-Token':runtime['token']})
+                try:
+                    with DIRECT.open(request, timeout=30) as response:
+                        return json.load(response)
+                except urllib.error.HTTPError as error:
+                    detail = json.load(error).get('error', str(error.code))
+                    raise RuntimeError(f'{path}: {detail}') from None
+            backup = admin('/api/backup', {})
+            with DIRECT.open(ready['url']+backup['url'], timeout=15) as response:
+                archive = response.read()
+            with DIRECT.open(ready['url']+'/api/state', timeout=5) as response:
+                state = json.load(response)['state']
+            original_names = [item['name'] for item in state['containers']]
+            command('create', {'name':'Temporary culture replaced by import', 'type':'T75', 'location':''})
+            preview = admin('/api/backup-import/preview', archive, 'application/zip')
+            require(preview['summary']['containers'] == len(original_names), 'Import summary mismatch')
+            restored = admin('/api/backup-import/commit', {'import_id':preview['import_id'],
+                'revision':preview['current_revision'], 'confirm_replace':True})
+            require(restored['imported'] and restored['recovery_backup'], 'Import recovery backup missing')
+            with DIRECT.open(ready['url']+'/api/state', timeout=5) as response:
+                imported = json.load(response)['state']
+            require([item['name'] for item in imported['containers']] == original_names, 'Packaged import did not restore records')
+            require(imported['revision'] > state['revision'], 'Import failed to invalidate stale clients')
             mcp.stdin.close()
             require(mcp.wait(timeout=5) == 0, 'MCP EOF failed')
             backend.stdin.close()
@@ -193,7 +220,7 @@ def verify_backend(resources, python):
         finally:
             stop(mcp)
             stop(backend)
-    return {'cold_start':True, 'mcp_tools':12, 'mcp_tools_exercised':12, 'word_export':True, 'mcp_read_write_undo':True, 'stdin_eof':True, 'runtime_cleanup':True}
+    return {'backup_import':True, 'cold_start':True, 'mcp_tools':12, 'mcp_tools_exercised':12, 'word_export':True, 'mcp_read_write_undo':True, 'stdin_eof':True, 'runtime_cleanup':True}
 
 
 def verify_native(executable):

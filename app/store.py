@@ -276,9 +276,17 @@ class Store:
     def __init__(self, directory):
         self.directory = Path(directory).resolve()
         self.directory.mkdir(parents=True, exist_ok=True)
+        from backup_import import recover_pending_import
+        recover_pending_import(self.directory)
         self.db = self.directory / 'culture.sqlite3'
         self._backup_config_file = self.directory / 'backup_config.json'
         self.lock = threading.RLock()
+        self._import_generation = 0
+        self._import_unavailable = False
+        self.reset_caches()
+        self._initialize_database()
+
+    def reset_caches(self):
         self._recipe_cursor = -1
         self._recipe_last_undo = 0
         self._recipe_cache = {}
@@ -286,6 +294,7 @@ class Store:
         self._recipe_result = []
         self._event_cache = {}
         self._event_cursor = 0
+    def _initialize_database(self):
         with self.connect() as conn:
             conn.executescript('''
                 CREATE TABLE IF NOT EXISTS current_state (
@@ -416,13 +425,19 @@ class Store:
 
     @contextmanager
     def connect(self):
-        conn = sqlite3.connect(self.db, timeout=30)
-        conn.row_factory = sqlite3.Row
-        try:
-            with conn:
-                yield conn
-        finally:
-            conn.close()
+        # Import replaces the database only after all readers and writers close.
+        with self.lock:
+            if self._import_unavailable:
+                raise ValueError('导入恢复尚未完成，已暂停读写；请检查磁盘后重启工作台')
+            conn = sqlite3.connect(self.db, timeout=30)
+            conn.row_factory = sqlite3.Row
+            try:
+                with conn:
+                    yield conn
+                if conn.total_changes:
+                    self._import_generation += 1
+            finally:
+                conn.close()
 
     def state(self):
         with self.connect() as conn:
@@ -973,6 +988,10 @@ class Store:
                       revision, event_id))
 
     def snapshot(self, now=None, source='manual', expected_revision=None):
+        with self.lock:
+            return self._snapshot_locked(now, source, expected_revision)
+
+    def _snapshot_locked(self, now=None, source='manual', expected_revision=None):
         now = (now or current_time()).astimezone(TZ)
         day = now.date().isoformat()
         with self.lock, self.connect() as conn:

@@ -1,5 +1,29 @@
 [
   {
+    "version": "1.8.1-beta.1",
+    "date": "2026-12-01",
+    "channel": "desktop-beta",
+    "title": "旧版完整备份一键迁入桌面版",
+    "highlights": [
+      "数据与备份新增完整 ZIP 导入：先校验和预览记录摘要，确认后迁入记录、历史快照和自定义 Word 模板。",
+      "替换前自动创建恢复备份，阻止过期预览覆盖新编辑；导入失败恢复原数据，中断后启动检查恢复。",
+      "导入仅限本机，支持最大 64 MB ZIP，校验 SHA-256、数据库结构和模板，不合并或持续同步独立数据库。",
+      "安装页突出 Beta 标识，在下载前说明桌面测试版与便携版的区别。"
+    ],
+    "desktop": {
+      "mac": {
+        "tag": "v1.8.1-beta.1",
+        "release_url": "https://github.com/LumyQAQ/Lab-Note/releases/tag/v1.8.1-beta.1",
+        "download_url": "https://github.com/LumyQAQ/Lab-Note/releases/download/v1.8.1-beta.1/Lab-Note-v1.8.1-beta.1-macOS-arm64.dmg"
+      },
+      "win": {
+        "tag": "v1.8.1-beta.1",
+        "release_url": "https://github.com/LumyQAQ/Lab-Note/releases/tag/v1.8.1-beta.1",
+        "download_url": "https://github.com/LumyQAQ/Lab-Note/releases/download/v1.8.1-beta.1/Lab-Note-v1.8.1-beta.1-Windows-x64-Setup.exe"
+      }
+    }
+  },
+  {
     "version": "1.8.0-beta.1",
     "date": "2026-12-01",
     "channel": "desktop-beta",

@@ -221,3 +221,12 @@
 !/desktop-tauri/.gitignore
 !/desktop-tauri/scripts/run_preflight.py
 !/tests/test_launch_diagnostics.py
+!/app/backup_import.py
+!/app/static/backup-import.js
+!/app/static/backup-import.css
+!/tests/test_backup_import.py
+!/tests/test_backup_import_http.py
+!/tests/test_backup_import_ui.cjs
+!/docs/superpowers/
+!/docs/superpowers/plans/
+!/docs/superpowers/plans/2026-12-01-backup-import.md

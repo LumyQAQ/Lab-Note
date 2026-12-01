@@ -1,6 +1,6 @@
 {
   "name": "lab-note-desktop",
-  "version": "1.8.0-beta.1",
+  "version": "1.8.1-beta.1",
   "private": true,
   "scripts": {
     "tauri": "tauri",

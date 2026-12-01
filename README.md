@@ -16,7 +16,7 @@
 
 ## 桌面安装版 Beta
 
-[v1.8.0-beta.1 桌面安装版](https://github.com/LumyQAQ/Lab-Note/releases/tag/v1.8.0-beta.1) 提供 macOS Apple silicon DMG 和 Windows x64 安装器，附带 Python、三份 Word 模板与 WorkBuddy MCP 接入文件。稳定便携版仍可使用上表下载。
+[v1.8.1-beta.1 桌面安装版](https://github.com/LumyQAQ/Lab-Note/releases/tag/v1.8.1-beta.1) 提供 macOS Apple silicon DMG 和 Windows x64 安装器，附带 Python、三份 Word 模板与 WorkBuddy MCP 接入文件。稳定便携版仍可使用上表下载。
 
 桌面版支持单一实例和系统托盘。托盘菜单可打开工作台、打开当前备份目录、复制 WorkBuddy MCP 配置或退出。应用通过本机 API 操作记录，退出会关闭由它启动的 Python 后端。
 
@@ -101,6 +101,9 @@ python3 -m unittest discover -s tests -v
 从 1.4.0 首次升级，请先下载备份，停止旧服务，再解压新版到新目录并启动。从 1.5.0 起，macOS 的独立解压版可双击包内的「更新培养工作台.command」升级到后续正式版。脚本先验证下载包签名、备份数据库，再替换程序。若使用了自定义数据目录，更新脚本也需传入相同的 `--data-dir`。若同一程序同时服务多个数据目录，请先停止其他实例。Windows 预览版通过此页检查新版本，下载后停止旧版、解压并运行新版。
 
 ## 备份与恢复
+
+桌面版 v1.8.1-beta.1 可在「数据与备份 → 导入旧版完整备份」选择旧版导出的 ZIP（最大 64 MB）。先校验并显示记录数量，勾选替换确认后自动备份当前数据，再导入数据库、完整历史和自定义 Word 模板。导入入口仅限电脑本机，ZIP 不会上传到外部服务。导入是一次性替换，不会合并或持续同步两份数据库。请先停止旧版编辑；导入失败时程序会恢复导入前数据，若中途退出则在下次启动时检查恢复。
+
 
 从旧版升级前，可在旧版的「数据与备份」下载 ZIP 并留存。1.7.1 可以读取旧库。写入压缩历史后，恢复到 1.4.0 需要使用升级前备份。
 

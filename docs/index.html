@@ -21,8 +21,8 @@
       } catch (_) {}
     })();
   </script>
-  <link rel="stylesheet" href="share.css?v=1.8.0-beta.1-4">
-  <script defer src="share.js?v=1.8.0-beta.1-3"></script>
+  <link rel="stylesheet" href="share.css?v=1.8.1-beta.1">
+  <script defer src="share.js?v=1.8.1-beta.1"></script>
 </head>
 <body>
   <a class="skip" href="#main">跳到正文</a>
@@ -48,7 +48,7 @@
         <div class="intro-copy" data-enter>
           <div class="release-pill" id="hero-release-pill">
             <span class="pill-dot" aria-hidden="true"></span>
-            <span id="hero-version-text">v1.8.0-beta.1 桌面安装版 Beta</span>
+            <span id="hero-version-text">v1.8.1-beta.1 桌面安装版 Beta</span>
             <span class="pill-sep" aria-hidden="true">·</span>
             <span>本机存储 · 可配对访问</span>
           </div>
@@ -61,15 +61,15 @@
                 <h3 id="beta-choice-title">桌面安装版</h3>
                 <strong class="channel-badge beta-badge">BETA 测试版</strong>
               </div>
-              <p class="version-description">原生窗口、系统托盘与 WorkBuddy 接口。内置 Python，安装后直接打开。</p>
+              <p class="version-description">原生窗口、系统托盘与 WorkBuddy 接口。内置 Python，可直接导入旧版完整备份。</p>
               <p class="version-caution"><strong>适合尝鲜与反馈。</strong>仍在测试，可能遇到兼容性问题；尚未完成开发者签名与 Apple 公证，首次打开可能出现系统拦截提示。</p>
               <div class="hero-actions">
-                <a class="button" id="hero-mac-dl" href="https://github.com/LumyQAQ/Lab-Note/releases/download/v1.8.0-beta.1/Lab-Note-v1.8.0-beta.1-macOS-arm64.dmg" aria-describedby="beta-platform-note">
-                  <span>下载 macOS DMG <small id="hero-mac-ver">v1.8.0-beta.1</small></span>
+                <a class="button" id="hero-mac-dl" href="https://github.com/LumyQAQ/Lab-Note/releases/download/v1.8.1-beta.1/Lab-Note-v1.8.1-beta.1-macOS-arm64.dmg" aria-describedby="beta-platform-note">
+                  <span>下载 macOS DMG <small id="hero-mac-ver">v1.8.1-beta.1</small></span>
                   <span class="arrow" aria-hidden="true">↓</span>
                 </a>
-                <a class="button secondary-download" id="hero-win-dl" href="https://github.com/LumyQAQ/Lab-Note/releases/download/v1.8.0-beta.1/Lab-Note-v1.8.0-beta.1-Windows-x64-Setup.exe" aria-describedby="beta-platform-note">
-                  <span>下载 Windows EXE <small id="hero-win-ver">v1.8.0-beta.1</small></span>
+                <a class="button secondary-download" id="hero-win-dl" href="https://github.com/LumyQAQ/Lab-Note/releases/download/v1.8.1-beta.1/Lab-Note-v1.8.1-beta.1-Windows-x64-Setup.exe" aria-describedby="beta-platform-note">
+                  <span>下载 Windows EXE <small id="hero-win-ver">v1.8.1-beta.1</small></span>
                   <span class="arrow" aria-hidden="true">↓</span>
                 </a>
               </div>
@@ -211,13 +211,14 @@
 
         <div class="platform-guides">
           <details open id="desktop-beta" class="desktop-beta">
-            <summary>桌面安装版（Beta）<span>v1.8.0-beta.1</span></summary>
+            <summary>桌面安装版（Beta）<span>v1.8.1-beta.1</span></summary>
             <p>原生窗口和系统托盘，内附 Python 运行环境。macOS 适用于 Apple silicon，Windows 适用于 x64。可在「数据与备份」复制 WorkBuddy MCP 配置。</p>
             <div class="install-links">
-              <a id="beta-mac-dl" class="install-link" href="https://github.com/LumyQAQ/Lab-Note/releases/download/v1.8.0-beta.1/Lab-Note-v1.8.0-beta.1-macOS-arm64.dmg">下载 macOS Apple silicon DMG ↓</a>
-              <a id="beta-win-dl" class="install-link" href="https://github.com/LumyQAQ/Lab-Note/releases/download/v1.8.0-beta.1/Lab-Note-v1.8.0-beta.1-Windows-x64-Setup.exe">下载 Windows x64 安装器 ↓</a>
-              <a class="install-link" href="https://github.com/LumyQAQ/Lab-Note/releases/tag/v1.8.0-beta.1">Beta 说明与 SHA-256 校验 ↗</a>
+              <a id="beta-mac-dl" class="install-link" href="https://github.com/LumyQAQ/Lab-Note/releases/download/v1.8.1-beta.1/Lab-Note-v1.8.1-beta.1-macOS-arm64.dmg">下载 macOS Apple silicon DMG ↓</a>
+              <a id="beta-win-dl" class="install-link" href="https://github.com/LumyQAQ/Lab-Note/releases/download/v1.8.1-beta.1/Lab-Note-v1.8.1-beta.1-Windows-x64-Setup.exe">下载 Windows x64 安装器 ↓</a>
+              <a class="install-link" href="https://github.com/LumyQAQ/Lab-Note/releases/tag/v1.8.1-beta.1">Beta 说明与 SHA-256 校验 ↗</a>
             </div>
+            <p><strong>迁入旧版数据：</strong>先在旧版「数据与备份」下载完整 ZIP，再在桌面版同一页面选择「导入旧版完整备份」。核对摘要并确认后，程序自动备份当前数据并导入。此操作会替换现有记录，不会合并或持续同步。</p>
             <p>macOS 将 Lab Note 拖入「应用程序」，Windows 运行安装器。退出时用托盘的「退出 Lab Note」结束应用及其后端；已有便携版服务运行时请先停止该服务。</p>
             <p>本次 Beta 尚未经过开发者证书签名和 Apple 公证。首次打开被拦截时，macOS 可在「系统设置 → 隐私与安全性」选择「仍要打开」；Windows SmartScreen 可选择「更多信息 → 仍要运行」。<a href="https://support.apple.com/102445" target="_blank" rel="noopener">macOS 首次打开说明</a></p>
             <p>新安装在 macOS 使用 <code>~/Library/Application Support/Lab Note</code>，Windows 使用 <code>%LOCALAPPDATA%\Lab Note</code>。若已有 macOS 便携版记录且标准目录为空，会继续使用原 <code>Culture Notes Share</code> 目录。</p>

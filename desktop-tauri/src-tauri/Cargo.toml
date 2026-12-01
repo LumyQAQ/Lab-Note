@@ -1,6 +1,6 @@
 [package]
 name = "lab-note-desktop"
-version = "1.8.0-beta.1"
+version = "1.8.1-beta.1"
 description = "Lab Note local desktop workbench"
 authors = ["LumyQAQ <https://github.com/LumyQAQ>"]
 edition = "2021"
