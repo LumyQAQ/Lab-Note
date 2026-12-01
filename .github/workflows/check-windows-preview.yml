@@ -29,9 +29,9 @@ jobs:
         shell: pwsh
         env:
           PREFLIGHT: ${{ inputs.source_preflight }}
-          ASSET: Lab-Note-1.7.2-preview.1-Windows-x64.zip
-          VERSION: v1.7.2-preview.1
-          EXPECTED_SHA256: 262dbf84efdaff142521c13ed6704f0548a99312955bffc05ec35856358b82b3
+          ASSET: Lab-Note-1.7.3-preview.1-Windows-x64.zip
+          VERSION: v1.7.3-preview.1
+          EXPECTED_SHA256: 43fdcb7a882266e2da4eb52fd6dd3f5527926de81db789d11095e682d6f513a6
         run: |
           $ErrorActionPreference = 'Stop'
           $assetUrl = "https://github.com/LumyQAQ/Lab-Note/releases/download/$env:VERSION/$env:ASSET"

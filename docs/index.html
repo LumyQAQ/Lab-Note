@@ -21,8 +21,8 @@
       } catch (_) {}
     })();
   </script>
-  <link rel="stylesheet" href="share.css?v=1.8.2-beta.1-skill">
-  <script defer src="share.js?v=1.8.2-beta.1-skill"></script>
+  <link rel="stylesheet" href="share.css?v=1.7.3-hero3">
+  <script defer src="share.js?v=1.7.3-hero3"></script>
 </head>
 <body>
   <a class="skip" href="#main">跳到正文</a>
@@ -44,115 +44,131 @@
 
   <main id="main">
     <section class="intro">
-      <div class="wrap hero">
-        <div class="intro-copy" data-enter>
-          <div class="release-pill" id="hero-release-pill">
-            <span class="pill-dot" aria-hidden="true"></span>
-            <span id="hero-version-text">v1.8.2-beta.1 桌面安装版 Beta</span>
-            <span class="pill-sep" aria-hidden="true">·</span>
-            <span>本机存储 · 可配对访问</span>
+      <div class="wrap">
+        <div class="hero">
+          <div class="intro-copy" data-enter>
+            <div class="release-pill" id="hero-release-pill">
+              <span class="pill-dot" aria-hidden="true"></span>
+              <span id="hero-version-text">v1.8.2-beta.1 桌面安装版 Beta</span>
+              <span class="pill-sep" aria-hidden="true">·</span>
+              <span>本机存储 · 可配对访问</span>
+            </div>
+            <h1 lang="en">Lab Note<span aria-hidden="true">.</span></h1>
+            <p class="lead">从培养瓶、培养皿、多孔板到冻存盒，查清每份细胞的来源、每日观察与后续实验。</p>
           </div>
-          <h1 lang="en">Lab Note<span aria-hidden="true">.</span></h1>
-          <p class="lead">从培养瓶、培养皿、多孔板到冻存盒，查清每份细胞的来源、每日观察与后续实验。</p>
-          <section class="version-choice" aria-labelledby="version-choice-title">
-            <h2 id="version-choice-title">先选版本，再下载安装</h2>
+
+          <div class="demo" id="plate-demo" aria-label="交互式多规格模板预览" data-enter>
+            <div class="demo-head">
+              <div>
+                <p class="micro" id="demo-micro">培养容器预览 · 0 / 24 已填写</p>
+                <h2 id="demo-title">24 孔板</h2>
+              </div>
+              <div class="demo-switch" role="tablist" aria-label="切换预览大类">
+                <button type="button" role="tab" data-demo-mode="culture" aria-selected="true">培养容器</button>
+                <button type="button" role="tab" data-demo-mode="cryo" aria-selected="false">冻存库位</button>
+              </div>
+            </div>
+
+            <div class="demo-presets" id="demo-presets" role="group" aria-label="切换常见规格预览"></div>
+
+            <div class="demo-stage" id="demo-stage" role="group" aria-label="交互式预览区域"></div>
+
+            <noscript><p>启用 JavaScript 可切换预览 6/24/96 孔板、培养瓶、培养皿及 5×5/9×9/10×10 冻存盒。下方提供工作台截图、版本演进与程序下载。</p></noscript>
+
+            <div class="legend" id="demo-legend">
+              <span><i></i>空位</span>
+              <span><i class="picked"></i>当前选中</span>
+            </div>
+            <p class="demo-compat" id="demo-compat">支持 20 种内置容器：6 / 12 / 24 / 48 / 96 孔板（含白底/黑底/低吸附 U 底）、Transwell 6 / 12 / 24 孔板、T25 / T75 / T175 培养瓶、35–150mm 培养皿，瓶/皿支持 1–100 个同组管理。</p>
+
+            <div class="record" aria-live="polite">
+              <div class="coordinate" id="coord">—</div>
+              <div>
+                <strong id="sample">尚未选位</strong>
+                <p id="summary">上方可自由切换常见规格；点选任意单元即可预览坐标定位与记录入口。</p>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <section class="version-choice" aria-labelledby="version-choice-title" data-enter>
+          <div class="version-choice-head">
+            <h2 id="version-choice-title">先选版本，再下载安装或挂载 AI 技能</h2>
+            <p class="version-choice-sub">三类入口并列直达：完整桌面端、免安装便携包，或直接拖进腾讯 WorkBuddy 使用。</p>
+          </div>
+          <div class="version-choice-grid">
             <article class="version-option version-option-beta" aria-labelledby="beta-choice-title">
               <div class="version-heading">
                 <h3 id="beta-choice-title">桌面安装版</h3>
                 <strong class="channel-badge beta-badge">BETA 测试版</strong>
               </div>
-              <p class="version-description">原生窗口与系统托盘，内置 Python。支持 WorkBuddy 接口、完整备份导入及独立设置自动留档与更新检测。</p>
-              <p class="version-caution"><strong>适合尝鲜与反馈。</strong>仍在测试，可能遇到兼容性问题；尚未完成开发者签名与 Apple 公证，首次打开可能出现系统拦截提示。</p>
+              <p class="version-description">原生窗口与系统托盘，内置 Python。支持 WorkBuddy 接口、完整备份导入及独立自动留档与更新检测。</p>
+              <p class="version-caution"><strong>适合尝鲜与反馈。</strong>尚未完成开发者签名与 Apple 公证，首次打开可能出现系统拦截提示。</p>
               <div class="hero-actions">
                 <a class="button" id="hero-mac-dl" href="https://github.com/LumyQAQ/Lab-Note/releases/download/v1.8.2-beta.1/Lab-Note-v1.8.2-beta.1-macOS-arm64.dmg" aria-describedby="beta-platform-note">
-                  <span>下载 macOS DMG <small id="hero-mac-ver">v1.8.2-beta.1</small></span>
+                  <span>macOS DMG <small id="hero-mac-ver">v1.8.2-beta.1</small></span>
                   <span class="arrow" aria-hidden="true">↓</span>
                 </a>
                 <a class="button secondary-download" id="hero-win-dl" href="https://github.com/LumyQAQ/Lab-Note/releases/download/v1.8.2-beta.1/Lab-Note-v1.8.2-beta.1-Windows-x64-Setup.exe" aria-describedby="beta-platform-note">
-                  <span>下载 Windows EXE <small id="hero-win-ver">v1.8.2-beta.1</small></span>
+                  <span>Windows EXE <small id="hero-win-ver">v1.8.2-beta.1</small></span>
                   <span class="arrow" aria-hidden="true">↓</span>
                 </a>
               </div>
-              <p class="version-footnote" id="beta-platform-note">macOS 仅支持 Apple silicon · Windows x64 · <a href="#desktop-beta">安装说明</a></p>
+              <p class="version-footnote" id="beta-platform-note">macOS Apple silicon · Windows x64 · <a href="#desktop-beta">安装说明</a></p>
             </article>
+
             <article class="version-option" aria-labelledby="portable-choice-title">
               <div class="version-heading">
                 <h3 id="portable-choice-title">便携版</h3>
                 <strong class="channel-badge stable-badge">macOS 正式版</strong>
               </div>
-              <p class="version-description">解压后在浏览器打开工作台，支持完整备份导入、本机 MCP 接口及自动留档与更新检测。macOS 需 Python 3.9+，Windows 已内置运行环境。</p>
-              <div class="portable-actions">
-                <a id="portable-mac-dl" href="downloads/lab-note-v1.7.2.zip">macOS 正式版 ZIP <small id="portable-mac-ver">v1.7.2</small><span aria-hidden="true"> ↓</span></a>
-                <a id="portable-win-dl" href="https://github.com/LumyQAQ/Lab-Note/releases/download/v1.7.2-preview.1/Lab-Note-1.7.2-preview.1-Windows-x64.zip">Windows 预览版 ZIP <small id="portable-win-ver">v1.7.2-preview.1</small><span aria-hidden="true"> ↓</span></a>
+              <p class="version-description">解压后在浏览器打开工作台，完整支持备份导入、本机 MCP 接口、自动留档与更新检测。macOS 需 Python 3.9+，Windows 已内置运行环境。</p>
+              <div class="hero-actions">
+                <a class="button" id="portable-mac-dl" href="downloads/lab-note-v1.7.3.zip" download>
+                  <span>macOS ZIP <small id="portable-mac-ver">v1.7.3</small></span>
+                  <span class="arrow" aria-hidden="true">↓</span>
+                </a>
+                <a class="button secondary-download" id="portable-win-dl" href="https://github.com/LumyQAQ/Lab-Note/releases/download/v1.7.3-preview.1/Lab-Note-1.7.3-preview.1-Windows-x64.zip">
+                  <span>Windows ZIP <small id="portable-win-ver">v1.7.3-preview.1</small></span>
+                  <span class="arrow" aria-hidden="true">↓</span>
+                </a>
               </div>
-              <p class="version-footnote">Windows 便携包仍为预览版。<a href="#install-latest-summary">查看便携包安装与升级</a></p>
+              <p class="version-footnote">Windows 便携包为预览版 · <a href="#install-latest-summary">安装与升级说明</a></p>
             </article>
+
             <article class="version-option version-option-skill" id="workbuddy-skill" aria-labelledby="skill-choice-title">
               <div class="version-heading">
                 <h3 id="skill-choice-title">WorkBuddy 技能挂包</h3>
-                <strong class="channel-badge skill-badge">AI 一键挂包 · 免命令行</strong>
+                <strong class="channel-badge skill-badge">AI 一键挂包</strong>
               </div>
               <p class="version-description">内置零配置连接脚本，下载后<strong>无需解压</strong>，直接拖进 WorkBuddy「技能 → 导入技能包」即可对话查冻存、记换液、导 Word。</p>
               <div class="hero-actions skill-actions">
                 <a class="button" id="hero-skill-dl" href="downloads/lab-note-workbuddy-skill.zip" download>
-                  <span>下载 WorkBuddy 技能包 <small>ZIP · 直接导入</small></span>
+                  <span>下载技能包 <small>ZIP · 直接导入</small></span>
                   <span class="arrow" aria-hidden="true">↓</span>
                 </a>
                 <button type="button" class="button secondary-download" id="copy-skill-md-btn">
-                  <span>复制 SKILL.md <small>备用手动粘贴</small></span>
+                  <span>复制 SKILL.md <small>备用粘贴</small></span>
                   <span class="arrow" aria-hidden="true">⧉</span>
                 </button>
               </div>
               <p class="version-footnote" id="hero-skill-note">只需本机开着 Lab Note 即可自动连上 · <a href="#workbuddy-guide">2 步导入说明</a></p>
             </article>
-          </section>
-          <p class="platforms">
+          </div>
+          <nav class="platforms" aria-label="快速跳转">
             <a href="#desktop-beta">桌面版安装说明</a>
-            <b>·</b>
+            <b aria-hidden="true">·</b>
             <a href="#workbuddy-guide">WorkBuddy 挂包说明</a>
-            <b>·</b>
+            <b aria-hidden="true">·</b>
             <a href="#install">便携包安装与升级</a>
-            <b>·</b>
+            <b aria-hidden="true">·</b>
             <a href="#changelog">历代更新记录</a>
-            <b>·</b>
+            <b aria-hidden="true">·</b>
             <a href="verification.html">签名校验</a>
-            <b>·</b>
-            作者 <a rel="author noopener" href="https://github.com/LumyQAQ" target="_blank">LumyQAQ</a>
-          </p>
-        </div>
-
-        <div class="demo" id="plate-demo" aria-label="交互式多规格模板预览" data-enter>
-          <div class="demo-head">
-            <div>
-              <p class="micro" id="demo-micro">培养容器预览 · 0 / 24 已填写</p>
-              <h2 id="demo-title">24 孔板</h2>
-            </div>
-            <div class="demo-switch" role="tablist" aria-label="切换预览大类">
-              <button type="button" role="tab" data-demo-mode="culture" aria-selected="true">培养容器</button>
-              <button type="button" role="tab" data-demo-mode="cryo" aria-selected="false">冻存库位</button>
-            </div>
-          </div>
-
-          <div class="demo-presets" id="demo-presets" role="group" aria-label="切换常见规格预览"></div>
-
-          <div class="demo-stage" id="demo-stage" role="group" aria-label="交互式预览区域"></div>
-
-          <noscript><p>启用 JavaScript 可切换预览 6/24/96 孔板、培养瓶、培养皿及 5×5/9×9/10×10 冻存盒。下方提供工作台截图、版本演进与程序下载。</p></noscript>
-
-          <div class="legend" id="demo-legend">
-            <span><i></i>空位</span>
-            <span><i class="picked"></i>当前选中</span>
-          </div>
-          <p class="demo-compat" id="demo-compat">支持 20 种内置容器：6 / 12 / 24 / 48 / 96 孔板（含白底/黑底/低吸附 U 底）、Transwell 6 / 12 / 24 孔板、T25 / T75 / T175 培养瓶、35–150mm 培养皿，瓶/皿支持 1–100 个同组管理。</p>
-
-          <div class="record" aria-live="polite">
-            <div class="coordinate" id="coord">—</div>
-            <div>
-              <strong id="sample">尚未选位</strong>
-              <p id="summary">上方可自由切换常见规格；点选任意单元即可预览坐标定位与记录入口。</p>
-            </div>
-          </div>
-        </div>
+            <b aria-hidden="true">·</b>
+            <span class="platforms-author">作者 <a rel="author noopener" href="https://github.com/LumyQAQ" target="_blank">LumyQAQ</a></span>
+          </nav>
+        </section>
       </div>
     </section>
 
@@ -245,7 +261,7 @@
       <div class="wrap install-inner">
         <div class="install-intro">
           <p class="kicker">本机运行</p>
-          <h2>选择你的<br>操作系统。</h2>
+          <h2>选择你的操作系统。</h2>
           <p class="install-lead">首次启动是空白工作台。培养记录、冻存库位、实验日记和备份始终保存在你自己的电脑上。</p>
           <div class="install-links">
             <a class="install-link" href="verification.html">校验下载包与作者签名 ↗</a>
@@ -270,27 +286,27 @@
           </details>
 
           <p class="upgrade-tip" id="install-latest-summary">
-            便携包版本 <strong id="install-latest-version">v1.7.2</strong>，同步加入 WT 冲突保护、12 项本机 MCP 工具和完整 ZIP 备份导入，保留历史与自定义 Word 模板，失败可恢复。自动留档与更新检测可独立设置。可在「数据与备份」检查更新，macOS 独立包也可用自带的升级脚本验证签名并更新。升级前请先在旧版下载完整备份并停止旧服务。
+            便携包版本 <strong id="install-latest-version">v1.7.3</strong>，同步内置 WorkBuddy 零配置技能挂包直连脚本（<code>lab_note_cli.py</code>）、WT 冲突保护、12 项本机 MCP 工具、完整 ZIP 备份导入与独立自动留档/更新检测设置。可在「数据与备份」检查更新，macOS 独立包也可用自带的升级脚本验证签名并更新。升级前请先在旧版下载完整备份并停止旧服务。
           </p>
 
           <details open>
-            <summary>macOS 便携包（正式版）<span id="guide-mac-ver">v1.7.2</span></summary>
+            <summary>macOS 便携包（正式版）<span id="guide-mac-ver">v1.7.3</span></summary>
             <p>需要 Python 3.9 或更新版本。程序沿用本机原有数据目录，升级不会覆盖既有实验记录。</p>
             <ol>
-              <li>下载并解压 <a id="guide-mac-dl" href="downloads/lab-note-v1.7.2.zip" download>macOS 正式版 ZIP</a>。</li>
+              <li>下载并解压 <a id="guide-mac-dl" href="downloads/lab-note-v1.7.3.zip" download>macOS 正式版 ZIP</a>。</li>
               <li>双击目录中的 <code>启动实验日记.command</code>，浏览器会自动打开工作台；后续版本可双击 <code>更新培养工作台.command</code> 自动校验签名并升级。</li>
             </ol>
             <p>也可在解压目录的终端执行：</p>
             <pre><code>python3 app/launch.py</code></pre>
             <p>启动器默认优先使用 8875 端口，被占用时会自动选择空闲端口。</p>
-            <a class="install-link" id="guide-mac-rel" href="https://github.com/LumyQAQ/Lab-Note/releases/tag/v1.7.2" target="_blank" rel="noopener">查看 macOS 版本说明 ↗</a>
+            <a class="install-link" id="guide-mac-rel" href="https://github.com/LumyQAQ/Lab-Note/releases/tag/v1.7.3" target="_blank" rel="noopener">查看 macOS 版本说明 ↗</a>
           </details>
 
           <details>
-            <summary>Windows x64 便携包（预览版）<span id="guide-win-ver">v1.7.2-preview.1</span></summary>
+            <summary>Windows x64 便携包（预览版）<span id="guide-win-ver">v1.7.3-preview.1</span></summary>
             <p>适用于 Windows 10 / 11 的 Intel、AMD 64 位电脑，压缩包内已自带 Python 运行环境，<strong>全程无需配置命令行</strong>。</p>
             <ol>
-              <li>下载 <a id="guide-win-dl" href="https://github.com/LumyQAQ/Lab-Note/releases/download/v1.7.2-preview.1/Lab-Note-1.7.2-preview.1-Windows-x64.zip">Windows 预览版 ZIP</a>，右键选择「全部解压」。</li>
+              <li>下载 <a id="guide-win-dl" href="https://github.com/LumyQAQ/Lab-Note/releases/download/v1.7.3-preview.1/Lab-Note-1.7.3-preview.1-Windows-x64.zip">Windows 预览版 ZIP</a>，右键选择「全部解压」。</li>
               <li>进入解压后的 <code>Lab-Note</code> 文件夹，直接双击 <code>Start-Lab-Note.cmd</code>，默认浏览器会自动打开工作台；关闭服务双击 <code>Stop-Lab-Note.cmd</code>。</li>
             </ol>
             <p>数据与日志默认保存在 <code>%LOCALAPPDATA%\Lab Note</code>；升级不会覆盖已有记录。</p>
@@ -302,7 +318,7 @@
 .\Stop-Lab-Note.cmd</code></pre>
               <p>双击 <code>Check-Lab-Note.cmd</code> 可用临时库自检。</p>
             </details>
-            <a class="install-link" id="guide-win-rel" href="https://github.com/LumyQAQ/Lab-Note/releases/tag/v1.7.2-preview.1" target="_blank" rel="noopener">查看 Windows 版本说明 ↗</a>
+            <a class="install-link" id="guide-win-rel" href="https://github.com/LumyQAQ/Lab-Note/releases/tag/v1.7.3-preview.1" target="_blank" rel="noopener">查看 Windows 版本说明 ↗</a>
           </details>
           <details id="workbuddy-guide">
             <summary>WorkBuddy 技能挂包 <span>AI 对话操作 · 免命令行</span></summary>

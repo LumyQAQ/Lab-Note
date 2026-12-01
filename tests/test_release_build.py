@@ -135,10 +135,10 @@ class WindowsBuildTests(unittest.TestCase):
                 archive.writestr('LICENSE.txt', b'synthetic license')
             with patch.object(windows, 'RUNTIME_SHA256', hashlib.sha256(runtime.read_bytes()).hexdigest()):
                 windows.build(runtime, root / 'out')
-            target = root / 'out/Lab-Note-1.7.2-preview.1-Windows-x64.zip'
+            target = root / 'out/Lab-Note-1.7.3-preview.1-Windows-x64.zip'
             self.assertTrue(target.is_file())
             with zipfile.ZipFile(target) as archive:
-                self.assertEqual(archive.read('Lab-Note/VERSION'), b'1.7.2-preview.1\n')
+                self.assertEqual(archive.read('Lab-Note/VERSION'), b'1.7.3-preview.1\n')
                 for name in ('tests/test_backup_import.py', 'tests/test_automation.py', 'app/mcp/lab_note_mcp.py'):
                     self.assertIn('Lab-Note/' + name, archive.namelist())
                 self.assertEqual(archive.read('Lab-Note/runtime/python.exe'), b'synthetic runtime')

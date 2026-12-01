@@ -27,6 +27,27 @@
     }
   },
   {
+    "version": "1.7.3",
+    "date": "2026-12-01",
+    "title": "WorkBuddy 技能包免配置直连、安装页一键挂包与双栏更新日志",
+    "highlights": [
+      "WorkBuddy 技能包新增零依赖本机连接脚本 lab_note_cli.py，优先使用原生 MCP 12 工具，未配置 MCP 时也可直接拖入 ZIP 挂包并自动发现本机 runtime.json 开箱对话（仅连 127.0.0.1，严禁直接读写数据库）。",
+      "官网安装页首屏新增「WorkBuddy 技能挂包」入口（紧邻桌面版与便携版），提供根目录直出 SKILL.md 的标准 ZIP 一键下载与 SKILL.md 一键复制。",
+      "安装页「版本演进」升级为左右双栏展示（左栏正式版更新，右栏桌面 Beta 版更新），互不遮挡并支持独立展开历史。",
+      "优化仓库发版与预检流水线：新增 prepare_release.py 一键版本同步、4 进程并行 Python 预检与发布后内网下载 SHA-256 自动复核。"
+    ],
+    "mac": {
+      "tag": "v1.7.3",
+      "release_url": "https://github.com/LumyQAQ/Lab-Note/releases/tag/v1.7.3",
+      "download_url": "downloads/lab-note-v1.7.3.zip"
+    },
+    "win": {
+      "tag": "v1.7.3-preview.1",
+      "release_url": "https://github.com/LumyQAQ/Lab-Note/releases/tag/v1.7.3-preview.1",
+      "download_url": "https://github.com/LumyQAQ/Lab-Note/releases/download/v1.7.3-preview.1/Lab-Note-1.7.3-preview.1-Windows-x64.zip"
+    }
+  },
+  {
     "version": "1.7.2",
     "date": "2026-12-01",
     "title": "便携版同步本机助手、完整备份导入与自动化设置",
