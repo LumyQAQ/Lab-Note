@@ -21,8 +21,8 @@
       } catch (_) {}
     })();
   </script>
-  <link rel="stylesheet" href="share.css?v=1.7.1-2">
-  <script defer src="share.js?v=1.7.1-2"></script>
+  <link rel="stylesheet" href="share.css?v=1.8.0-beta.1">
+  <script defer src="share.js?v=1.8.0-beta.1"></script>
 </head>
 <body>
   <a class="skip" href="#main">跳到正文</a>
@@ -65,7 +65,9 @@
             </a>
           </div>
           <p class="platforms">
-            <a href="#install">安装与升级说明</a>
+            <a href="#desktop-beta">桌面安装版 Beta</a>
+            <b>·</b>
+            <a href="#install">便携包安装与升级</a>
             <b>·</b>
             <a href="#changelog">历代更新记录</a>
             <b>·</b>
@@ -189,7 +191,7 @@
           </p>
 
           <details open>
-            <summary>macOS 正式版 <span id="guide-mac-ver">v1.7.1</span></summary>
+            <summary>macOS 便携包（正式版）<span id="guide-mac-ver">v1.7.1</span></summary>
             <p>需要 Python 3.9 或更新版本。程序沿用本机原有数据目录，升级不会覆盖既有实验记录。</p>
             <ol>
               <li>下载并解压 <a id="guide-mac-dl" href="downloads/lab-note-v1.7.1.zip" download>macOS 正式版 ZIP</a>。</li>
@@ -202,7 +204,7 @@
           </details>
 
           <details>
-            <summary>Windows x64 预览版 <span id="guide-win-ver">v1.7.1-preview.1</span></summary>
+            <summary>Windows x64 便携包（预览版）<span id="guide-win-ver">v1.7.1-preview.1</span></summary>
             <p>适用于 Windows 10 / 11 的 Intel、AMD 64 位电脑，压缩包内已自带 Python 运行环境，<strong>全程无需配置命令行</strong>。</p>
             <ol>
               <li>下载 <a id="guide-win-dl" href="https://github.com/LumyQAQ/Lab-Note/releases/download/v1.7.1-preview.1/Lab-Note-1.7.1-preview.1-Windows-x64.zip">Windows 预览版 ZIP</a>，右键选择「全部解压」。</li>
@@ -219,13 +221,17 @@
             </details>
             <a class="install-link" id="guide-win-rel" href="https://github.com/LumyQAQ/Lab-Note/releases/tag/v1.7.1-preview.1" target="_blank" rel="noopener">查看 Windows 版本说明 ↗</a>
           </details>
-          <details>
-            <summary>桌面客户端 Beta &amp; WorkBuddy 技能包 <span>v1.8.0-beta.1</span></summary>
-            <p>提供 Tauri v2 原生桌面安装器（macOS <code>.dmg</code> 与 Windows x64 <code>.exe</code>，无需管理员权限与命令行），无缝沿用既有本机数据库；并内置零依赖 <code>lab_note_mcp.py</code> 与 WorkBuddy 技能包（<code>SKILL.md</code>），可在软件「数据与备份」页一键复制本机 MCP 配置。</p>
-            <div class="install-links" style="margin-top:8px">
-              <a class="install-link" href="https://github.com/LumyQAQ/Lab-Note/releases/tag/v1.8.0-beta.1" target="_blank" rel="noopener">下载桌面客户端 Beta（.dmg / .exe） ↗</a>
+          <details open id="desktop-beta" class="desktop-beta">
+            <summary>桌面安装版（Beta）<span>v1.8.0-beta.1</span></summary>
+            <p>原生窗口和系统托盘，内附 Python 运行环境。macOS 适用于 Apple silicon，Windows 适用于 x64。可在「数据与备份」复制 WorkBuddy MCP 配置。</p>
+            <div class="install-links">
+              <a id="beta-mac-dl" class="install-link" href="https://github.com/LumyQAQ/Lab-Note/releases/download/v1.8.0-beta.1/Lab-Note-v1.8.0-beta.1-macOS-arm64.dmg">下载 macOS Apple silicon DMG ↓</a>
+              <a id="beta-win-dl" class="install-link" href="https://github.com/LumyQAQ/Lab-Note/releases/download/v1.8.0-beta.1/Lab-Note-v1.8.0-beta.1-Windows-x64-Setup.exe">下载 Windows x64 安装器 ↓</a>
+              <a class="install-link" href="https://github.com/LumyQAQ/Lab-Note/releases/tag/v1.8.0-beta.1">Beta 说明与 SHA-256 校验 ↗</a>
             </div>
-            <p class="muted" style="margin-top:8px;font-size:13px">未签名 Beta 安装包首次打开时，macOS 可右键应用选「打开」，Windows SmartScreen 点「更多信息 → 仍要运行」。</p>
+            <p>macOS 将 Lab Note 拖入「应用程序」，Windows 运行安装器。退出时用托盘的「退出 Lab Note」结束应用及其后端；已有便携版服务运行时请先停止该服务。</p>
+            <p>本次 Beta 尚未经过开发者证书签名和 Apple 公证。首次打开被拦截时，macOS 可在「系统设置 → 隐私与安全性」选择「仍要打开」；Windows SmartScreen 可选择「更多信息 → 仍要运行」。<a href="https://support.apple.com/102445" target="_blank" rel="noopener">macOS 首次打开说明</a></p>
+            <p>新安装在 macOS 使用 <code>~/Library/Application Support/Lab Note</code>，Windows 使用 <code>%LOCALAPPDATA%\Lab Note</code>。若已有 macOS 便携版记录且标准目录为空，会继续使用原 <code>Culture Notes Share</code> 目录。</p>
           </details>
           <details>
             <summary>手机与平板 <span>配对访问</span></summary>

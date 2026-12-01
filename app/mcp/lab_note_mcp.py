@@ -19,11 +19,16 @@ ROOT = Path(__file__).resolve().parent.parent
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
-from agent_api import discover_runtime
+from agent_api import discover_runtime, validate_loopback_url
 from update_check import read_app_version
 
 SUPPORTED_PROTOCOLS = ('2025-03-26', '2024-11-05')
-_DIRECT_OPENER = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+class _NoRedirect(urllib.request.HTTPRedirectHandler):
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        raise urllib.error.HTTPError(req.full_url, code, 'Redirects are disabled', headers, fp)
+
+
+_DIRECT_OPENER = urllib.request.build_opener(urllib.request.ProxyHandler({}), _NoRedirect())
 
 TOOLS = [
     {
@@ -230,8 +235,10 @@ class LabNoteClient:
         self.auto_start = auto_start
 
     def _resolve(self):
-        if self.explicit_url and self.explicit_token:
-            return self.explicit_url, self.explicit_token
+        if self.explicit_url or self.explicit_token:
+            if not self.explicit_url or not self.explicit_token:
+                raise RuntimeError('显式连接必须同时提供本机 URL 与 Token')
+            return validate_loopback_url(self.explicit_url), self.explicit_token
         info = discover_runtime(self.data_dir)
         if not info and self.auto_start:
             self._start_local_server()
@@ -241,7 +248,7 @@ class LabNoteClient:
                 '未检测到正在运行的 Lab Note 本地服务。请先打开 Lab Note（或启动 server.py）后重试；'
                 '也可在 MCP 配置中增加 --auto-start 参数自动拉起本地服务。'
             )
-        return info['url'].rstrip('/'), info['token']
+        return validate_loopback_url(info['url']), info['token']
 
     def _start_local_server(self):
         cmd = [sys.executable, str(ROOT / 'server.py'), '--port', '0', '--ready-json']
@@ -257,6 +264,8 @@ class LabNoteClient:
                 return
 
     def request(self, method, path, *, query=None, body=None):
+        if not isinstance(path, str) or not path.startswith('/api/v1/') or '?' in path or '#' in path or '\\' in path:
+            raise ValueError('无效的 Lab Note API 路径')
         base_url, token = self._resolve()
         url = base_url + path
         if query:

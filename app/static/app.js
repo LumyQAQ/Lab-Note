@@ -20,6 +20,7 @@ function toast(text, error = false) {
 }
 async function requestJson(path, body) {
   const options = body === undefined ? {} : {method:'POST', headers:{'Content-Type':'application/json','X-Lab-Token':boot.token}, body:JSON.stringify(body)};
+  if (body === undefined && path === '/api/mcp-config') options.headers = {'X-Lab-Token':boot.token};
   const response = await fetch(path, options);
   const result = await response.json();
   if (!response.ok) {

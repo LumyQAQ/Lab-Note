@@ -17,7 +17,8 @@
         "minWidth": 960,
         "minHeight": 640,
         "center": true,
-        "resizable": true
+        "resizable": true,
+        "create": false
       }
     ],
     "security": {
@@ -46,6 +47,14 @@
         ],
         "displayLanguageSelector": false
       }
+    },
+    "copyright": "© LumyQAQ · https://github.com/LumyQAQ",
+    "homepage": "https://lumyqaq.github.io/Lab-Note/",
+    "shortDescription": "本机实验记录与冻存管理工作台",
+    "category": "Productivity",
+    "macOS": {
+      "signingIdentity": "-",
+      "minimumSystemVersion": "11.0"
     }
   }
 }

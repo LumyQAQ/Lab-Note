@@ -4,16 +4,20 @@ on:
   workflow_dispatch:
     inputs:
       tag:
-        description: Release tag (e.g. v1.8.0-beta.1)
+        description: Reviewed desktop Beta tag
         required: true
         default: v1.8.0-beta.1
       publish_release:
-        description: Publish .dmg and .exe assets to GitHub Pre-release
+        description: Publish only after both installed desktop builds pass
         type: boolean
-        default: true
+        default: false
 
 permissions:
-  contents: write
+  contents: read
+
+concurrency:
+  group: desktop-beta-${{ inputs.tag }}
+  cancel-in-progress: false
 
 jobs:
   build-desktop:
@@ -24,122 +28,220 @@ jobs:
           - os: macos-latest
             platform: macos-arm64
             bundle: dmg
-          - os: windows-2022
+          - os: windows-latest
             platform: windows-x64
             bundle: nsis
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 30
+    timeout-minutes: 60
+    env:
+      PYTHONDONTWRITEBYTECODE: '1'
+      PYTHONUTF8: '1'
+      CARGO_INCREMENTAL: '0'
     steps:
       - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
 
-      - name: Setup Python
-        uses: actions/setup-python@v5
+      - uses: actions/setup-python@v5
         with:
           python-version: '3.12'
 
-      - name: Setup Node.js
-        uses: actions/setup-node@v4
+      - uses: actions/setup-node@v4
         with:
           node-version: '22'
+          cache: npm
+          cache-dependency-path: desktop-tauri/package-lock.json
 
-      - name: Setup Rust stable
-        uses: dtolnay/rust-toolchain@stable
+      - name: Install pinned Rust toolchain
+        shell: bash
+        run: rustup show active-toolchain
+        working-directory: desktop-tauri/src-tauri
 
-      - name: Run Python unit & MCP preflight tests
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: desktop-tauri/src-tauri -> target
+          key: desktop-${{ matrix.platform }}
+
+      - name: Validate release version and host architecture
+        shell: bash
+        env:
+          TAG: ${{ inputs.tag }}
+          TARGET: ${{ matrix.platform }}
+        run: |
+          python - <<'PY'
+          import json, os, pathlib, platform, re
+          tag = os.environ['TAG']
+          assert re.fullmatch(r'v\d+\.\d+\.\d+-beta\.\d+', tag), 'Desktop publication requires a beta tag'
+          assert pathlib.Path('VERSION').read_text().strip().lstrip('v') == tag[1:]
+          assert json.loads(pathlib.Path('desktop-tauri/src-tauri/tauri.conf.json').read_text())['version'] == tag[1:]
+          machine = platform.machine().lower()
+          assert machine in ({'arm64', 'aarch64'} if os.environ['TARGET'] == 'macos-arm64' else {'amd64', 'x86_64'}), machine
+          PY
+
+      - name: Python unit and MCP preflight tests
         run: python -B -m unittest discover -s tests -q
 
-      - name: Run Node logic preflight tests
-        run: node --test tests/*.cjs
+      - name: Resource allowlist and archive validation tests
+        run: python -B -m unittest discover -s desktop-tauri/scripts -p test_packaging.py -v
 
-      - name: Download & verify Windows embeddable Python 3.14.10
+      - name: Stage hash-locked embedded Python and reviewed resources
+        run: python -B desktop-tauri/stage_resources.py --target ${{ matrix.platform }}
+
+      - name: Verify staged backend with its embedded runtime
+        run: python -B desktop-tauri/scripts/verify_packaged.py --resources desktop-tauri/src-tauri/resources --report staged-smoke.json
+
+      - name: Install pinned desktop build and browser test tools
+        working-directory: desktop-tauri
+        run: npm ci --ignore-scripts
+
+      - name: Node logic and real browser regression tests
+        shell: bash
+        run: |
+          python - <<'PYTEST'
+          import os, pathlib, subprocess
+          env = dict(os.environ, LAB_NOTE_BROWSER_TEST='1', NODE_PATH=str(pathlib.Path('desktop-tauri/node_modules').resolve()))
+          candidates = [pathlib.Path('/Applications/Google Chrome.app/Contents/MacOS/Google Chrome')]
+          for key in ('PROGRAMFILES', 'PROGRAMFILES(X86)', 'LOCALAPPDATA'):
+              if os.environ.get(key):
+                  candidates.extend(pathlib.Path(os.environ[key])/name for name in ('Microsoft/Edge/Application/msedge.exe', 'Google/Chrome/Application/chrome.exe'))
+          browser = next((p for p in candidates if p.is_file()), None)
+          assert browser, 'No Chromium browser available for required E2E tests'
+          env['LAB_NOTE_BROWSER_EXECUTABLE'] = str(browser)
+          subprocess.run(['node', '--test', *map(str, sorted(pathlib.Path('tests').glob('*.cjs')))], env=env, check=True)
+          PYTEST
+
+      - name: Generate native app icons
+        working-directory: desktop-tauri
+        run: npm exec tauri -- icon ../app/static/notebook-512.png
+
+      - name: Build locked Tauri installer
+        working-directory: desktop-tauri
+        run: npm exec tauri -- build --bundles ${{ matrix.bundle }} -- --locked
+
+      - name: Install macOS DMG and validate installed application
+        if: matrix.platform == 'macos-arm64'
+        shell: bash
+        run: |
+          set -euo pipefail
+          python - <<'PY'
+          import os, pathlib, shutil, subprocess
+          dmg, = pathlib.Path('desktop-tauri/src-tauri/target/release/bundle/dmg').glob('*.dmg')
+          mount = pathlib.Path(os.environ['RUNNER_TEMP'])/'labnote-dmg'
+          install = pathlib.Path(os.environ['RUNNER_TEMP'])/'labnote-installed'
+          mount.mkdir()
+          install.mkdir()
+          subprocess.run(['hdiutil', 'attach', '-readonly', '-nobrowse', '-mountpoint', str(mount), str(dmg)], check=True)
+          try:
+              app, = mount.glob('*.app')
+              shutil.copytree(app, install/app.name, symlinks=True)
+          finally:
+              subprocess.run(['hdiutil', 'detach', str(mount)], check=True)
+          app, = install.glob('*.app')
+          binary, = (app/'Contents/MacOS').iterdir()
+          subprocess.run(['codesign', '--verify', '--deep', '--strict', str(app)], check=True)
+          subprocess.run(['python', '-B', 'desktop-tauri/scripts/verify_packaged.py', '--resources', str(app/'Contents/Resources/resources'), '--executable', str(binary), '--report', 'installed-smoke.json'], check=True)
+          PY
+
+      - name: Install Windows NSIS and validate installed application
         if: matrix.platform == 'windows-x64'
         shell: pwsh
         run: |
           $ErrorActionPreference = 'Stop'
-          $zip = Join-Path $env:RUNNER_TEMP 'python-embed.zip'
-          Invoke-WebRequest 'https://www.python.org/ftp/python/3.14.10/python-3.14.10-embed-amd64.zip' -OutFile $zip
-          $hash = (Get-FileHash -Algorithm SHA256 $zip).Hash.ToLower()
-          if ($hash -ne '90905e64a840557d8c1bc4f5b74db3d7ee85e3ffb217611cac1c7813acea4159') {
-            throw "Python embed SHA-256 mismatch: $hash"
-          }
+          $installers = @(Get-ChildItem desktop-tauri/src-tauri/target/release/bundle/nsis/*.exe)
+          if ($installers.Count -ne 1) { throw 'Expected exactly one NSIS installer' }
+          $install = Join-Path $env:RUNNER_TEMP 'labnote-installed'
+          $process = Start-Process -FilePath $installers[0].FullName -ArgumentList @('/S', "/D=$install") -Wait -PassThru
+          if ($process.ExitCode -ne 0) { throw "NSIS install failed: $($process.ExitCode)" }
+          $apps = @(Get-ChildItem "$install/*.exe" | Where-Object { $_.Name -notmatch '(?i)uninstall' })
+          if ($apps.Count -ne 1) { throw 'Expected exactly one installed desktop executable' }
+          python -B desktop-tauri/scripts/verify_packaged.py --resources "$install/resources" --executable $apps[0].FullName --report installed-smoke.json
+          if ($LASTEXITCODE -ne 0) { throw 'Installed application verification failed' }
 
-      - name: Stage app & runtime resources
-        shell: bash
-        run: |
-          if [ "${{ matrix.platform }}" = "windows-x64" ]; then
-            python desktop-tauri/stage_resources.py --windows-runtime "$RUNNER_TEMP/python-embed.zip"
-          else
-            python3 desktop-tauri/stage_resources.py
-          fi
-
-      - name: Generate native app icons from notebook-512.png
-        working-directory: desktop-tauri
-        run: npx --yes @tauri-apps/cli@^2 icon ../app/static/notebook-512.png
-
-      - name: Build Tauri v2 installer
-        working-directory: desktop-tauri
-        run: npx --yes @tauri-apps/cli@^2 build --bundles ${{ matrix.bundle }}
-
-      - name: Collect release asset and checksum
+      - name: Collect verified installer and checksum
         shell: bash
         env:
           TAG: ${{ inputs.tag }}
           PLATFORM: ${{ matrix.platform }}
+          COMMIT: ${{ github.sha }}
         run: |
-          set -euo pipefail
-          mkdir -p dist-beta
-          if [ "$PLATFORM" = "macos-arm64" ]; then
-            SRC=$(find desktop-tauri/src-tauri/target/release/bundle/dmg -name '*.dmg' | head -n 1)
-            OUT="dist-beta/Lab-Note-${TAG}-macOS-arm64.dmg"
-            cp "$SRC" "$OUT"
-            shasum -a 256 "$OUT" | awk -v name="$(basename "$OUT")" '{print $1 "  " name}' > "dist-beta/SHA256-${PLATFORM}.txt"
-          else
-            SRC=$(find desktop-tauri/src-tauri/target/release/bundle/nsis -name '*.exe' | head -n 1)
-            OUT="dist-beta/Lab-Note-${TAG}-Windows-x64-Setup.exe"
-            cp "$SRC" "$OUT"
-            sha256sum "$OUT" | awk -v name="$(basename "$OUT")" '{print $1 "  " name}' > "dist-beta/SHA256-${PLATFORM}.txt"
-          fi
-          ls -lh dist-beta/
-          cat "dist-beta/SHA256-${PLATFORM}.txt"
+          python - <<'PY'
+          import hashlib, json, os, pathlib, shutil
+          target = os.environ['PLATFORM']
+          kind, pattern, suffix = ('dmg', '*.dmg', 'macOS-arm64.dmg') if target == 'macos-arm64' else ('nsis', '*.exe', 'Windows-x64-Setup.exe')
+          source, = pathlib.Path('desktop-tauri/src-tauri/target/release/bundle', kind).glob(pattern)
+          out = pathlib.Path('dist-beta'); out.mkdir()
+          asset = out / f"Lab-Note-{os.environ['TAG']}-{suffix}"
+          shutil.copyfile(source, asset)
+          digest = hashlib.sha256(asset.read_bytes()).hexdigest()
+          (out/f'SHA256-{target}.txt').write_text(f'{digest}  {asset.name}\n')
+          (out/f'BUILD-{target}.json').write_text(json.dumps({'commit':os.environ['COMMIT'], 'tag':os.environ['TAG'], 'platform':target, 'asset':asset.name, 'sha256':digest, 'validation':json.loads(pathlib.Path('installed-smoke.json').read_text())}, ensure_ascii=False, indent=2), encoding='utf-8')
+          PY
 
-      - name: Upload built desktop installer artifact
-        uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v4
         with:
           name: desktop-${{ matrix.platform }}
           path: dist-beta/*
+          if-no-files-found: error
+          retention-days: 14
+
+      - name: Upload verification evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: evidence-desktop-${{ matrix.platform }}
+          path: '*smoke.json'
+          if-no-files-found: ignore
+          retention-days: 14
 
   publish-beta:
     needs: build-desktop
-    if: inputs.publish_release
+    if: ${{ inputs.publish_release && needs.build-desktop.result == 'success' }}
     runs-on: ubuntu-latest
+    permissions:
+      contents: write
     steps:
       - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
       - uses: actions/download-artifact@v4
         with:
+          pattern: desktop-*
           path: release-assets
           merge-multiple: true
-      - name: Merge checksums and publish GitHub Pre-release
+      - name: Verify both artifacts and publish immutable prerelease
         env:
           GH_TOKEN: ${{ github.token }}
           TAG: ${{ inputs.tag }}
+          COMMIT: ${{ github.sha }}
+        shell: bash
         run: |
           set -euo pipefail
-          cd release-assets
-          cat SHA256-*.txt > "Lab-Note-${TAG}-Desktop-SHA256SUMS.txt"
-          rm -f SHA256-*.txt
-          ls -lh
-          cat "Lab-Note-${TAG}-Desktop-SHA256SUMS.txt"
-          NOTES="Lab Note ${TAG} 桌面安装版（Beta · Tauri v2 原生窗口）
-
-          ### 本次 Beta 新增亮点
-          - **免命令行原生安装**：macOS 提供 \`.dmg\`、Windows x64 提供 NSIS \`.exe\` 安装器（无需管理员权限，内嵌官方 Python 3.14.10 运行环境），双击图标直接进工作台，系统托盘支持一键打开数据目录与优雅退出。
-          - **无缝继承既有数据**：macOS 继续读写 \`~/Library/Application Support/Culture Notes Share\`，Windows 继续读写 \`%LOCALAPPDATA%\\Lab Note\`，老用户升级零数据迁移。
-          - **内置 WorkBuddy 技能包 + 零依赖 MCP Server**：打开「数据与备份 → AI 助手 / WorkBuddy 接入」可一键复制本机 MCP 配置，自动发现运行端口与 Token，所有写入均走事务校验、红标污染确认与一键撤销。
-          - **基因编辑 / 抗性 WT 防呆（方案 A）**：填写抗性标签或基因编辑/外源导入类处理时自动清除并存 \`WT\`，非编辑操作（亚克隆挑选、流式分选等）仍可与 \`WT\` 并存。
-
-          > 首次打开未公证 Beta 安装包时，若系统弹出「未知开发者」提示：macOS 可右键应用选择「打开」，Windows SmartScreen 点「更多信息 → 仍要运行」。"
+          python - <<'PY'
+          import hashlib, json, os, pathlib
+          root = pathlib.Path('release-assets')
+          sums = []
+          for target in ('macos-arm64', 'windows-x64'):
+              build = json.loads((root/f'BUILD-{target}.json').read_text())
+              assert build['commit'] == os.environ['COMMIT'] and build['tag'] == os.environ['TAG']
+              assert build['validation']['native']['ok'] and build['validation']['no_zombie'] and build['validation']['single_instance']
+              assert hashlib.sha256((root/build['asset']).read_bytes()).hexdigest() == build['sha256']
+              sums.append(f"{build['sha256']}  {build['asset']}\n")
+          (root/f"Lab-Note-{os.environ['TAG']}-Desktop-SHA256SUMS.txt").write_text(''.join(sums))
+          PY
+          # Existing releases/assets are never overwritten. The tag must match this build.
           if gh release view "$TAG" >/dev/null 2>&1; then
-            gh release upload "$TAG" * --clobber
-          else
-            gh release create "$TAG" * --prerelease --title "Lab Note ${TAG} · 桌面客户端 Beta（macOS + Windows）" --notes "$NOTES"
+            echo 'Release already exists; refusing to overwrite published assets.' >&2
+            exit 1
           fi
+          if git ls-remote --exit-code --tags origin "refs/tags/$TAG" >/dev/null 2>&1; then
+            git fetch --no-tags origin "refs/tags/$TAG:refs/tags/$TAG"
+            test "$(git rev-list -n 1 "$TAG")" = "$COMMIT"
+          fi
+          gh release create "$TAG" \
+            "release-assets/Lab-Note-${TAG}-macOS-arm64.dmg" \
+            "release-assets/Lab-Note-${TAG}-Windows-x64-Setup.exe" \
+            "release-assets/Lab-Note-${TAG}-Desktop-SHA256SUMS.txt" \
+            release-assets/BUILD-*.json \
+            --target "$COMMIT" --prerelease --latest=false \
+            --title "Lab Note ${TAG} · 桌面客户端 Beta" \
+            --notes-file docs/desktop-beta-release-notes.md

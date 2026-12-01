@@ -20,7 +20,7 @@ import subprocess
 import threading
 import traceback
 import zipfile
-from contextlib import closing
+from contextlib import closing, contextmanager
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from datetime import date
@@ -152,6 +152,44 @@ class PortUnavailable(OSError):
     """The loopback listener could not bind the requested port."""
 
 
+@contextmanager
+def backend_directory_lock(data_dir):
+    """Hold one OS process lock per data directory, before constructing Store.
+
+    The file remains in place: unlinking an unlocked inode can let two contenders
+    acquire different files. OS locks are released automatically after a crash.
+    """
+    directory = Path(data_dir).expanduser().resolve()
+    directory.mkdir(parents=True, exist_ok=True)
+    fd = os.open(str(directory / '.backend.lock'), os.O_RDWR | os.O_CREAT, 0o600)
+    stream = os.fdopen(fd, 'r+b')
+    locked = False
+    try:
+        try:
+            if os.name == 'nt':
+                import msvcrt
+                if os.fstat(stream.fileno()).st_size == 0:
+                    stream.write(b'0')
+                    stream.flush()
+                stream.seek(0)
+                msvcrt.locking(stream.fileno(), msvcrt.LK_NBLCK, 1)
+            else:
+                import fcntl
+                fcntl.flock(stream.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
+            locked = True
+        except OSError as exc:
+            raise RuntimeError(f'此数据目录已有 Lab Note 后端运行：{directory}') from exc
+        yield directory
+    finally:
+        if locked:
+            if os.name == 'nt':
+                stream.seek(0)
+                msvcrt.locking(stream.fileno(), msvcrt.LK_UNLCK, 1)
+            else:
+                fcntl.flock(stream.fileno(), fcntl.LOCK_UN)
+        stream.close()
+
+
 def make_server(data_dir=DEFAULT_DATA, port=8875, *, mobile_port=8876):
     store = Store(data_dir)
     token = secrets.token_urlsafe(32)
@@ -244,6 +282,8 @@ def make_server(data_dir=DEFAULT_DATA, port=8875, *, mobile_port=8876):
             parsed = urlparse(self.path)
             path = parsed.path
             try:
+                if self.mobile and (path.startswith('/api/v1/') or path == '/api/mcp-config'):
+                    return self.send(403, {'error': '请在电脑上管理工作台。'})
                 if path == '/sw.js':
                     return self.send(200, (static_root / 'sw.js').read_bytes(), 'text/javascript; charset=utf-8',
                                      headers={'Service-Worker-Allowed': '/'})
@@ -269,9 +309,11 @@ def make_server(data_dir=DEFAULT_DATA, port=8875, *, mobile_port=8876):
                     file = static_root / DEVICE_FILES[path]
                     return self.send(200, file.read_bytes(), STATIC_MIME[file.suffix] + '; charset=utf-8')
                 if path == '/api/mcp-config':
+                    if not secrets.compare_digest(self.provided_token().encode(), token.encode()):
+                        return self.send(401, {'error': '缺少有效的本机 API Token'})
                     return self.send(200, agent_api.build_workbuddy_mcp_config(ROOT, store.directory))
                 if path.startswith('/api/v1/'):
-                    if not secrets.compare_digest(self.provided_token().encode(), csrf.encode()):
+                    if not secrets.compare_digest(self.provided_token().encode(), token.encode()):
                         return self.send(401, {'error': '缺少有效的本机 API Token（请通过 runtime.json 或 X-Lab-Token 鉴权）'})
                     qs = parse_qs(parsed.query)
                     q1 = lambda k, default='': qs.get(k, [default])[0]
@@ -639,6 +681,16 @@ def main():
     parser.add_argument('--ready-json', action='store_true', help='Print a single JSON readiness line for desktop sidecar launchers')
     parser.add_argument('--shutdown-on-stdin-eof', action='store_true', help='Gracefully shut down when stdin closes (desktop sidecar mode)')
     args = parser.parse_args()
+    try:
+        with backend_directory_lock(args.data_dir) as directory:
+            args.data_dir = directory
+            _run_backend(args)
+    except RuntimeError as error:
+        print(str(error), file=sys.stderr, flush=True)
+        raise SystemExit(73) from error
+
+
+def _run_backend(args):
     if args.daily:
         result = Store(args.data_dir).daily()
         print(json.dumps({'created':bool(result), 'snapshot':result['id'] if result else None,
@@ -648,7 +700,7 @@ def main():
         server=make_server(args.data_dir,8875 if args.port is None else args.port)
     except PortUnavailable as error:
         if args.port is not None:
-            print(f'无法绑定本机端口 {args.port}：{error}',flush=True)
+            print(f'无法绑定本机端口 {args.port}：{error}', file=sys.stderr, flush=True)
             raise SystemExit(98)
         server=make_server(args.data_dir,0)
     if args.ready_file:

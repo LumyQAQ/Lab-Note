@@ -1,0 +1,25 @@
+{
+  "windows-x64": {
+    "version": "3.14.10",
+    "url": "https://www.python.org/ftp/python/3.14.10/python-3.14.10-embed-amd64.zip",
+    "sha256": "90905e64a840557d8c1bc4f5b74db3d7ee85e3ffb217611cac1c7813acea4159",
+    "source": "https://www.python.org/downloads/release/python-31410/",
+    "license": "LICENSE.txt"
+  },
+  "macos-arm64": {
+    "version": "3.13.18",
+    "release": "20261124",
+    "url": "https://github.com/astral-sh/python-build-standalone/releases/download/20261124/cpython-3.13.18%2B20261124-aarch64-apple-darwin-install_only.tar.gz",
+    "sha256": "ae7030747b3daddea6925f4e270918c5d977f0347fe5d03adae94ce3a630ed74",
+    "source": "https://github.com/astral-sh/python-build-standalone/releases/tag/20261124",
+    "license": "lib/python3.13/LICENSE.txt"
+  },
+  "macos-x64": {
+    "version": "3.13.18",
+    "release": "20261124",
+    "url": "https://github.com/astral-sh/python-build-standalone/releases/download/20261124/cpython-3.13.18%2B20261124-x86_64-apple-darwin-install_only.tar.gz",
+    "sha256": "0c3b06cbceff2c45077eb81718e604893401365a394f16a7ac380e92ce150e41",
+    "source": "https://github.com/astral-sh/python-build-standalone/releases/tag/20261124",
+    "license": "lib/python3.13/LICENSE.txt"
+  }
+}

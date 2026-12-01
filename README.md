@@ -14,6 +14,16 @@
 | Windows 10 / 11 x64 | [1.7.1-preview.1 预览版 ZIP](https://github.com/LumyQAQ/Lab-Note/releases/download/v1.7.1-preview.1/Lab-Note-1.7.1-preview.1-Windows-x64.zip) | 全部解压后双击 `Start-Lab-Note.cmd`，已附 Python |
 | macOS | [1.7.1 正式版 ZIP](docs/downloads/lab-note-v1.7.1.zip) | 安装 Python 3.9+，双击「启动实验日记.command」 |
 
+## 桌面安装版 Beta
+
+[v1.8.0-beta.1 桌面安装版](https://github.com/LumyQAQ/Lab-Note/releases/tag/v1.8.0-beta.1) 提供 macOS Apple silicon DMG 和 Windows x64 安装器，附带 Python、三份 Word 模板与 WorkBuddy MCP 接入文件。稳定便携版仍可使用上表下载。
+
+桌面版支持单一实例和系统托盘。托盘菜单可打开工作台、打开当前备份目录、复制 WorkBuddy MCP 配置或退出。应用通过本机 API 操作记录，退出会关闭由它启动的 Python 后端。
+
+新安装的 macOS 数据目录为 ~/Library/Application Support/Lab Note，Windows 为 %LOCALAPPDATA%\Lab Note。若 macOS 原有 Culture Notes Share/culture.sqlite3 且标准目录没有数据库，桌面版继续使用原目录。已运行的旧便携服务须先退出。
+
+此 Beta 未提供开发者证书签名和 Apple 公证。macOS 首次打开被拦截时，可到系统设置的隐私与安全性页面选择仍要打开；Windows SmartScreen 可选择更多信息后仍要运行。
+
 ## 本次更新
 
 冻存实验关联仅采用显式记录和真实培养来源；跨类别关联与库存按样本大类隔离。选中格位的相关列表排除自身，并列出同批次其余格位。关联层级按日期、处理、抗性及亚克隆区分，复苏培养基优先沿用真实来源孔的配方。

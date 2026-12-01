@@ -11,7 +11,12 @@ def default_data_dir():
         local = os.environ.get('LOCALAPPDATA')
         base = Path(local) if local else Path.home()/'AppData'/'Local'
         return base/'Lab Note'
-    return Path.home()/'Library'/'Application Support'/'Culture Notes Share'
+    support = Path.home()/'Library'/'Application Support'
+    standard = support/'Lab Note'
+    legacy = support/'Culture Notes Share'
+    if not (standard/'culture.sqlite3').is_file() and (legacy/'culture.sqlite3').is_file():
+        return legacy
+    return standard
 
 
 def beijing_timezone():

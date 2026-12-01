@@ -25,8 +25,8 @@ class CrossPlatformTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as folder:
             with patch.dict(os.environ, {'LOCALAPPDATA': folder}), patch.object(sys, 'platform', 'win32'):
                 self.assertEqual(platform_config.default_data_dir(), Path(folder) / 'Lab Note')
-            with patch.object(sys, 'platform', 'darwin'):
-                self.assertEqual(platform_config.default_data_dir(), Path.home()/'Library/Application Support/Culture Notes Share')
+            with patch.object(sys, 'platform', 'darwin'), patch.object(Path, 'home', return_value=Path(folder)):
+                self.assertEqual(platform_config.default_data_dir(), Path.home()/'Library/Application Support/Lab Note')
         from zoneinfo import ZoneInfoNotFoundError
         with patch.object(platform_config, 'ZoneInfo', side_effect=ZoneInfoNotFoundError) as loader:
             from zoneinfo import ZoneInfo
@@ -34,6 +34,21 @@ class CrossPlatformTests(unittest.TestCase):
             tz=platform_config.beijing_timezone()
         self.assertEqual(datetime(2026,7,1,tzinfo=tz).utcoffset(),timedelta(hours=8))
         self.assertEqual(datetime(1991,7,1,tzinfo=tz).utcoffset(),timedelta(hours=9))
+
+    def test_macos_legacy_notebook_is_reused_without_moving_files(self):
+        with tempfile.TemporaryDirectory() as folder:
+            home=Path(folder)
+            support=home/'Library/Application Support'
+            legacy=support/'Culture Notes Share'
+            standard=support/'Lab Note'
+            legacy.mkdir(parents=True)
+            (legacy/'culture.sqlite3').touch()
+            with patch.object(sys, 'platform', 'darwin'), patch.object(Path, 'home', return_value=home):
+                self.assertEqual(platform_config.default_data_dir(), legacy)
+                standard.mkdir()
+                (standard/'culture.sqlite3').touch()
+                self.assertEqual(platform_config.default_data_dir(), standard)
+            self.assertTrue((legacy/'culture.sqlite3').exists())
 
     def test_unused_notebook_remains_blank_after_nightly_check(self):
         from store import Store

@@ -1,5 +1,29 @@
 [
   {
+    "version": "1.8.0-beta.1",
+    "date": "2026-12-01",
+    "channel": "desktop-beta",
+    "title": "桌面安装版 Beta 与本机 AI 助手接口",
+    "highlights": [
+      "macOS Apple silicon 提供 DMG，Windows x64 提供安装器，两端附带 Python、三份 Word 模板和 WorkBuddy 接入文件。",
+      "桌面版支持唯一实例、系统托盘和后端随退出关闭；已有 macOS 便携目录自动复用，新用户使用标准 Lab Note 目录。",
+      "本机 Agent API 和 MCP 提供 12 项读写工具，写入进入事务及撤销记录；配对手机端不能访问 Agent 接口。",
+      "有明确基因修饰或抗性标签时自动移除冲突的 WT 标注。"
+    ],
+    "desktop": {
+      "mac": {
+        "tag": "v1.8.0-beta.1",
+        "release_url": "https://github.com/LumyQAQ/Lab-Note/releases/tag/v1.8.0-beta.1",
+        "download_url": "https://github.com/LumyQAQ/Lab-Note/releases/download/v1.8.0-beta.1/Lab-Note-v1.8.0-beta.1-macOS-arm64.dmg"
+      },
+      "win": {
+        "tag": "v1.8.0-beta.1",
+        "release_url": "https://github.com/LumyQAQ/Lab-Note/releases/tag/v1.8.0-beta.1",
+        "download_url": "https://github.com/LumyQAQ/Lab-Note/releases/download/v1.8.0-beta.1/Lab-Note-v1.8.0-beta.1-Windows-x64-Setup.exe"
+      }
+    }
+  },
+  {
     "version": "1.7.1",
     "date": "2026-11-27",
     "title": "冻存关联口径严谨化：去除强行关联实验、排除自身强相关、亚克隆归入弱相关与宣传页缓存优化",

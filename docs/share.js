@@ -321,11 +321,12 @@ function normalizeGitHubReleases(rawList, staticList) {
   }
 
   return [...grouped.values()]
-    .filter(item => item.mac || item.win)
+    .filter(item => item.mac || item.win || item.desktop)
     .sort((a, b) => compareSemverDesc(a.version, b.version));
 }
 
 function updateHeroAndInstall(releases) {
+  releases = releases.filter(item => !item.desktop);
   const latest = releases[0];
   if (!latest) return;
   const verPill = document.getElementById('hero-version-text');
@@ -355,6 +356,20 @@ function escHtml(str) {
     .replace(/"/g, '&quot;');
 }
 
+
+function desktopTimelineCard(rel) {
+  const packages = Object.entries(rel.desktop).map(([platform, pkg]) =>
+    '<a href="' + escHtml(pkg.download_url) + '">' +
+    (platform === 'mac' ? '下载 macOS Apple silicon DMG ↓' : '下载 Windows x64 安装器 ↓') + '</a>').join('');
+  return '<li class="release-card is-latest"><div class="release-rail">' +
+    '<div class="release-ver-row"><span class="release-ver">v' + escHtml(rel.version) + '</span>' +
+    '<span class="release-tag">桌面 Beta</span></div><span class="release-date">' + escHtml(rel.date) + '</span></div>' +
+    '<div class="release-body"><h3>' + escHtml(rel.title) + '</h3><ul class="release-items">' +
+    rel.highlights.map(text => '<li>' + escHtml(text) + '</li>').join('') + '</ul>' +
+    '<div class="release-links">' + packages + '<a href="' + escHtml(rel.desktop.mac.release_url) +
+    '">Beta 说明与校验文件 ↗</a></div></div></li>';
+}
+
 function renderTimeline(releases, showAll) {
   const listEl = document.getElementById('release-timeline');
   const moreWrap = document.getElementById('timeline-more-wrap');
@@ -363,6 +378,7 @@ function renderTimeline(releases, showAll) {
 
   const visible = showAll ? releases : releases.slice(0, INITIAL_VISIBLE);
   listEl.innerHTML = visible.map((rel, idx) => {
+    if (rel.desktop) return desktopTimelineCard(rel);
     const isLatest = idx === 0;
     const items = (rel.highlights || []).length
       ? rel.highlights

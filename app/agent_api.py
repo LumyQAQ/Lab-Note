@@ -4,6 +4,7 @@ import os
 from pathlib import Path
 import re
 import sys
+import tempfile
 
 from cell_count import count_summary
 from cryo_storage import (
@@ -43,22 +44,30 @@ def runtime_file_path(data_dir):
 
 
 def _pid_alive(pid):
-    if not isinstance(pid, int) or pid <= 0:
+    if type(pid) is not int or pid <= 0:
         return False
     if os.name == 'nt':
         try:
             import ctypes
-            handle = ctypes.windll.kernel32.OpenProcess(0x1000, False, int(pid))
+            from ctypes import wintypes
+            kernel32 = ctypes.WinDLL('kernel32', use_last_error=True)
+            kernel32.OpenProcess.argtypes = [wintypes.DWORD, wintypes.BOOL, wintypes.DWORD]
+            kernel32.OpenProcess.restype = wintypes.HANDLE
+            kernel32.GetExitCodeProcess.argtypes = [wintypes.HANDLE, ctypes.POINTER(wintypes.DWORD)]
+            kernel32.GetExitCodeProcess.restype = wintypes.BOOL
+            kernel32.CloseHandle.argtypes = [wintypes.HANDLE]
+            kernel32.CloseHandle.restype = wintypes.BOOL
+            handle = kernel32.OpenProcess(0x1000, False, pid)
             if not handle:
                 return False
             try:
-                code = ctypes.c_ulong()
-                ok = ctypes.windll.kernel32.GetExitCodeProcess(handle, ctypes.byref(code))
+                code = wintypes.DWORD()
+                ok = kernel32.GetExitCodeProcess(handle, ctypes.byref(code))
                 return bool(ok and code.value == 259)
             finally:
-                ctypes.windll.kernel32.CloseHandle(handle)
-        except Exception:
-            return True
+                kernel32.CloseHandle(handle)
+        except (OSError, AttributeError):
+            return False
     try:
         os.kill(pid, 0)
         return True
@@ -84,13 +93,17 @@ def write_runtime_info(data_dir, *, port, token, app_version=None):
         'started_at': current_time().isoformat(timespec='seconds'),
         'token': token,
     }
-    tmp = target.with_suffix('.tmp')
-    tmp.write_text(json.dumps(info, ensure_ascii=False, indent=2) + '\n', encoding='utf-8')
+    fd, temp_name = tempfile.mkstemp(prefix='.runtime-', suffix='.tmp', dir=target.parent)
+    tmp = Path(temp_name)
     try:
-        os.chmod(tmp, 0o600)
-    except OSError:
-        pass
-    tmp.replace(target)
+        with os.fdopen(fd, 'w', encoding='utf-8') as stream:
+            json.dump(info, stream, ensure_ascii=False, indent=2)
+            stream.write('\n')
+            stream.flush()
+            os.fsync(stream.fileno())
+        tmp.replace(target)
+    finally:
+        tmp.unlink(missing_ok=True)
     return info
 
 
@@ -100,12 +113,12 @@ def remove_runtime_info(data_dir, *, expected_pid=None):
     if not target.is_file():
         return
     try:
-        if expected_pid is not None:
-            raw = json.loads(target.read_text(encoding='utf-8'))
-            if raw.get('pid') != expected_pid:
-                return
+        raw = json.loads(target.read_text(encoding='utf-8'))
+        owner = os.getpid() if expected_pid is None else expected_pid
+        if not isinstance(raw, dict) or type(raw.get('pid')) is not int or raw['pid'] != owner:
+            return
     except (OSError, ValueError):
-        pass
+        return
     try:
         target.unlink(missing_ok=True)
     except OSError:
@@ -129,8 +142,10 @@ def candidate_data_dirs(explicit_data_dir=None):
             seen.add(key)
             out.append(resolved)
 
-    add(explicit_data_dir)
-    add(os.environ.get('LAB_NOTE_DATA_DIR'))
+    selected = explicit_data_dir or os.environ.get('LAB_NOTE_DATA_DIR')
+    if selected:
+        add(selected)
+        return out
     add(default_data_dir())
     add(Path(__file__).resolve().parent / 'data')
     home = Path.home()
@@ -146,6 +161,16 @@ def candidate_data_dirs(explicit_data_dir=None):
     return out
 
 
+def validate_loopback_url(url):
+    """Only the canonical numeric IPv4 loopback authority is accepted."""
+    if not isinstance(url, str):
+        raise ValueError('Lab Note URL 必须为 http://127.0.0.1:<port>')
+    match = re.fullmatch(r'http://127\.0\.0\.1:([0-9]{1,5})/?', url)
+    if not match or not 1 <= int(match.group(1)) <= 65535:
+        raise ValueError('Lab Note URL 必须为 http://127.0.0.1:<port>')
+    return f'http://127.0.0.1:{int(match.group(1))}'
+
+
 def discover_runtime(data_dir=None):
     """Find a live Lab Note local server via runtime.json."""
     for d in candidate_data_dirs(data_dir):
@@ -158,8 +183,19 @@ def discover_runtime(data_dir=None):
             continue
         if not isinstance(info, dict):
             continue
-        if info.get('url') and info.get('token') and _pid_alive(info.get('pid')):
-            return info
+        try:
+            url = validate_loopback_url(info.get('url'))
+            port = info.get('port')
+            if type(port) is not int or url != f'http://127.0.0.1:{port}':
+                continue
+            if not isinstance(info.get('data_dir'), str) or Path(info['data_dir']).resolve() != d:
+                continue
+            if not isinstance(info.get('token'), str) or not info['token']:
+                continue
+            if _pid_alive(info.get('pid')):
+                return {**info, 'url': url}
+        except (ValueError, OSError):
+            continue
     return None
 
 
@@ -352,6 +388,10 @@ def v1_health(store):
     return {
         'ok': True,
         'app_version': read_app_version(),
+        'pid': os.getpid(),
+        'data_dir': str(Path(store.directory).resolve()),
+        'backup_dir': str(store.backup_dir()),
+        'install_dir': str(Path(__file__).resolve().parent.parent),
         'revision': state['revision'],
         'today': today_iso,
         'counts': {

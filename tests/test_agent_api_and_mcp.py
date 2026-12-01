@@ -9,6 +9,7 @@ import sys
 import tempfile
 import threading
 import unittest
+from unittest.mock import patch
 from urllib.error import HTTPError
 from urllib.request import ProxyHandler, Request, build_opener
 
@@ -83,6 +84,14 @@ class AgentApiAndMcpTests(unittest.TestCase):
         self.assertEqual(status, 200)
         self.assertTrue(health['ok'])
         self.assertEqual(health['today'], self.today)
+        self.assertEqual(health['pid'], os.getpid())
+        self.assertEqual(health['data_dir'], str(self.data_dir.resolve()))
+        self.assertEqual(health['backup_dir'], str(self.server.store.backup_dir()))
+        self.assertEqual(health['install_dir'], str(ROOT.parent))
+
+        with self.assertRaises(HTTPError) as ctx:
+            self.req('GET', '/api/mcp-config', token='')
+        self.assertEqual(ctx.exception.code, 401)
 
         # /api/mcp-config returns copyable JSON pointing to lab_note_mcp.py
         status, cfg = self.req('GET', '/api/mcp-config')
@@ -90,6 +99,21 @@ class AgentApiAndMcpTests(unittest.TestCase):
         parsed = json.loads(cfg['json'])
         self.assertIn('lab-note', parsed['mcpServers'])
         self.assertTrue(parsed['mcpServers']['lab-note']['args'][0].endswith('lab_note_mcp.py'))
+
+    def test_mobile_rejects_agent_routes_even_without_pairing(self):
+        handler = self.server.RequestHandlerClass
+        # Exercise the exact desktop handler with its mobile listener property;
+        # network binding/TLS is separately covered by mobile_access tests.
+        with patch.object(handler, 'mobile', property(lambda self: True)), \
+                patch.object(handler, 'valid_host', return_value=True):
+            for path in ('/api/v1/health', '/api/v1/today', '/api/mcp-config'):
+                with self.subTest(path=path), self.assertRaises(HTTPError) as ctx:
+                    self.req('GET', path)
+                self.assertEqual(ctx.exception.code, 403)
+            self.server.origin = self.base
+            with self.assertRaises(HTTPError) as ctx:
+                self.req('POST', '/api/v1/actions/undo', {})
+            self.assertEqual(ctx.exception.code, 403)
 
     def test_v1_read_write_risk_guard_word_export_and_undo(self):
         # Seed a container and a 5x5 cryo box via standard store.mutate
@@ -259,6 +283,8 @@ class AgentApiAndMcpTests(unittest.TestCase):
         finally:
             proc.stdin.close()
             proc.wait(timeout=5)
+            proc.stdout.close()
+            proc.stderr.close()
 
         # 2. Verify Tauri sidecar contract: --ready-json & --shutdown-on-stdin-eof
         with tempfile.TemporaryDirectory() as sidecar_dir:
@@ -277,6 +303,8 @@ class AgentApiAndMcpTests(unittest.TestCase):
             finally:
                 sp.stdin.close()
                 rc = sp.wait(timeout=8)
+                sp.stdout.close()
+                sp.stderr.close()
             self.assertEqual(rc, 0)
             self.assertFalse((Path(sidecar_dir) / 'runtime.json').exists())
 
