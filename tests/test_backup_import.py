@@ -366,6 +366,78 @@ class BackupImportHttpTests(unittest.TestCase):
             return response.status, json.loads(data) if response.headers.get_content_type() == 'application/json' else data
         finally: connection.close()
 
+    def assert_stalled_response_allows_state_read(self, method):
+        from http.client import HTTPResponse
+        import socket
+        import threading
+        import word_templates as wt
+        store = self.server.store
+        store.mutate('create', {'type':'T25', 'name':'before'}, 0)
+        state = store.state()
+        cid = state['containers'][0]['id']
+        state['synthetic_padding'] = 'x' * (12 * 1024 * 1024)
+        with store.connect() as conn:
+            conn.execute('UPDATE current_state SET body=?', (json.dumps(state),))
+        path = '/api/state' if method == 'GET' else '/api/command'
+        payload = b'' if method == 'GET' else json.dumps({
+            'action':'rename', 'payload':{'id':cid, 'name':'after'}, 'revision':1}).encode()
+        expected_revision = 1 if method == 'GET' else 2
+        finished, state_ready = threading.Event(), threading.Event()
+        results = []
+        handler = self.server.RequestHandlerClass
+        original = getattr(handler, 'do_' + method)
+        def observe_response(request):
+            try:
+                return original(request)
+            finally:
+                finished.set()
+        def read_state():
+            results.append(store.state()['revision'])
+            with wt._registry_lock:
+                results.append(wt.list_templates(store.directory)['default_template_id'])
+            state_ready.set()
+        reader = threading.Thread(target=read_state)
+        connection = socket.socket()
+        connection.setsockopt(socket.SOL_SOCKET, socket.SO_RCVBUF, 1024)
+        connection.settimeout(10)
+        response = None
+        try:
+            with patch.object(handler, 'do_' + method, observe_response):
+                connection.connect(('127.0.0.1', self.server.server_port))
+                request = (f'{method} {path} HTTP/1.1\r\n'
+                           f'Host: 127.0.0.1:{self.server.server_port}\r\n'
+                           f'X-Lab-Token: {self.token}\r\n'
+                           'Content-Type: application/json\r\n'
+                           f'Content-Length: {len(payload)}\r\n\r\n').encode() + payload
+                connection.sendall(request)
+                response = HTTPResponse(connection)
+                response.begin()
+                self.assertEqual(response.status, 200)
+                self.assertFalse(finished.wait(0.1), 'large response must still be waiting for its reader')
+                reader.start()
+                responsive = state_ready.wait(1)
+                # Drain even on the old implementation, releasing its blocked
+                # send before asserting. This also verifies the complete JSON.
+                connection.setsockopt(socket.SOL_SOCKET, socket.SO_RCVBUF, 1024 * 1024)
+                data = json.loads(response.read())
+                self.assertTrue(finished.wait(2))
+        finally:
+            if response is not None:
+                response.close()
+            connection.close()
+            if reader.ident is not None:
+                reader.join(5)
+        self.assertTrue(responsive, f'stalled {method} response held a data or template lock')
+        self.assertEqual(results, [expected_revision, 'builtin-standard-v1'])
+        self.assertEqual(data['state']['revision'], expected_revision)
+        self.assertEqual(data['state']['synthetic_padding'], state['synthetic_padding'])
+
+    def test_stalled_get_response_does_not_block_state_read(self):
+        self.assert_stalled_response_allows_state_read('GET')
+
+    def test_stalled_post_response_does_not_block_state_read(self):
+        self.assert_stalled_response_allows_state_read('POST')
+
     def test_partial_upload_does_not_block_state_read(self):
         from http.client import HTTPConnection
         import threading

@@ -212,6 +212,11 @@ def make_server(data_dir=DEFAULT_DATA, port=8875, *, mobile_port=8876):
         def send(self, status, body, mime='application/json; charset=utf-8', filename=None, headers=None):
             if not isinstance(body, bytes):
                 body = json.dumps(body, ensure_ascii=False).encode() if mime.startswith('application/json') else body.encode()
+            if getattr(self, '_defer_response', False):
+                # Freeze mutable payloads and headers while the caller still
+                # holds its consistency locks; socket I/O happens after release.
+                self._pending_response = (status, body, mime, filename, dict(headers or {}))
+                return
             self.send_response(status)
             self.send_header('Content-Type', mime)
             self.send_header('Content-Length', str(len(body)))
@@ -227,6 +232,19 @@ def make_server(data_dir=DEFAULT_DATA, port=8875, *, mobile_port=8876):
                 self.send_header('Content-Disposition', f"attachment; filename=\"{fallback}\"; filename*=UTF-8''{quote(filename, safe='')}")
             self.end_headers()
             self.wfile.write(body)
+
+        @contextmanager
+        def defer_response(self):
+            self._defer_response = True
+            self._pending_response = None
+            try:
+                yield
+            finally:
+                response = self._pending_response
+                self._pending_response = None
+                self._defer_response = False
+            if response is not None:
+                self.send(*response)
 
         @property
         def mobile(self):
@@ -281,7 +299,7 @@ def make_server(data_dir=DEFAULT_DATA, port=8875, *, mobile_port=8876):
         def do_GET(self):
             path = urlparse(self.path).path
             if path.startswith('/api/') and path not in ('/api/update-check', '/api/sharing', '/api/health', '/api/version', '/api/mcp-config'):
-                with store.lock, word_templates._registry_lock:
+                with self.defer_response(), store.lock, word_templates._registry_lock:
                     if store._import_unavailable:
                         return self.send(503, {'error':'导入恢复尚未完成，已暂停读写；请检查磁盘后重启工作台'})
                     return self._do_GET_locked()
@@ -534,11 +552,10 @@ def make_server(data_dir=DEFAULT_DATA, port=8875, *, mobile_port=8876):
                     blob = self.rfile.read(size)
                     if len(blob) != size:
                         raise ValueError('备份上传未完成，请重新选择文件')
-                    with store.lock:
+                    with self.defer_response(), store.lock:
                         if store._import_unavailable:
                             return self.send(503, {'error':'导入恢复尚未完成，已暂停读写；请检查磁盘后重启工作台'})
-                        result = backup_importer.preview(blob)
-                    return self.send(200, result)
+                        return self.send(200, backup_importer.preview(blob))
                 if self.headers.get_content_type() != 'application/json':
                     return self.send(415, {'error':'需要 JSON 请求'})
                 size = int(self.headers.get('Content-Length', '0'))
@@ -571,7 +588,7 @@ def make_server(data_dir=DEFAULT_DATA, port=8875, *, mobile_port=8876):
                     return
                 picked = None
                 if self.path == '/api/backup-dir/pick':
-                    with store.lock:
+                    with self.defer_response(), store.lock:
                         if store._import_unavailable:
                             return self.send(503, {'error':'导入恢复尚未完成，已暂停读写；请检查磁盘后重启工作台'})
                         initial_dir = store.backup_dir()
@@ -584,7 +601,7 @@ def make_server(data_dir=DEFAULT_DATA, port=8875, *, mobile_port=8876):
                         return self.send(200, {'cancelled': False, 'path': picked})
                 # Authentication, body reads and JSON parsing never hold the
                 # data lock. Keep the guard atomic with state/template changes.
-                with store.lock:
+                with self.defer_response(), store.lock:
                     if store._import_unavailable:
                         return self.send(503, {'error':'导入恢复尚未完成，已暂停读写；请检查磁盘后重启工作台'})
                     return self._do_POST_locked(data, picked)
