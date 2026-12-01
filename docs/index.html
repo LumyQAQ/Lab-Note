@@ -21,8 +21,8 @@
       } catch (_) {}
     })();
   </script>
-  <link rel="stylesheet" href="share.css?v=1.8.0-beta.1">
-  <script defer src="share.js?v=1.8.0-beta.1"></script>
+  <link rel="stylesheet" href="share.css?v=1.8.0-beta.1-2">
+  <script defer src="share.js?v=1.8.0-beta.1-2"></script>
 </head>
 <body>
   <a class="skip" href="#main">跳到正文</a>
@@ -48,24 +48,24 @@
         <div class="intro-copy" data-enter>
           <div class="release-pill" id="hero-release-pill">
             <span class="pill-dot" aria-hidden="true"></span>
-            <span id="hero-version-text">v1.7.1 正式版</span>
+            <span id="hero-version-text">v1.8.0-beta.1 桌面安装版 Beta</span>
             <span class="pill-sep" aria-hidden="true">·</span>
             <span>本机存储 · 可配对访问</span>
           </div>
           <h1 lang="en">Lab Note<span aria-hidden="true">.</span></h1>
           <p class="lead">从培养瓶、培养皿、多孔板到冻存盒，查清每份细胞的来源、每日观察与后续实验。</p>
           <div class="hero-actions">
-            <a class="button" id="hero-mac-dl" href="downloads/lab-note-v1.7.1.zip" download>
-              <span>macOS 正式版 <small id="hero-mac-ver">v1.7.1</small></span>
+            <a class="button" id="hero-mac-dl" href="https://github.com/LumyQAQ/Lab-Note/releases/download/v1.8.0-beta.1/Lab-Note-v1.8.0-beta.1-macOS-arm64.dmg">
+              <span>macOS Apple silicon · Beta <small id="hero-mac-ver">v1.8.0-beta.1</small></span>
               <span class="arrow" aria-hidden="true">↓</span>
             </a>
-            <a class="button secondary-download" id="hero-win-dl" href="https://github.com/LumyQAQ/Lab-Note/releases/download/v1.7.1-preview.1/Lab-Note-1.7.1-preview.1-Windows-x64.zip">
-              <span>Windows x64 预览版 <small id="hero-win-ver">v1.7.1-preview.1</small></span>
+            <a class="button secondary-download" id="hero-win-dl" href="https://github.com/LumyQAQ/Lab-Note/releases/download/v1.8.0-beta.1/Lab-Note-v1.8.0-beta.1-Windows-x64-Setup.exe">
+              <span>Windows x64 · Beta <small id="hero-win-ver">v1.8.0-beta.1</small></span>
               <span class="arrow" aria-hidden="true">↓</span>
             </a>
           </div>
           <p class="platforms">
-            <a href="#desktop-beta">桌面安装版 Beta</a>
+            <a href="#desktop-beta">桌面版安装说明</a>
             <b>·</b>
             <a href="#install">便携包安装与升级</a>
             <b>·</b>
@@ -186,8 +186,21 @@
         </div>
 
         <div class="platform-guides">
+          <details open id="desktop-beta" class="desktop-beta">
+            <summary>桌面安装版（Beta）<span>v1.8.0-beta.1</span></summary>
+            <p>原生窗口和系统托盘，内附 Python 运行环境。macOS 适用于 Apple silicon，Windows 适用于 x64。可在「数据与备份」复制 WorkBuddy MCP 配置。</p>
+            <div class="install-links">
+              <a id="beta-mac-dl" class="install-link" href="https://github.com/LumyQAQ/Lab-Note/releases/download/v1.8.0-beta.1/Lab-Note-v1.8.0-beta.1-macOS-arm64.dmg">下载 macOS Apple silicon DMG ↓</a>
+              <a id="beta-win-dl" class="install-link" href="https://github.com/LumyQAQ/Lab-Note/releases/download/v1.8.0-beta.1/Lab-Note-v1.8.0-beta.1-Windows-x64-Setup.exe">下载 Windows x64 安装器 ↓</a>
+              <a class="install-link" href="https://github.com/LumyQAQ/Lab-Note/releases/tag/v1.8.0-beta.1">Beta 说明与 SHA-256 校验 ↗</a>
+            </div>
+            <p>macOS 将 Lab Note 拖入「应用程序」，Windows 运行安装器。退出时用托盘的「退出 Lab Note」结束应用及其后端；已有便携版服务运行时请先停止该服务。</p>
+            <p>本次 Beta 尚未经过开发者证书签名和 Apple 公证。首次打开被拦截时，macOS 可在「系统设置 → 隐私与安全性」选择「仍要打开」；Windows SmartScreen 可选择「更多信息 → 仍要运行」。<a href="https://support.apple.com/102445" target="_blank" rel="noopener">macOS 首次打开说明</a></p>
+            <p>新安装在 macOS 使用 <code>~/Library/Application Support/Lab Note</code>，Windows 使用 <code>%LOCALAPPDATA%\Lab Note</code>。若已有 macOS 便携版记录且标准目录为空，会继续使用原 <code>Culture Notes Share</code> 目录。</p>
+          </details>
+
           <p class="upgrade-tip" id="install-latest-summary">
-            最近发布 <strong id="install-latest-version">v1.7.1</strong>。可在「数据与备份」检查更新，macOS 独立包也可用自带的升级脚本验证签名并更新。升级前请先在旧版下载完整备份并停止旧服务。
+            便携包版本 <strong id="install-latest-version">v1.7.1</strong>。可在「数据与备份」检查更新，macOS 独立包也可用自带的升级脚本验证签名并更新。升级前请先在旧版下载完整备份并停止旧服务。
           </p>
 
           <details open>
@@ -220,18 +233,6 @@
               <p>双击 <code>Check-Lab-Note.cmd</code> 可用临时库自检。</p>
             </details>
             <a class="install-link" id="guide-win-rel" href="https://github.com/LumyQAQ/Lab-Note/releases/tag/v1.7.1-preview.1" target="_blank" rel="noopener">查看 Windows 版本说明 ↗</a>
-          </details>
-          <details open id="desktop-beta" class="desktop-beta">
-            <summary>桌面安装版（Beta）<span>v1.8.0-beta.1</span></summary>
-            <p>原生窗口和系统托盘，内附 Python 运行环境。macOS 适用于 Apple silicon，Windows 适用于 x64。可在「数据与备份」复制 WorkBuddy MCP 配置。</p>
-            <div class="install-links">
-              <a id="beta-mac-dl" class="install-link" href="https://github.com/LumyQAQ/Lab-Note/releases/download/v1.8.0-beta.1/Lab-Note-v1.8.0-beta.1-macOS-arm64.dmg">下载 macOS Apple silicon DMG ↓</a>
-              <a id="beta-win-dl" class="install-link" href="https://github.com/LumyQAQ/Lab-Note/releases/download/v1.8.0-beta.1/Lab-Note-v1.8.0-beta.1-Windows-x64-Setup.exe">下载 Windows x64 安装器 ↓</a>
-              <a class="install-link" href="https://github.com/LumyQAQ/Lab-Note/releases/tag/v1.8.0-beta.1">Beta 说明与 SHA-256 校验 ↗</a>
-            </div>
-            <p>macOS 将 Lab Note 拖入「应用程序」，Windows 运行安装器。退出时用托盘的「退出 Lab Note」结束应用及其后端；已有便携版服务运行时请先停止该服务。</p>
-            <p>本次 Beta 尚未经过开发者证书签名和 Apple 公证。首次打开被拦截时，macOS 可在「系统设置 → 隐私与安全性」选择「仍要打开」；Windows SmartScreen 可选择「更多信息 → 仍要运行」。<a href="https://support.apple.com/102445" target="_blank" rel="noopener">macOS 首次打开说明</a></p>
-            <p>新安装在 macOS 使用 <code>~/Library/Application Support/Lab Note</code>，Windows 使用 <code>%LOCALAPPDATA%\Lab Note</code>。若已有 macOS 便携版记录且标准目录为空，会继续使用原 <code>Culture Notes Share</code> 目录。</p>
           </details>
           <details>
             <summary>手机与平板 <span>配对访问</span></summary>

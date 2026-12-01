@@ -326,18 +326,32 @@ function normalizeGitHubReleases(rawList, staticList) {
 }
 
 function updateHeroAndInstall(releases) {
+  // Desktop installers and portable packages have independent release channels.
+  const desktopRelease = releases.find(item => item.desktop?.mac?.download_url && item.desktop?.win?.download_url);
+  if (desktopRelease) {
+    const verPill = document.getElementById('hero-version-text');
+    if (verPill) verPill.textContent = `v${desktopRelease.version} 桌面安装版 Beta`;
+    for (const platform of ['mac', 'win']) {
+      const pkg = desktopRelease.desktop[platform];
+      for (const section of ['hero', 'beta']) {
+        const link = document.getElementById(`${section}-${platform}-dl`);
+        if (link) link.href = pkg.download_url;
+      }
+      const version = document.getElementById(`hero-${platform}-ver`);
+      if (version) version.textContent = pkg.tag;
+    }
+  }
+
   releases = releases.filter(item => !item.desktop);
   const latest = releases[0];
   if (!latest) return;
-  const verPill = document.getElementById('hero-version-text');
-  if (verPill) verPill.textContent = `v${latest.version} ${latest.mac ? '最新正式版' : 'Windows 预览版'}`;
   const installVersion = document.getElementById('install-latest-version');
   if (installVersion) installVersion.textContent = `v${latest.version}`;
 
   for (const platform of ['mac', 'win']) {
     const pkg = releases.find(r => r[platform]?.download_url)?.[platform];
     if (!pkg) continue;
-    for (const section of ['hero', 'guide']) {
+    for (const section of ['guide']) {
       const link = document.getElementById(`${section}-${platform}-dl`);
       const version = document.getElementById(`${section}-${platform}-ver`);
       if (link) link.href = pkg.download_url;
