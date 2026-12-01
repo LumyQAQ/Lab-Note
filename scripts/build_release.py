@@ -26,6 +26,7 @@ app/mcp/lab_note_mcp.py
 app/integrations/workbuddy/README.md
 app/integrations/workbuddy/workbuddy-mcp-config.example.json
 app/integrations/workbuddy/lab-note-skill/SKILL.md
+app/integrations/workbuddy/lab-note-skill/scripts/lab_note_cli.py
 app/cell_count.py
 app/cryo_storage.py
 app/co_culture.py

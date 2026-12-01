@@ -308,6 +308,58 @@ class AgentApiAndMcpTests(unittest.TestCase):
             self.assertEqual(rc, 0)
             self.assertFalse((Path(sidecar_dir) / 'runtime.json').exists())
 
+    def test_workbuddy_skill_zip_and_zero_dep_cli_end_to_end(self):
+        import importlib.util
+        builder_path = ROOT.parent / 'scripts' / 'build_workbuddy_skill.py'
+        spec = importlib.util.spec_from_file_location('build_workbuddy_skill', builder_path)
+        builder = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(builder)
+
+        with tempfile.TemporaryDirectory() as out_tmp:
+            zip_path, meta = builder.build_skill_package(Path(out_tmp), root=ROOT.parent)
+            self.assertTrue(zip_path.is_file())
+            with zipfile.ZipFile(zip_path) as archive:
+                names = archive.namelist()
+                # WorkBuddy requires SKILL.md directly at archive root with no wrapper directory.
+                self.assertIn('SKILL.md', names)
+                self.assertIn('scripts/lab_note_cli.py', names)
+                self.assertTrue(all(not n.startswith('lab-note-skill/') for n in names))
+                extracted = Path(out_tmp) / 'unpacked'
+                archive.extractall(extracted)
+
+            cli = extracted / 'scripts' / 'lab_note_cli.py'
+            env = dict(os.environ, LAB_NOTE_DATA_DIR=str(self.data_dir))
+            def run_cli(*args):
+                proc = subprocess.run(
+                    [sys.executable, '-B', str(cli), *args],
+                    capture_output=True, text=True, env=env, timeout=15,
+                )
+                return proc.returncode, proc.stdout, proc.stderr
+
+            rc, out, err = run_cli('health')
+            self.assertEqual(rc, 0, err)
+            self.assertTrue(json.loads(out)['ok'])
+
+            rc, out, err = run_cli('today')
+            self.assertEqual(rc, 0, err)
+            self.assertEqual(json.loads(out)['today'], self.today)
+
+            rc, out, err = run_cli('cryo-store', '--json', json.dumps({
+                'name': 'CLI-Skill-Test', 'vials': 1, 'sample_category': 'protein',
+                'specimen_type': '肿瘤总蛋白', 'storage_stage': 'unassigned'
+            }, ensure_ascii=False))
+            self.assertEqual(rc, 0, err)
+            self.assertEqual(json.loads(out)['sample_category'], 'protein')
+
+            rc, out, err = run_cli('cryo-search', '--query', 'CLI-Skill-Test')
+            self.assertEqual(rc, 0, err)
+            self.assertEqual(json.loads(out)['total'], 1)
+
+            rc, out, err = run_cli('undo')
+            self.assertEqual(rc, 0, err)
+            self.assertTrue(json.loads(out)['ok'])
+            self.assertEqual(len(self.server.store.state().get('frozen_batches', [])), 0)
+
 
 if __name__ == '__main__':
     unittest.main()

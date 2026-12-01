@@ -77,6 +77,7 @@
 !/docs/share.js
 !/scripts/build_release.py
 !/scripts/prepare_release.py
+!/scripts/build_workbuddy_skill.py
 !/tests/test_public_app.py
 !/启动实验日记.command
 !/AUTHORS.md
@@ -186,6 +187,11 @@
 !/app/integrations/workbuddy/workbuddy-mcp-config.example.json
 !/app/integrations/workbuddy/lab-note-skill/
 !/app/integrations/workbuddy/lab-note-skill/SKILL.md
+!/app/integrations/workbuddy/lab-note-skill/scripts/
+!/app/integrations/workbuddy/lab-note-skill/scripts/lab_note_cli.py
+!/docs/downloads/lab-note-workbuddy-skill.zip
+!/docs/downloads/lab-note-skill.md
+!/docs/downloads/workbuddy-skill.json
 !/desktop-tauri/
 !/desktop-tauri/stage_resources.py
 !/desktop-tauri/frontend/

@@ -574,3 +574,64 @@ function renderTimeline(releases, state) {
     }
   }
 })();
+
+/* --- 4. WorkBuddy Skill Pack One-Click Copy & Metadata --- */
+(function initWorkbuddySkillPack() {
+  const copyBtn = document.getElementById('copy-skill-md-btn');
+  const noteEl = document.getElementById('hero-skill-note');
+  const metaEl = document.getElementById('skill-pack-meta');
+  let cachedSkillMd = '';
+
+  async function writeClipboard(text) {
+    if (navigator.clipboard && window.isSecureContext) {
+      await navigator.clipboard.writeText(text);
+      return;
+    }
+    const ta = document.createElement('textarea');
+    ta.value = text;
+    ta.setAttribute('readonly', '');
+    ta.style.position = 'fixed';
+    ta.style.opacity = '0';
+    document.body.appendChild(ta);
+    ta.select();
+    const ok = document.execCommand('copy');
+    ta.remove();
+    if (!ok) throw new Error('clipboard unavailable');
+  }
+
+  if (copyBtn) {
+    const labelSpan = copyBtn.querySelector('span');
+    const defaultHtml = labelSpan ? labelSpan.innerHTML : copyBtn.innerHTML;
+    copyBtn.onclick = async () => {
+      copyBtn.disabled = true;
+      try {
+        if (!cachedSkillMd) {
+          const res = await fetch('downloads/lab-note-skill.md', { cache: 'no-cache' });
+          if (!res.ok) throw new Error(`HTTP ${res.status}`);
+          cachedSkillMd = await res.text();
+        }
+        await writeClipboard(cachedSkillMd);
+        if (labelSpan) labelSpan.innerHTML = '已复制 SKILL.md <small>可直接粘贴到 WorkBuddy</small>';
+        if (noteEl) noteEl.innerHTML = '已复制技能全文到剪贴板，或直接下载左侧 ZIP 拖入导入 · <a href="#workbuddy-guide">2 步导入说明</a>';
+        setTimeout(() => {
+          if (labelSpan) labelSpan.innerHTML = defaultHtml;
+        }, 2600);
+      } catch (_) {
+        window.open('downloads/lab-note-skill.md', '_blank', 'noopener');
+      } finally {
+        copyBtn.disabled = false;
+      }
+    };
+  }
+
+  if (metaEl) {
+    fetch('downloads/workbuddy-skill.json', { cache: 'no-cache' })
+      .then(res => (res.ok ? res.json() : null))
+      .then(meta => {
+        if (!meta || !meta.sha256) return;
+        const kb = (Number(meta.size_bytes || 0) / 1024).toFixed(1);
+        metaEl.innerHTML = `仅连接本机 <code>127.0.0.1</code>，绝不直接读取或修改数据库。当前技能包大小 ${escHtml(kb)} KB · SHA-256：<code>${escHtml(meta.sha256.slice(0, 16))}…</code>`;
+      })
+      .catch(() => {});
+  }
+})();

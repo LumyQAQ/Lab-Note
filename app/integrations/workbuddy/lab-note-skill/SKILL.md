@@ -5,11 +5,24 @@ description: 通过受控 MCP 工具连接本机 Lab Note 细胞培养、全生�
 
 # Lab Note 智能体操作技能（WorkBuddy / MCP 通用版）
 
-本技能通过 `lab-note` MCP Server 与用户本机运行的 Lab Note 服务（`127.0.0.1`）通信。数据源保存在本机，工具返回内容交由 AI 客户端按其设置处理。所有写操作均经过事务校验并自动进入「操作记录 + 一键撤销」。
+本技能通过受控接口连接用户本机运行的 Lab Note 服务（`127.0.0.1`）。数据源保存在本机，工具返回内容交由 AI 客户端按其设置处理。所有写操作均经过事务校验并自动进入「操作记录 + 一键撤销」。
+
+## 调用通道（优先原生 MCP，未配置时自动用内置脚本开箱即用）
+
+1. **优先方式（已配置 `lab-note` MCP 连接器）**：直接调用 12 项 `lab_note_*` MCP 工具。
+2. **零配置直连方式（仅导入本技能包、尚未配置 MCP 时）**：直接运行技能包内置的零依赖 Python 3 脚本 `scripts/lab_note_cli.py`（自动发现本机 `runtime.json`，仅连 `127.0.0.1`）：
+   - `python3 scripts/lab_note_cli.py health`（核对本机 Lab Note 服务在线）
+   - `python3 scripts/lab_note_cli.py today`（对应 `lab_note_today_summary`）
+   - `python3 scripts/lab_note_cli.py containers --query "HEK293T"`（对应 `lab_note_list_containers`）
+   - `python3 scripts/lab_note_cli.py cryo-summary`（对应 `lab_note_cryo_summary`）
+   - `python3 scripts/lab_note_cli.py cryo-search --query "T98G" --resistance "-Puro"`（对应 `lab_note_search_cryo`）
+   - `python3 scripts/lab_note_cli.py records --type transwell` / `record-get <REC_ID>`（对应 `lab_note_list_records` / `lab_note_get_record`）
+   - 写操作与导出：`culture-check` / `cryo-store` / `cryo-withdraw` / `record-save` / `record-export-word`（通过 `--json '{...}'` 传参）及 `undo`（对应 `lab_note_undo_last`）。
+   - Windows 若无 `python3` 命令，改用 `python` 或 `py -3` 执行同一脚本。
 
 ## 铁律（必须严格遵守）
 
-1. **禁止直接读源码或操作 SQLite**：绝不直接读取、修改或执行 SQL 操作 `culture.sqlite3` 或任何程序源码；所有查询与写入必须通过 `lab-note` MCP 工具完成。
+1. **禁止直接读源码或操作 SQLite**：绝不直接读取、修改或执行 SQL 操作 `culture.sqlite3` 或任何程序源码；所有查询与写入必须通过 `lab-note` MCP 工具或 `scripts/lab_note_cli.py` 完成。
 2. **先查后写，写入前必须复述确认**：在调用任何写工具（`lab_note_log_culture_action`、`lab_note_cryo_store`、`lab_note_cryo_withdraw`、`lab_note_save_record_draft`）前，必须先用只读工具核对目标容器编号/冻存批次与格位，并在回复中清晰复述即将写入的关键参数，待用户确认后再执行。
 3. **取出 / 复苏前强制播报风险**：在调用 `lab_note_cryo_withdraw` 前，必须先通过 `lab_note_search_cryo` 核查该批次的：
    - 污染预警标记（黄标 1 次污染 / 红标 ≥2 次污染；红标高危必须获用户明确书面同意后方可传入 `ack_risk: true`）；

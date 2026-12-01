@@ -21,8 +21,8 @@
       } catch (_) {}
     })();
   </script>
-  <link rel="stylesheet" href="share.css?v=1.8.2-beta.1-cols">
-  <script defer src="share.js?v=1.8.2-beta.1-cols"></script>
+  <link rel="stylesheet" href="share.css?v=1.8.2-beta.1-skill">
+  <script defer src="share.js?v=1.8.2-beta.1-skill"></script>
 </head>
 <body>
   <a class="skip" href="#main">跳到正文</a>
@@ -87,9 +87,29 @@
               </div>
               <p class="version-footnote">Windows 便携包仍为预览版。<a href="#install-latest-summary">查看便携包安装与升级</a></p>
             </article>
+            <article class="version-option version-option-skill" id="workbuddy-skill" aria-labelledby="skill-choice-title">
+              <div class="version-heading">
+                <h3 id="skill-choice-title">WorkBuddy 技能挂包</h3>
+                <strong class="channel-badge skill-badge">AI 一键挂包 · 免命令行</strong>
+              </div>
+              <p class="version-description">内置零配置连接脚本，下载后<strong>无需解压</strong>，直接拖进 WorkBuddy「技能 → 导入技能包」即可对话查冻存、记换液、导 Word。</p>
+              <div class="hero-actions skill-actions">
+                <a class="button" id="hero-skill-dl" href="downloads/lab-note-workbuddy-skill.zip" download>
+                  <span>下载 WorkBuddy 技能包 <small>ZIP · 直接导入</small></span>
+                  <span class="arrow" aria-hidden="true">↓</span>
+                </a>
+                <button type="button" class="button secondary-download" id="copy-skill-md-btn">
+                  <span>复制 SKILL.md <small>备用手动粘贴</small></span>
+                  <span class="arrow" aria-hidden="true">⧉</span>
+                </button>
+              </div>
+              <p class="version-footnote" id="hero-skill-note">只需本机开着 Lab Note 即可自动连上 · <a href="#workbuddy-guide">2 步导入说明</a></p>
+            </article>
           </section>
           <p class="platforms">
             <a href="#desktop-beta">桌面版安装说明</a>
+            <b>·</b>
+            <a href="#workbuddy-guide">WorkBuddy 挂包说明</a>
             <b>·</b>
             <a href="#install">便携包安装与升级</a>
             <b>·</b>
@@ -283,6 +303,21 @@
               <p>双击 <code>Check-Lab-Note.cmd</code> 可用临时库自检。</p>
             </details>
             <a class="install-link" id="guide-win-rel" href="https://github.com/LumyQAQ/Lab-Note/releases/tag/v1.7.2-preview.1" target="_blank" rel="noopener">查看 Windows 版本说明 ↗</a>
+          </details>
+          <details id="workbuddy-guide">
+            <summary>WorkBuddy 技能挂包 <span>AI 对话操作 · 免命令行</span></summary>
+            <p>已按 WorkBuddy 规范将 <code>SKILL.md</code> 与零依赖连接脚本直接打在压缩包根目录，<strong>下载后不要解压</strong>，直接导入即可使用：</p>
+            <ol>
+              <li>先打开本机上的 Lab Note（桌面版或便携版均可；运行后会自动生成本机安全凭证）。</li>
+              <li>点击下载 <a href="downloads/lab-note-workbuddy-skill.zip" download>lab-note-workbuddy-skill.zip</a>（或 <a href="downloads/lab-note-skill.md" target="_blank" rel="noopener">查看 SKILL.md 原文</a>）。</li>
+              <li>打开腾讯 <strong>WorkBuddy</strong> → 左侧「专家·技能·连接器」→「技能」→「导入技能包」，直接拖入刚下载的 ZIP 并设为「已启用」。</li>
+            </ol>
+            <p>导入后即可直接用自然语言对话，例如：「今天还有哪些细胞培养没核对？」「查一下 T98G-Luci 还有几管、在哪个液氮盒哪一格？」「帮我把刚才这段实验记录存成草稿并导出 Word」。所有写入均先复述确认，并支持随时一键撤销。</p>
+            <details class="advanced-cli" style="margin:10px 0 12px">
+              <summary style="font-size:13px">进阶：同时接入原生 MCP 连接器（可选）</summary>
+              <p style="margin-top:8px">不配置 MCP 时技能包已可通过内置脚本直连本机 Lab Note。若希望在 WorkBuddy 看到 12 项原生 MCP 工具卡片：打开 Lab Note 桌面托盘点「复制 WorkBuddy MCP 配置」（或在工作台「数据与备份 → AI 助手接入」点一键复制），粘贴进 WorkBuddy「连接器 / MCP 设置」保存即可。</p>
+            </details>
+            <p class="muted-install" id="skill-pack-meta">仅连接本机 <code>127.0.0.1</code>，绝不直接读取或修改数据库文件。</p>
           </details>
           <details>
             <summary>手机与平板 <span>配对访问</span></summary>
