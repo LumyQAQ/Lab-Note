@@ -258,8 +258,9 @@ nav a:hover, .inline:hover, .footer a:hover { text-decoration-color: currentColo
 .version-footnote { margin-top: 9px; font-size: 11px; color: var(--muted); }
 .version-footnote a { text-decoration: underline; text-underline-offset: 3px; }
 .portable-actions { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; margin-top: 10px; }
-.portable-actions a { display: block; min-height: 44px; padding-block: 4px; font-size: 12px; font-weight: 650; text-decoration: underline; text-underline-offset: 3px; }
+.portable-actions a { position: relative; padding-right: 12px; display: block; min-height: 44px; padding-block: 4px; font-size: 12px; font-weight: 650; text-decoration: underline; text-underline-offset: 3px; }
 .portable-actions small { display: block; font: 11px/1.4 var(--mono); white-space: nowrap; text-decoration: none; }
+.portable-actions a > span { position: absolute; right: 0; top: 4px; }
 .portable-actions a:hover { color: var(--forest); }
 :root[data-theme="dark"] .version-option-beta { background: #292316; border-color: #c69a4e; }
 :root[data-theme="dark"] .beta-badge { background: #f2ca7c; color: #352407; }
