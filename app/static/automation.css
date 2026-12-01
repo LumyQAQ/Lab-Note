@@ -1,0 +1,25 @@
+.automation-toggle { display:flex; align-items:flex-start; gap:12px; padding:14px 0; border-bottom:1px solid var(--line); cursor:pointer; }
+.automation-toggle input { width:20px; height:20px; flex:0 0 auto; margin-top:3px; accent-color:var(--green); }
+.automation-toggle small { display:block; margin-top:4px; color:var(--muted); font-weight:400; }
+.automation-time { display:grid; gap:6px; margin:18px 0 10px; }
+.automation-time input { width:160px; max-width:100%; }
+#automation-feedback { margin-top:12px; font-size:13px; }
+#automation-feedback[data-state=error] { color:#ac3025; }
+#automation-feedback[data-state=success] { color:var(--green); }
+.update-banner { position:sticky; top:12px; z-index:8; margin-top:0; padding:16px 18px; border:2px solid #b57922; background:#fff6e2; color:#553b13; box-shadow:0 8px 24px #49320612; }
+.update-banner-main strong { display:block; font-size:17px; color:#71450b; }
+.update-banner-main span { font-size:13px; }
+#update-indicator { border:2px solid #b57922; background:#fff6e2; color:#71450b; font-weight:700; }
+#update-indicator[hidden] { display:none; }
+:root[data-theme=dark] .update-banner, :root[data-theme=dark] #update-indicator { background:#302719; color:#ffe1a7; border-color:#d3a24d; }
+:root[data-theme=dark] .update-banner-main strong { color:#ffda8b; }
+:root[data-theme=dark] #automation-feedback[data-state=error] { color:#ffb4a9; }
+@media(max-width:600px) { .update-banner { top:4px; padding:12px; } .update-banner .actions { width:100%; } }
+
+#update-prompt { width:min(560px,calc(100vw - 32px)); max-height:85vh; overflow:auto; padding:26px; border:2px solid #b57922; border-radius:16px; background:var(--paper); color:var(--ink); }
+#update-prompt::backdrop { background:#14231ccc; }
+#update-prompt .actions { display:flex; flex-wrap:wrap; gap:10px; }
+#update-prompt .update-prompt-note { font-size:12px; margin:18px 0 0; }
+#update-prompt-error { color:#ac3025; margin-top:10px; }
+:root[data-theme=dark] #update-prompt { border-color:#d3a24d; background:#19241e; }
+:root[data-theme=dark] #update-prompt-error { color:#ffb4a9; }

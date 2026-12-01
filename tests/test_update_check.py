@@ -87,6 +87,122 @@ class VersionChecks(unittest.TestCase):
         update_check.reset_cache()
 
 
+def desktop_release(version, windows=False, **extra):
+    tag = 'v' + version
+    name = f'Lab-Note-{tag}-' + ('Windows-x64-Setup.exe' if windows else 'macOS-arm64.dmg')
+    return dict(release(version), assets=[{'name': name, 'browser_download_url':
+                f'https://github.com/LumyQAQ/Lab-Note/releases/download/{tag}/{name}'}], **extra)
+
+
+class DesktopBetaChecks(unittest.TestCase):
+    def tearDown(self):
+        update_check.reset_cache()
+
+    def test_beta_selects_semantic_latest_compatible_desktop_package(self):
+        for windows in (False, True):
+            with self.subTest(windows=windows):
+                items = [desktop_release('1.8.2-beta.2', windows),
+                         desktop_release('1.8.2-beta.10', windows),
+                         desktop_release('1.9.0-beta.1', not windows),
+                         desktop_release('2.0.0-beta.1', windows, draft=True),
+                         desktop_release('2.0.0', windows), release('2.0.1', True),
+                         desktop_release('2.1.0-preview.1', windows),
+                         desktop_release('3.0.0-beta.01', windows)]
+                result = update_check.check_for_updates('1.8.2-beta.1', windows=windows,
+                                                       fetcher=lambda _: items)
+                self.assertEqual(result['status'], 'ok')
+                self.assertEqual(result['channel'], 'beta')
+                self.assertEqual(result['latest_version'], '1.8.2-beta.10')
+                self.assertTrue(result['has_update'])
+                self.assertEqual(result['download_url'], items[1]['assets'][0]['browser_download_url'])
+                for current in ('1.8.2-beta.10', '1.8.3-beta.1'):
+                    self.assertFalse(update_check.check_for_updates(current, windows=windows,
+                                     fetcher=lambda _: items)['has_update'])
+
+    def test_beta_does_not_fall_back_to_zip_or_stable(self):
+        for windows in (False, True):
+            items = [release('3.0.0', True), release('3.0.0-beta.1', True),
+                     desktop_release('3.0.0-beta.2', not windows)]
+            result = update_check.check_for_updates('1.8.1-beta.1', windows=windows,
+                                                   fetcher=lambda _: items)
+            self.assertEqual(result['status'], 'offline')
+            self.assertFalse(result['has_update'])
+
+    def test_beta_never_exposes_unverified_asset_url(self):
+        for url in (None, 'https://example.org/installer.exe',
+                    'https://github.com/LumyQAQ/Lab-Note/releases/download/v1.8.2-beta.1/wrong.exe',
+                    'https://github.com/LumyQAQ/Lab-Note/releases/download/v1.8.2-beta.1/'
+                    'Lab-Note-v1.8.2-beta.1-Windows-x64-Setup.exe?redirect=evil'):
+            item = desktop_release('1.8.2-beta.1', True)
+            item['assets'][0]['browser_download_url'] = url
+            result = update_check.check_for_updates('1.8.1-beta.1', windows=True,
+                                                   fetcher=lambda _: [item])
+            self.assertEqual(result['status'], 'ok')
+            self.assertEqual(result['download_url'],
+                             'https://github.com/LumyQAQ/Lab-Note/releases/tag/v1.8.2-beta.1')
+
+    def test_stable_windows_and_portable_preview_do_not_promote_beta(self):
+        items = [release('1.7.1', True), release('1.7.2-preview.10', True),
+                 release('1.8.2-beta.1', True)]
+        stable = update_check.check_for_updates('1.7.0', windows=True, fetcher=lambda _: items)
+        self.assertEqual(stable['latest_version'], '1.7.1')
+        preview = update_check.check_for_updates('1.7.2-preview.2', windows=True,
+                                                fetcher=lambda _: items)
+        self.assertEqual(preview['latest_version'], '1.7.2-preview.10')
+
+    def test_pagination_finds_candidate_on_second_page_and_is_bounded(self):
+        paths = []
+        def fetch(path):
+            paths.append(path)
+            if path == '?per_page=100&page=1':
+                return [release('1.7.1')] * 100
+            return [desktop_release('1.8.2-beta.2')]
+        result = update_check.check_for_updates('1.8.2-beta.1', windows=False, fetcher=fetch)
+        self.assertEqual(result['latest_version'], '1.8.2-beta.2')
+        self.assertEqual(paths, ['?per_page=100&page=1', '?per_page=100&page=2'])
+
+        paths.clear()
+        def endless(path):
+            paths.append(path)
+            if len(paths) > 5:
+                raise AssertionError('Unbounded release pagination')
+            return [desktop_release('1.8.2-beta.2')] * 100
+        result = update_check.check_for_updates('1.8.2-beta.1', windows=False, fetcher=endless)
+        self.assertEqual(result['status'], 'ok')
+        self.assertLessEqual(len(paths), 5)
+
+    def test_invalid_payloads_and_network_failures_stay_offline(self):
+        for payload in (None, {}, 'invalid', [None, {}, {'tag_name': 123}],
+                        [dict(desktop_release('1.8.2-beta.1'), assets=None)],
+                        [dict(desktop_release('1.8.2-beta.1'), assets='bad')]):
+            with self.subTest(payload=payload):
+                result = update_check.check_for_updates('1.8.1-beta.1', windows=False,
+                                                       fetcher=lambda _: payload)
+                self.assertEqual(result['status'], 'offline')
+                self.assertFalse(result['has_update'])
+        with patch.object(update_check, '_fetch', side_effect=IncompleteRead(b'')):
+            result = update_check.check_for_updates('1.8.1-beta.1', windows=True, force=True)
+        self.assertEqual(result['status'], 'offline')
+
+    def test_beta_cache_separates_current_platform_and_refreshes_on_force(self):
+        update_check.reset_cache()
+        results = [[desktop_release('1.8.2-beta.2')],
+                   [desktop_release('1.8.2-beta.3')],
+                   [desktop_release('1.8.2-beta.3', True)],
+                   [desktop_release('1.8.2-beta.4')], release('1.7.2')]
+        with patch.object(update_check, '_fetch', side_effect=results) as fetch:
+            def check(current='1.8.2-beta.1', windows=False, force=False):
+                return update_check.check_for_updates(current, windows=windows, force=force)
+            self.assertEqual(check()['latest_version'], '1.8.2-beta.2')
+            self.assertEqual(check()['latest_version'], '1.8.2-beta.2')
+            self.assertEqual(fetch.call_count, 1)
+            self.assertEqual(check(force=True)['latest_version'], '1.8.2-beta.3')
+            self.assertEqual(check(windows=True)['latest_version'], '1.8.2-beta.3')
+            self.assertEqual(check(current='1.8.2-beta.2')['latest_version'], '1.8.2-beta.4')
+            self.assertEqual(check(current='1.7.1')['latest_version'], '1.7.2')
+            self.assertEqual(fetch.call_count, 5)
+
+
 @unittest.skipUnless(sys.platform == 'darwin', 'macOS ZIP updater')
 class MacUpdate(unittest.TestCase):
     def setUp(self):

@@ -230,3 +230,9 @@
 !/docs/superpowers/
 !/docs/superpowers/plans/
 !/docs/superpowers/plans/2026-12-01-backup-import.md
+
+!/app/automation.py
+!/app/static/automation.js
+!/app/static/automation.css
+!/tests/test_automation.py
+!/tests/test_automation_ui.cjs

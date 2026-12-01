@@ -196,6 +196,8 @@ def make_server(data_dir=DEFAULT_DATA, port=8875, *, mobile_port=8876):
     backup_importer = BackupImporter(store)
     token = secrets.token_urlsafe(32)
     sharing = MobileAccess(store.directory, mobile_port)
+    from automation import AutomationScheduler
+    automation_scheduler = AutomationScheduler(store)
 
     # ZIP timestamps are deterministic; hash asset bytes so different builds get different URLs.
     static_root = ROOT / 'static'
@@ -311,7 +313,7 @@ def make_server(data_dir=DEFAULT_DATA, port=8875, *, mobile_port=8876):
             parsed = urlparse(self.path)
             path = parsed.path
             try:
-                if self.mobile and (path.startswith('/api/v1/') or path == '/api/mcp-config'):
+                if self.mobile and (path.startswith('/api/v1/') or path in ('/api/mcp-config', '/api/automation')):
                     return self.send(403, {'error': '请在电脑上管理工作台。'})
                 if path == '/sw.js':
                     return self.send(200, (static_root / 'sw.js').read_bytes(), 'text/javascript; charset=utf-8',
@@ -380,9 +382,19 @@ def make_server(data_dir=DEFAULT_DATA, port=8875, *, mobile_port=8876):
                     return self.send(200, {'version': read_app_version(), 'repo': configured_repo(),
                                            'download_url': configured_download_url()})
                 if path == '/api/update-check':
-                    from update_check import check_for_updates
-                    force = parse_qs(parsed.query).get('force', ['0'])[0] in ('1','true','yes')
+                    from update_check import check_for_updates, read_app_version
+                    query = parse_qs(parsed.query)
+                    if query.get('automatic', ['0'])[0] in ('1', 'true', 'yes'):
+                        with self.defer_response(), store.lock:
+                            if store._import_unavailable:
+                                return self.send(503, {'error':'导入恢复尚未完成，已暂停自动检查更新'})
+                            if not store.automation.load()['update_check_enabled']:
+                                return self.send(200, {'status':'disabled', 'has_update':False,
+                                                       'current_version':read_app_version()})
+                    force = query.get('force', ['0'])[0] in ('1','true','yes')
                     return self.send(200, check_for_updates(force=force))
+                if path == '/api/automation':
+                    return self.send(200, store.automation.status())
                 if path == '/api/backup-dir':
                     return self.send(200, store.backup_dir_info())
                 if path == '/api/backup-status':
@@ -401,7 +413,7 @@ def make_server(data_dir=DEFAULT_DATA, port=8875, *, mobile_port=8876):
                     desktop = {}
                     if not self.mobile:
                         desktop = {'github_repo': configured_repo(), 'download_url': configured_download_url(),
-                                   'data_dir': str(store.directory), **store.backup_dir_info()}
+                                   'data_dir': str(store.directory), 'automation': store.automation.status(), **store.backup_dir_info()}
                     self.send(200, {'app':'lab-culture-v1', 'state':store.state(), 'token':csrf,
                                     'app_version':read_app_version(), 'mobile_client':self.mobile,
                                     'today':current_time().date().isoformat(), 'types':TYPES, 'layouts':LAYOUTS,
@@ -506,7 +518,7 @@ def make_server(data_dir=DEFAULT_DATA, port=8875, *, mobile_port=8876):
                         archive.writestr('original-file.sha256', backup.with_suffix('.sha256').read_text().split()[0]+'  culture.sqlite3\n')
                         archive.writestr('恢复说明.txt', '数据库含完整当前记录、操作历史和每日快照。若包含 word_templates 文件夹，请一并复制到恢复目录以恢复个人模板和默认模板设置。\n将 culture.sqlite3 放入新的恢复目录；运行 python3 server.py --data-dir /恢复目录 --port 8890 验证。不要覆盖正在使用的数据库。完整步骤见程序 README.md。')
                     self.send(200, buffer.getvalue(), 'application/zip', name.replace('.sqlite3','.zip'))
-                elif path in ['/', '/index.html', '/theme.js', '/theme-dark.css', '/cryo-print.js', '/groups.js', '/well-groups.js', '/well-groups.css', '/assay-groups.js', '/manual-groups.js', '/manual-groups.css', '/app.js', '/style.css', '/selection.js', '/source-picker.js', '/source-picker.css', '/replate.js', '/replate.css', '/quick-medium.js', '/quick-medium.css', '/transfer.js', '/transfer-cards.js', '/occupied-targets.js', '/occupied-targets.css', '/archived-cultures.js', '/archived-cultures.css', '/lineage-links.js', '/relocation.js', '/relocation.css', '/autocomplete.js', '/medium.js', '/medium.css','/count.js','/count.css','/workday.js','/workday.css','/home.js','/home.css','/experiments.js','/experiments.css','/result-paste.js', '/word-editions.js', '/plate-today.js', '/cryo-storage.js', '/cryo-storage.css', '/backup-import.js', '/backup-import.css']:
+                elif path in ['/', '/index.html', '/theme.js', '/theme-dark.css', '/cryo-print.js', '/groups.js', '/well-groups.js', '/well-groups.css', '/assay-groups.js', '/manual-groups.js', '/manual-groups.css', '/app.js', '/style.css', '/selection.js', '/source-picker.js', '/source-picker.css', '/replate.js', '/replate.css', '/quick-medium.js', '/quick-medium.css', '/transfer.js', '/transfer-cards.js', '/occupied-targets.js', '/occupied-targets.css', '/archived-cultures.js', '/archived-cultures.css', '/lineage-links.js', '/relocation.js', '/relocation.css', '/autocomplete.js', '/medium.js', '/medium.css','/count.js','/count.css','/workday.js','/workday.css','/home.js','/home.css','/experiments.js','/experiments.css','/result-paste.js', '/word-editions.js', '/plate-today.js', '/cryo-storage.js', '/cryo-storage.css', '/backup-import.js', '/backup-import.css', '/automation.js', '/automation.css']:
                     file = ROOT / 'static' / ('index.html' if path == '/' else path[1:])
                     self.send(200, index if path in ('/','/index.html') else file.read_bytes(), STATIC_MIME[file.suffix] + '; charset=utf-8')
                 else:
@@ -614,6 +626,8 @@ def make_server(data_dir=DEFAULT_DATA, port=8875, *, mobile_port=8876):
                 self.send(500, {'error':'操作未能完成，请刷新核对记录，并检查服务日志'})
 
         def _do_POST_locked(self, data, picked=None):
+            if self.path == '/api/automation':
+                return self.send(200, store.automation.save(data))
             if self.path == '/api/backup-import/commit':
                 return self.send(200, backup_importer.commit(data.get('import_id'), data.get('revision'), data.get('confirm_replace')))
             if self.path=='/api/lab/word':
@@ -716,6 +730,7 @@ def make_server(data_dir=DEFAULT_DATA, port=8875, *, mobile_port=8876):
 
         def server_close(self):
             try:
+                automation_scheduler.stop()
                 sharing.shutdown()
             finally:
                 agent_api.remove_runtime_info(store.directory, expected_pid=os.getpid())
@@ -733,6 +748,7 @@ def make_server(data_dir=DEFAULT_DATA, port=8875, *, mobile_port=8876):
 
     server = LocalListener(('127.0.0.1', port), Handler)
     server.store = store
+    server.automation_scheduler = automation_scheduler
     server.api_token = token
     server.runtime_info = agent_api.write_runtime_info(store.directory, port=server.server_port, token=token)
     sharing.resume_autostart(Handler)
@@ -744,7 +760,7 @@ def main():
     parser.add_argument('--port',type=lambda v: 0 if v=='0' else port_value(v),default=8875)
     parser.add_argument('--ready-file',type=Path,help=argparse.SUPPRESS)
     parser.add_argument('--data-dir', type=Path, default=DEFAULT_DATA)
-    parser.add_argument('--daily', action='store_true', help='Create today\'s automatic snapshot if after 22:00')
+    parser.add_argument('--daily', action='store_true', help='Create today\'s automatic snapshot when enabled and the configured time is due')
     parser.add_argument('--ready-json', action='store_true', help='Print a single JSON readiness line for desktop sidecar launchers')
     parser.add_argument('--shutdown-on-stdin-eof', action='store_true', help='Gracefully shut down when stdin closes (desktop sidecar mode)')
     args = parser.parse_args()
@@ -774,14 +790,7 @@ def _run_backend(args):
         tmp=args.ready_file.with_suffix('.tmp')
         tmp.write_text(json.dumps({'port':server.server_port,'pid':os.getpid()}),encoding='ascii')
         tmp.replace(args.ready_file)
-    def scheduler():
-        while True:
-            try:
-                server.store.daily()
-            except Exception:
-                traceback.print_exc()
-            threading.Event().wait(30)
-    threading.Thread(target=scheduler, daemon=True).start()
+    server.automation_scheduler.start()
     if args.shutdown_on_stdin_eof:
         def _watch_stdin():
             try:

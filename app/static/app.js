@@ -4,6 +4,7 @@ const esc = value => String(value ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;',
 let boot, state, view = 'home', currentId = null, selected = new Set(), statusFilter = 'active', search = '', frozen = null, dirty = false, busy = false;
 let experimentFilter='';
 let backupImportInProgress = false;
+let automationSaving = false;
 let snapshots = [], events = [], historyDate = '';
 let plateInteraction={id:null,mode:'select'};
 const fieldSpecs = [
@@ -102,6 +103,7 @@ async function load() {
 }
 function applyBoot(result) {
   boot = result; state = boot.state;
+  if (boot.automation) receiveAutomationStatus(boot.automation);
   document.querySelectorAll('[data-host-only]').forEach(item => { item.hidden = !!boot.mobile_client; });
   if (boot.mobile_client) {
     $('.workspace-tag').textContent = '个人实验室 / 已配对';
@@ -147,9 +149,10 @@ function todayStats() {
   const active = activeContainers(), count = active.reduce((n,c) => n + wellList(c).length, 0);
   const cells = new Set(active.flatMap(c => wellList(c).flatMap(w => (w.components||[w]).map(p=>p.cell))));
   const checked = active.filter(c => c.checked_date === boot.today).length;
-  return `<div class="stats"><div class="stat"><b>${active.length.toString().padStart(2,'0')}</b><span>培养容器</span><small>${count} 个已填写培养单元</small></div><div class="stat"><b>${cells.size.toString().padStart(2,'0')}</b><span>细胞种类</span><small>按细胞名称汇总</small></div><div class="stat"><b>${checked.toString().padStart(2,'0')}<span> / ${active.length}</span></b><span>今日已核对</span><small>每天 22:00 保存当日快照</small></div></div>`;
+  return `<div class="stats"><div class="stat"><b>${active.length.toString().padStart(2,'0')}</b><span>培养容器</span><small>${count} 个已填写培养单元</small></div><div class="stat"><b>${cells.size.toString().padStart(2,'0')}</b><span>细胞种类</span><small>按细胞名称汇总</small></div><div class="stat"><b>${checked.toString().padStart(2,'0')}<span> / ${active.length}</span></b><span>今日已核对</span><small>${esc(archiveScheduleLabel())}</small></div></div>`;
 }
 async function switchView(next) {
+  if (automationSaving) { toast('正在保存自动任务设置，请稍候。'); return; }
   if (backupImportInProgress) { toast('正在校验或导入备份，请稍候。'); return; }
   if ((next === 'backup' && boot?.mobile_client) || !canLeave()) return;
   dirty = false; frozen = null; selected.clear(); experimentFilter='';view = next;
@@ -182,6 +185,7 @@ function render() {
   else if (view === 'history') renderHistory();
   else if (view === 'events') renderEvents();
   else renderBackup();
+  maybeShowUpdatePrompt();
 }
 function openHomeTarget(id,keys){
   if(busy||!canLeave())return;
@@ -204,7 +208,7 @@ function experimentSelection(c,id){
   const active=c?.status==='active'?keys.filter(k=>memberActive(c.wells[k])):[];return active.length?active:keys;
 }
 function renderToday() {
-  $('#content').innerHTML = `<div class="today-top-compact">${todayStats()}<div class="section-head"><div><h2>今天的培养</h2><span class="muted">22:00 自动留档 · 实际操作发生后填写；未核对记录保留标记。<button class="text-button" id="go-history">历史日记 ↗</button></span></div><div class="actions"><button class="button secondary" id="merge-cultures">手动合并培养组</button><button class="button secondary" id="save-snapshot">保存快照</button><button class="button secondary" id="confirm-day" ${!activeContainers().length?'disabled':''}>✓ 全部核对并保存快照</button><button class="button primary" id="add-container">＋ 新增容器</button></div></div></div>${experimentFilter?`<div class="notice">关联实验：${esc(experimentFilter)} · 已定位相关容器和孔位<button class="text-button" id="clear-experiment-filter">显示全部培养</button></div>`:''}<div id="cultures"></div>`;
+  $('#content').innerHTML = `<div class="today-top-compact">${todayStats()}<div class="section-head"><div><h2>今天的培养</h2><span class="muted">${esc(archiveScheduleLabel())} · 实际操作发生后填写；未核对记录保留标记。<button class="text-button" id="go-history">历史日记 ↗</button></span></div><div class="actions"><button class="button secondary" id="merge-cultures">手动合并培养组</button><button class="button secondary" id="save-snapshot">保存快照</button><button class="button secondary" id="confirm-day" ${!activeContainers().length?'disabled':''}>✓ 全部核对并保存快照</button><button class="button primary" id="add-container">＋ 新增容器</button></div></div></div>${experimentFilter?`<div class="notice">关联实验：${esc(experimentFilter)} · 已定位相关容器和孔位<button class="text-button" id="clear-experiment-filter">显示全部培养</button></div>`:''}<div id="cultures"></div>`;
   if($('#clear-experiment-filter'))$('#clear-experiment-filter').onclick=()=>{if(!canLeave())return;dirty=false;experimentFilter='';selected.clear();renderToday();};
   $('#add-container').onclick = showCreate;
   $('#merge-cultures').onclick = () => openManualGroup();
@@ -772,11 +776,11 @@ function openArchivedCulture(id,keys){
 }
 function renderHistory() {
   if(frozen){
-    $('#content').innerHTML=`<div class="section-head"><div><h2>${esc(frozen.date)} · 培养日记</h2><span class="muted">${shortTime(frozen.at)} 保存 · ${frozen.source==='auto'?'22:00 自动任务':'手动保存'}</span></div><div class="actions"><button id="back-history" class="button secondary">← 全部日记</button><a class="button secondary" href="/api/diary.html?snapshot=${frozen.id}">导出日记</a><a class="button secondary" href="/api/export.csv?snapshot=${frozen.id}">导出 CSV</a></div></div><div class="history-banner">历史快照 · ${frozen.verified?'当日已核对':'未核对，仅反映保存时已录入的状态'}。培养天数和处理记录已冻结，不能在此修改；后续撤销请查看操作记录。</div><div id="cultures"></div>`;
+    $('#content').innerHTML=`<div class="section-head"><div><h2>${esc(frozen.date)} · 培养日记</h2><span class="muted">${shortTime(frozen.at)} 保存 · ${frozen.source==='auto'?'自动任务':'手动保存'}</span></div><div class="actions"><button id="back-history" class="button secondary">← 全部日记</button><a class="button secondary" href="/api/diary.html?snapshot=${frozen.id}">导出日记</a><a class="button secondary" href="/api/export.csv?snapshot=${frozen.id}">导出 CSV</a></div></div><div class="history-banner">历史快照 · ${frozen.verified?'当日已核对':'未核对，仅反映保存时已录入的状态'}。培养天数和处理记录已冻结，不能在此修改；后续撤销请查看操作记录。</div><div id="cultures"></div>`;
     $('#back-history').onclick=()=>{frozen=null;selected.clear();renderHistory();};renderCultures();const records=frozen.state.lab_records||[];if(records.length){$('#content').insertAdjacentHTML('beforeend',`<section class="panel"><h3>本快照中的实验记录</h3>${records.map(labRecordButton).join('')}</section>`);bindLabRecordLinks($('#content'));}return;
   }
   const list=snapshots.filter(s=>!historyDate||s.date===historyDate);
-  $('#content').innerHTML=`<div class="section-head"><div><h2>历史日记</h2><span class="muted">每个日期可以保留多个版本，旧记录始终可查。</span></div><div class="actions"><input id="history-date" class="history-date" type="date" aria-label="按日期筛选快照" value="${historyDate}"><button id="all-dates" class="button secondary">全部日期</button></div></div><div class="notice">快照保存的是当时已录入的状态。没有快照的日期不会被推断为“无变化”；未核对记录请结合原始实验记录使用。</div>${list.length?`<div class="table-wrap"><table><thead><tr><th>记录日期</th><th>保存时间</th><th>来源</th><th>核对状态</th><th></th></tr></thead><tbody>${list.map(s=>`<tr><td><strong>${s.date}</strong></td><td>${shortTime(s.at).slice(11)}<small>北京时间</small></td><td>${s.source==='auto'?'22:00 自动留档':'手动保存'}</td><td><span class="pill ${s.verified?'green is-info':'amber is-pending'}">${s.verified?'已核对':'未核对'}</span></td><td><button class="button secondary" data-snapshot="${s.id}">打开日记 ↗</button></td></tr>`).join('')}</tbody></table></div>`:`<div class="empty-state">${emptyGraphic()}<h2>${snapshots.length?'这一天没有快照':'第一篇日记，等你写下'}</h2><p>在当前培养页保存快照，或完成今日核对。服务运行时每天 22:00 也会自动保存。</p></div>`}`;
+  $('#content').innerHTML=`<div class="section-head"><div><h2>历史日记</h2><span class="muted">每个日期可以保留多个版本，旧记录始终可查。</span></div><div class="actions"><input id="history-date" class="history-date" type="date" aria-label="按日期筛选快照" value="${historyDate}"><button id="all-dates" class="button secondary">全部日期</button></div></div><div class="notice">快照保存的是当时已录入的状态。没有快照的日期不会被推断为“无变化”；未核对记录请结合原始实验记录使用。</div>${list.length?`<div class="table-wrap"><table><thead><tr><th>记录日期</th><th>保存时间</th><th>来源</th><th>核对状态</th><th></th></tr></thead><tbody>${list.map(s=>`<tr><td><strong>${s.date}</strong></td><td>${shortTime(s.at).slice(11)}<small>北京时间</small></td><td>${s.source==='auto'?'自动留档':'手动保存'}</td><td><span class="pill ${s.verified?'green is-info':'amber is-pending'}">${s.verified?'已核对':'未核对'}</span></td><td><button class="button secondary" data-snapshot="${s.id}">打开日记 ↗</button></td></tr>`).join('')}</tbody></table></div>`:`<div class="empty-state">${emptyGraphic()}<h2>${snapshots.length?'这一天没有快照':'第一篇日记，等你写下'}</h2><p>在当前培养页保存快照，或完成今日核对。${esc(archiveScheduleLabel())}；自动任务需保持程序运行。</p></div>`}`;
   $('#history-date').onchange=e=>{historyDate=e.target.value;renderHistory();};$('#all-dates').onclick=()=>{historyDate='';renderHistory();};
   document.querySelectorAll('[data-snapshot]').forEach(b=>b.onclick=async()=>{try{frozen=await api('/api/snapshots/'+b.dataset.snapshot);currentId=null;selected.clear();statusFilter='all';search='';renderHistory();}catch(error){toast(error.message,true);}});
   $('#content').insertAdjacentHTML('beforeend',archivedCulturesMarkup());
@@ -797,11 +801,42 @@ function formatBytes(value) {
   return `${(bytes / 1024 ** 2).toFixed(1)} MB`;
 }
 const releaseHome = 'https://lumyqaq.github.io/Lab-Note/';
-const dismissedUpdateKey = 'lab-note-dismissed-update';
+const dismissedUpdateKey = 'lab-note-dismissed-update-v2';
 let updateInfo = null, checkingUpdate = false, updateRequest = 0;
 let dismissedUpdate = '';
 try { dismissedUpdate = localStorage.getItem(dismissedUpdateKey) || ''; } catch {}
 let storageStats = null, statsRequest = 0;
+let automationStatusRequest = 0, lastScheduledCheck = '', promptedUpdate = '', activeUpdatePrompt = '';
+let savingUpdatePreference = false;
+function automaticUpdatesEnabled() { return !boot?.mobile_client && boot?.automation?.settings?.update_check_enabled !== false; }
+function archiveScheduleLabel() {
+  const settings=boot?.automation?.settings;
+  return settings?.archive_enabled === false ? '自动留档已关闭' : `每天 ${settings?.archive_time || '22:00'} 自动留档`;
+}
+function hasApplicableUpdate() { return updateInfo?.has_update && updateInfo.current_version === boot?.app_version && updateInfo.latest_version && updateInfo.latest_version !== boot.app_version; }
+function updateNoticeKey() { return updateInfo ? `${updateInfo.latest_version}|${updateInfo.checked_at || ''}` : ''; }
+function receiveAutomationStatus(status) {
+  if (!boot || !status?.settings) return;
+  if (JSON.stringify(boot.automation) !== JSON.stringify(status)) {
+    boot={...boot,automation:status};
+    $('#automation-panel')?.dispatchEvent(new CustomEvent('automation-status',{detail:status}));
+  }
+  const result=status.last_update_check;
+  if (result?.checked_at && result.checked_at !== lastScheduledCheck) {
+    lastScheduledCheck=result.checked_at;
+    if (result.current_version === boot.app_version && (!updateInfo?.checked_at || Date.parse(result.checked_at) >= Date.parse(updateInfo.checked_at))) updateInfo=result;
+  }
+  renderUpdateBanner(); renderVersionCard();
+}
+async function pollAutomationStatus() {
+  if (!boot || boot.mobile_client) return;
+  const request=++automationStatusRequest;
+  try {
+    const result=await api('/api/automation');
+    if (request===automationStatusRequest) receiveAutomationStatus(result);
+  } catch { /* Keep the last known status; never interrupt an active draft. */ }
+}
+setInterval(pollAutomationStatus,30000);
 
 function officialReleaseLink(raw) {
   try {
@@ -815,31 +850,82 @@ function officialReleaseLink(raw) {
 
 function renderUpdateBanner() {
   const banner = $('#update-banner');
-  const available = updateInfo?.has_update && updateInfo.latest_version && updateInfo.latest_version !== dismissedUpdate;
-  banner.hidden = !available;
-  if (!available) return;
+  const available = automaticUpdatesEnabled() && hasApplicableUpdate();
+  const indicator=$('#update-indicator');
+  indicator.hidden=!available;
+  if (available) {
+    indicator.textContent='有新版本 · v'+updateInfo.latest_version;
+    indicator.onclick=()=>{dismissedUpdate='';promptedUpdate='';try{localStorage.removeItem(dismissedUpdateKey);}catch{}renderUpdateBanner();banner.scrollIntoView({behavior:'smooth',block:'nearest'});};
+  }
+  banner.hidden = !available || updateNoticeKey() === dismissedUpdate;
+  if (!available && $('#update-prompt').open && !savingUpdatePreference) $('#update-prompt').close();
+  if (banner.hidden) return;
   const href = officialReleaseLink(updateInfo.download_url || updateInfo.release_url);
   banner.innerHTML = `<div class="update-banner-main"><strong>发现新版本 v${esc(updateInfo.latest_version)}</strong>
     <span>（当前 v${esc(updateInfo.current_version)}）${updateInfo.notes ? ' · ' + esc(updateInfo.notes) : ''}</span></div>
     <div class="actions"><a class="button primary" href="${esc(href)}" target="_blank" rel="noopener">查看更新并下载</a>
-    <button type="button" class="text-button" id="dismiss-update-banner">暂不提示</button></div>`;
+    <button type="button" class="text-button" id="dismiss-update-banner">此次收起</button></div>`;
   $('#dismiss-update-banner').onclick = () => {
-    dismissedUpdate = updateInfo.latest_version;
+    dismissedUpdate = updateNoticeKey();
     try { localStorage.setItem(dismissedUpdateKey, dismissedUpdate); } catch {}
     banner.hidden = true;
   };
+  maybeShowUpdatePrompt();
 }
 
+function maybeShowUpdatePrompt() {
+  const dialog=$('#update-prompt'), key=updateNoticeKey();
+  if (!dialog || dialog.open || savingUpdatePreference || !automaticUpdatesEnabled() || !hasApplicableUpdate()
+      || key===dismissedUpdate || key===promptedUpdate || dirty || busy || automationSaving || modalOpen() || inlineRelocationActive
+      || document.activeElement?.matches('input,textarea,select,[contenteditable="true"]')) return;
+  promptedUpdate=key; activeUpdatePrompt=key;
+  const href=officialReleaseLink(updateInfo.download_url || updateInfo.release_url);
+  dialog.innerHTML=`<span class="eyebrow">AVAILABLE UPDATE</span><h2 id="update-prompt-title">发现新版本，是否更新？</h2>
+    <p id="update-prompt-description">当前 v${esc(boot.app_version)} → 可用 v${esc(updateInfo.latest_version)}</p>
+    <p class="muted">${esc(updateInfo.notes || '可查看发布说明并下载新版安装包。')}</p>
+    <div class="actions"><a id="update-prompt-download" class="button primary" href="${esc(href)}" target="_blank" rel="noopener">查看更新并下载</a>
+    <button id="update-prompt-later" class="button secondary" type="button">稍后提醒</button>
+    <button id="update-prompt-never" class="text-button" type="button">以后不再提醒</button></div>
+    <p class="muted update-prompt-note">选择“以后不再提醒”会关闭自动检测与提醒，可在「数据与备份」重新开启；手动检查始终可用。</p>
+    <p id="update-prompt-error" role="alert"></p>`;
+  const later=()=>{
+    if (savingUpdatePreference) return;
+    dismissedUpdate=activeUpdatePrompt;
+    try{localStorage.setItem(dismissedUpdateKey,dismissedUpdate);}catch{}
+    dialog.close(); renderUpdateBanner();
+  };
+  $('#update-prompt-later').onclick=later;
+  $('#update-prompt-download').onclick=later;
+  dialog.oncancel=event=>{event.preventDefault();later();};
+  $('#update-prompt-never').onclick=async()=>{
+    if (savingUpdatePreference) return;
+    savingUpdatePreference=true;
+    const button=$('#update-prompt-never');button.disabled=true;$('#update-prompt-later').disabled=true;
+    try {
+      const current=await api('/api/automation');
+      const result=await api('/api/automation',{archive_enabled:current.settings.archive_enabled,archive_time:current.settings.archive_time,update_check_enabled:false});
+      ++automationStatusRequest; ++updateRequest; checkingUpdate=false;
+      receiveAutomationStatus(result);dialog.close();
+      toast('已关闭自动检测与提醒，可在数据与备份中重新开启。');
+    } catch(error) {$('#update-prompt-error').textContent=error.message || '设置未保存，请重试。';}
+    finally{savingUpdatePreference=false;button.disabled=false;$('#update-prompt-later').disabled=false;}
+  };
+  dialog.showModal();
+}
+document.addEventListener('focusout',()=>setTimeout(maybeShowUpdatePrompt,0));
+document.addEventListener('close',()=>setTimeout(maybeShowUpdatePrompt,0),true);
+
 async function runUpdateCheck(force = false) {
-  if (!force && (checkingUpdate || updateInfo)) return;
+  if (!force && (checkingUpdate || !automaticUpdatesEnabled())) return;
   const request = ++updateRequest;
   checkingUpdate = true;
   renderVersionCard();
   try {
-    const info = await api(force ? '/api/update-check?force=1' : '/api/update-check');
+    const info = await api(force ? '/api/update-check?force=1' : '/api/update-check?automatic=1');
     if (request !== updateRequest) return;
     updateInfo = info;
-    if (force && info.has_update && info.latest_version === dismissedUpdate) {
+    if (info.status === 'disabled' && boot?.automation) receiveAutomationStatus({...boot.automation,settings:{...boot.automation.settings,update_check_enabled:false}});
+    if (force && info.has_update) {
       dismissedUpdate = '';
       try { localStorage.removeItem(dismissedUpdateKey); } catch {}
     }
@@ -860,15 +946,15 @@ function renderVersionCard() {
   if (!card || view !== 'backup') return;
   const current = boot.app_version || updateInfo?.current_version;
   const latest = updateInfo?.latest_version;
-  let status = '向 GitHub Releases 查询适用于本机的公开版本。';
+  let status = automaticUpdatesEnabled() ? '自动检测已开启，按当前版本通道检查更新。' : '自动检测与提示已关闭，仍可手动检查更新。';
   if (updateInfo?.status === 'offline') status = '暂时无法检查更新，可稍后重试。';
-  else if (updateInfo?.has_update) status = `发现新版本 v${latest}。${updateInfo.notes || ''}`;
+  else if (hasApplicableUpdate()) status = `发现新版本 v${latest}。${updateInfo.notes || ''}`;
   else if (latest) status = `已检查，当前没有可用更新。最新公开版本为 v${latest}。`;
-  const href = officialReleaseLink(updateInfo?.download_url || boot.download_url);
+  const href = officialReleaseLink(updateInfo?.download_url || updateInfo?.release_url || boot.download_url);
   card.innerHTML = `<h3>程序版本与更新${current ? ' · v' + esc(current) : ''}</h3>
     <p class="muted" role="status">${esc(status)}</p><div class="actions">
     <button id="check-updates-btn" type="button" class="button secondary" ${checkingUpdate ? 'disabled' : ''}>${checkingUpdate ? '正在检查…' : '检查 GitHub 更新'}</button>
-    <a class="button ${updateInfo?.has_update ? 'primary' : 'secondary'}" href="${esc(href)}" target="_blank" rel="noopener">${updateInfo?.has_update ? '下载 v' + esc(latest) : '打开版本下载页'}</a>
+    <a class="button ${hasApplicableUpdate() ? 'primary' : 'secondary'}" href="${esc(href)}" target="_blank" rel="noopener">${hasApplicableUpdate() ? '下载 v' + esc(latest) : '打开版本下载页'}</a>
     ${updateInfo?.release_url && updateInfo.release_url !== href ? `<a class="text-button" href="${esc(officialReleaseLink(updateInfo.release_url))}" target="_blank" rel="noopener">GitHub 更新日志</a>` : ''}</div>`;
   $('#check-updates-btn').onclick = () => runUpdateCheck(true);
 }
@@ -902,16 +988,16 @@ function renderBackup() {
   const dirMissing = boot.backup_dir_exists === false && isCustomDir;
   const backupDirControls = boot.mobile_client
     ? '<p class="muted" style="margin:6px 0 0">如需修改或直接打开本地备份目录，请在电脑端操作。</p>'
-    : `<div class="actions backup-dir-actions"><button id="open-backup-dir" type="button" class="button secondary">打开当前备份地址</button><button id="edit-backup-dir" type="button" class="button secondary">修改本地备份地址</button>${isCustomDir ? '<button id="reset-backup-dir-quick" type="button" class="text-button">恢复默认目录</button>' : ''}</div><div id="backup-dir-editor" class="backup-dir-editor" hidden><label>本地备份目录路径<div class="backup-dir-input-row"><input id="backup-dir-input" type="text" value="${esc(backupDir)}" placeholder="本地文件夹的完整路径" autocomplete="off" spellcheck="false"><button id="pick-backup-dir" type="button" class="button secondary">选择文件夹…</button></div></label><p class="muted">可指向 云盘同步文件夹、外接硬盘或其他本地文件夹；保存后，新的手动备份与每晚 22:00 自动备份都会写入此处，原目录已有备份不会被删除。</p><div class="actions"><button id="save-backup-dir" type="button" class="button primary">保存备份地址</button>${isCustomDir ? '<button id="reset-backup-dir" type="button" class="button secondary">恢复默认目录</button>' : ''}<button id="cancel-backup-dir" type="button" class="button quiet">取消</button></div></div>`;
+    : `<div class="actions backup-dir-actions"><button id="open-backup-dir" type="button" class="button secondary">打开当前备份地址</button><button id="edit-backup-dir" type="button" class="button secondary">修改本地备份地址</button>${isCustomDir ? '<button id="reset-backup-dir-quick" type="button" class="text-button">恢复默认目录</button>' : ''}</div><div id="backup-dir-editor" class="backup-dir-editor" hidden><label>本地备份目录路径<div class="backup-dir-input-row"><input id="backup-dir-input" type="text" value="${esc(backupDir)}" placeholder="本地文件夹的完整路径" autocomplete="off" spellcheck="false"><button id="pick-backup-dir" type="button" class="button secondary">选择文件夹…</button></div></label><p class="muted">可指向 云盘同步文件夹、外接硬盘或其他本地文件夹；保存后，新的手动备份与已开启的定时备份都会写入此处，原目录已有备份不会被删除。</p><div class="actions"><button id="save-backup-dir" type="button" class="button primary">保存备份地址</button>${isCustomDir ? '<button id="reset-backup-dir" type="button" class="button secondary">恢复默认目录</button>' : ''}<button id="cancel-backup-dir" type="button" class="button quiet">取消</button></div></div>`;
 
-  $('#content').innerHTML=`<div class="backup-layout"><div class="section-head"><div><h2>数据与备份</h2><span class="muted">记录保存在本机数据库中。</span></div></div><div class="panel"><span class="eyebrow">LOCAL STORAGE</span><h3>你的实验记录，保存在这里</h3><code>${esc(boot.data_dir)}/culture.sqlite3</code><p class="muted">包含当前培养、每次操作前后的状态和全部历史快照。新建或修改点击保存后立即写入；还没有点击保存的表单内容不在备份中。</p><p class="muted" id="storage-usage"></p><div class="backup-dir-box"><div class="backup-dir-head"><span>本地备份地址</span><span class="state-badges"><span class="state-badge ${isCustomDir ? 'is-saved' : ''}">${isCustomDir ? '自定义' : '默认'}</span>${dirMissing ? '<span class="state-badge is-pending">当前不可访问</span>' : ''}</span></div><code class="backup-dir-path">${esc(backupDir)}</code><p class="muted" style="margin:0 0 10px">最近独立备份：${esc(boot.last_backup||'尚无备份')}</p>${backupDirControls}</div><div class="actions"><button id="download-backup" class="button primary">↓ 创建并下载完整备份</button><button id="compact-storage" type="button" class="button secondary">无损压缩历史记录</button></div><p class="muted">压缩前会创建并校验完整备份。压缩后仍可还原快照、查询历史和撤销操作。</p><p class="muted" style="margin-top:15px">下载 ZIP 内含数据库、完整 JSON 和恢复说明。每次保存快照也会在当前备份地址中自动备份并校验完整性。建议定期把 ZIP 另存到外置硬盘。</p></div><div class="panel" id="word-templates-panel"><span class="eyebrow">RECORD TEMPLATES</span><h3>实验记录 Word 模版管理（标准版 + 自定义建档）</h3><p class="muted">已内置标准六栏目模版及 Transwell / 类器官初始模版；后续从「实验记录」导出 Word 时自动按默认模版排版。也支持上传你自己现有的 <code>.docx</code> 模版建档（自动解析栏目结构，或保留带 <code>{{title}}</code> / <code>{{section:purpose}}</code> 占位符的原版样式精准套打）。</p><div id="word-tpl-list" class="word-tpl-list"><p class="muted">正在加载模版列表…</p></div><form id="word-tpl-upload-form" class="word-tpl-upload" novalidate><div class="two"><label>模版名称（选填，留空取文件名）<input id="word-tpl-name" type="text" maxlength="80" placeholder="如 课题组正式六栏目模版 / 医院记录表"></label><label>上传自备 Word 模版（.docx）<input id="word-tpl-file" type="file" accept=".docx,application/vnd.openxmlformats-officedocument.wordprocessingml.document" required></label></div><label class="inline-check" style="margin-bottom:10px"><input id="word-tpl-default" type="checkbox" checked>建档后设为默认 Word 导出模版</label><div class="actions"><button id="word-tpl-submit" type="submit" class="button primary">上传并建档模版</button></div></form></div><div class="panel" id="mcp-integration-panel"><span class="eyebrow">AI AGENT · WORKBUDDY / MCP</span><h3>连接 WorkBuddy 与其他 AI 助手（零依赖本机接口）</h3><p class="muted">支持在腾讯 WorkBuddy、Claude Desktop、Cursor、Codex 中用自然语言查库位、记换液、建实验草稿与导出 Word。仅通过 <code>127.0.0.1</code> 访问本机服务，数据不离设备，所有写入走事务校验并支持一键撤销。</p>${boot.mobile_client ? '<p class="muted">请在电脑端复制本机 MCP 配置与技能包路径。</p>' : '<pre id="mcp-config-preview" class="mcp-config-pre" style="margin:10px 0;padding:10px 12px;border-radius:8px;overflow:auto;font-size:12px">正在生成本机 MCP 配置…</pre><div class="actions"><button id="copy-mcp-config" type="button" class="button primary">一键复制 MCP 配置 JSON</button><button id="copy-skill-path" type="button" class="button secondary">复制技能包 SKILL.md 路径</button></div><p class="muted" id="mcp-skill-note" style="margin-top:10px"></p>'}</div><div class="panel" id="version-card"></div><div class="panel"><span class="eyebrow">EXPORT & HANDOFF</span><h3>带进你的实验记录</h3><p class="muted">日记导出为可用浏览器打开和打印的 HTML；CSV 可用 Excel 继续整理。导出内容包含容器编号、日期、孔位和关联实验编号。历史版本请从“历史日记”打开后导出。</p><div class="actions"><a href="/api/diary.html" class="button secondary">导出当前日记</a><a href="/api/export.csv" class="button secondary">导出当前 CSV</a></div></div><div class="panel"><span class="eyebrow">DAILY ROUTINE</span><h3>每天 22:00，留下一份当日记录</h3><p class="muted">本地服务运行时，每天北京时间 22:00 自动保存快照与备份。若当天 22:00 后重新启动，会补存当天状态并记录实际保存时间。电脑关机或服务未运行的日期不会补造记录。</p><p class="muted">自动留档不会替你确认实验事实。在“当前培养”核对并保存后，当天会多一份已核对版本。</p></div></div>`;
+  $('#content').innerHTML=`<div class="backup-layout"><div class="section-head"><div><h2>数据与备份</h2><span class="muted">记录保存在本机数据库中。</span></div></div><div class="panel"><span class="eyebrow">LOCAL STORAGE</span><h3>你的实验记录，保存在这里</h3><code>${esc(boot.data_dir)}/culture.sqlite3</code><p class="muted">包含当前培养、每次操作前后的状态和全部历史快照。新建或修改点击保存后立即写入；还没有点击保存的表单内容不在备份中。</p><p class="muted" id="storage-usage"></p><div class="backup-dir-box"><div class="backup-dir-head"><span>本地备份地址</span><span class="state-badges"><span class="state-badge ${isCustomDir ? 'is-saved' : ''}">${isCustomDir ? '自定义' : '默认'}</span>${dirMissing ? '<span class="state-badge is-pending">当前不可访问</span>' : ''}</span></div><code class="backup-dir-path">${esc(backupDir)}</code><p class="muted" style="margin:0 0 10px">最近独立备份：${esc(boot.last_backup||'尚无备份')}</p>${backupDirControls}</div><div class="actions"><button id="download-backup" class="button primary">↓ 创建并下载完整备份</button><button id="compact-storage" type="button" class="button secondary">无损压缩历史记录</button></div><p class="muted">压缩前会创建并校验完整备份。压缩后仍可还原快照、查询历史和撤销操作。</p><p class="muted" style="margin-top:15px">下载 ZIP 内含数据库、完整 JSON 和恢复说明。每次保存快照也会在当前备份地址中自动备份并校验完整性。建议定期把 ZIP 另存到外置硬盘。</p></div><div class="panel" id="word-templates-panel"><span class="eyebrow">RECORD TEMPLATES</span><h3>实验记录 Word 模版管理（标准版 + 自定义建档）</h3><p class="muted">已内置标准六栏目模版及 Transwell / 类器官初始模版；后续从「实验记录」导出 Word 时自动按默认模版排版。也支持上传你自己现有的 <code>.docx</code> 模版建档（自动解析栏目结构，或保留带 <code>{{title}}</code> / <code>{{section:purpose}}</code> 占位符的原版样式精准套打）。</p><div id="word-tpl-list" class="word-tpl-list"><p class="muted">正在加载模版列表…</p></div><form id="word-tpl-upload-form" class="word-tpl-upload" novalidate><div class="two"><label>模版名称（选填，留空取文件名）<input id="word-tpl-name" type="text" maxlength="80" placeholder="如 课题组正式六栏目模版 / 医院记录表"></label><label>上传自备 Word 模版（.docx）<input id="word-tpl-file" type="file" accept=".docx,application/vnd.openxmlformats-officedocument.wordprocessingml.document" required></label></div><label class="inline-check" style="margin-bottom:10px"><input id="word-tpl-default" type="checkbox" checked>建档后设为默认 Word 导出模版</label><div class="actions"><button id="word-tpl-submit" type="submit" class="button primary">上传并建档模版</button></div></form></div><div class="panel" id="mcp-integration-panel"><span class="eyebrow">AI AGENT · WORKBUDDY / MCP</span><h3>连接 WorkBuddy 与其他 AI 助手（零依赖本机接口）</h3><p class="muted">支持在腾讯 WorkBuddy、Claude Desktop、Cursor、Codex 中用自然语言查库位、记换液、建实验草稿与导出 Word。仅通过 <code>127.0.0.1</code> 访问本机服务，数据不离设备，所有写入走事务校验并支持一键撤销。</p>${boot.mobile_client ? '<p class="muted">请在电脑端复制本机 MCP 配置与技能包路径。</p>' : '<pre id="mcp-config-preview" class="mcp-config-pre" style="margin:10px 0;padding:10px 12px;border-radius:8px;overflow:auto;font-size:12px">正在生成本机 MCP 配置…</pre><div class="actions"><button id="copy-mcp-config" type="button" class="button primary">一键复制 MCP 配置 JSON</button><button id="copy-skill-path" type="button" class="button secondary">复制技能包 SKILL.md 路径</button></div><p class="muted" id="mcp-skill-note" style="margin-top:10px"></p>'}</div><div class="panel" id="version-card"></div><div class="panel"><span class="eyebrow">EXPORT & HANDOFF</span><h3>带进你的实验记录</h3><p class="muted">日记导出为可用浏览器打开和打印的 HTML；CSV 可用 Excel 继续整理。导出内容包含容器编号、日期、孔位和关联实验编号。历史版本请从“历史日记”打开后导出。</p><div class="actions"><a href="/api/diary.html" class="button secondary">导出当前日记</a><a href="/api/export.csv" class="button secondary">导出当前 CSV</a></div></div><div class="panel" id="automation-panel"></div></div>`;
   if (!boot.mobile_client) {
     const importPanel = document.createElement('div');
     importPanel.className = 'panel'; importPanel.id = 'backup-import-panel';
     $('#word-templates-panel').before(importPanel);
     window.mountBackupImport(importPanel, {
       token:boot.token, api, result:lastBackupImportResult,
-      canStart() { return !busy; },
+      canStart() { return !busy && !automationSaving; },
       setBusy(value) { backupImportInProgress = value; busy = value; },
       async onImported(result) {
         lastBackupImportResult = result; uncertainCommands.clear();
@@ -922,6 +1008,17 @@ function renderBackup() {
       }
     });
   }
+  window.mountAutomationSettings($('#automation-panel'), {
+    status:boot.automation, mobile:boot.mobile_client, api,
+    onDirty(value) { dirty=value; },
+    onSaving(value) { automationSaving=value; if(!value)maybeShowUpdatePrompt(); },
+    onSaved(result) {
+      ++automationStatusRequest;
+      receiveAutomationStatus(result);
+      if (!automaticUpdatesEnabled()) { ++updateRequest; checkingUpdate=false; }
+      renderVersionCard();
+    }
+  });
   const renderWordTemplates = async () => {
     const listEl = $('#word-tpl-list');
     if (!listEl) return;
@@ -1168,11 +1265,11 @@ document.addEventListener('click', event => {
     toast('正在校验或导入备份，请稍候。');
   }
 }, true);
-window.addEventListener('beforeunload',e=>{if(backupImportInProgress||dirty||$('#cryo-dialog').open||$('#manual-group-dialog').open||$('#well-group-dialog')?.open||$('#transfer-dialog').open||$('#transfer-system-dialog').open||$('#transfer-review-dialog').open||$('#occupied-target-dialog').open||$('#relocation-dialog').open||$('#activity-dialog').open||$('#quick-medium-dialog').open||$('#lab-record-dialog').open){e.preventDefault();e.returnValue='';}});
-async function start(){try{await load();render();if (!boot.mobile_client) setTimeout(() => runUpdateCheck(false), 1500);}catch(error){$('#connection').hidden=false;$('#connection').textContent='未连接到工作台。请检查网络和运行 Lab Note 的电脑，然后刷新页面。';}}
+window.addEventListener('beforeunload',e=>{if(automationSaving||backupImportInProgress||dirty||$('#cryo-dialog').open||$('#manual-group-dialog').open||$('#well-group-dialog')?.open||$('#transfer-dialog').open||$('#transfer-system-dialog').open||$('#transfer-review-dialog').open||$('#occupied-target-dialog').open||$('#relocation-dialog').open||$('#activity-dialog').open||$('#quick-medium-dialog').open||$('#lab-record-dialog').open){e.preventDefault();e.returnValue='';}});
+async function start(){try{await load();render();if (automaticUpdatesEnabled()) setTimeout(() => runUpdateCheck(false), 1500);}catch(error){$('#connection').hidden=false;$('#connection').textContent='未连接到工作台。请检查网络和运行 Lab Note 的电脑，然后刷新页面。';}}
 start();
 function editingOrBusy() {
-  return dirty || busy || modalOpen() || inlineRelocationActive
+  return dirty || busy || automationSaving || modalOpen() || inlineRelocationActive
     || Boolean(document.activeElement?.closest('form'))
     || (view === 'cryo' && typeof cryoFormEditing === 'function' && cryoFormEditing());
 }

@@ -14,6 +14,9 @@ app/update_check.py
 app/mac_update.py
 app/agent_api.py
 app/backup_import.py
+app/automation.py
+app/static/automation.js
+app/static/automation.css
 app/static/backup-import.js
 app/static/backup-import.css
 app/mcp/lab_note_mcp.py

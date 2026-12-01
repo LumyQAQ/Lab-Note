@@ -283,6 +283,8 @@ class Store:
         self.lock = threading.RLock()
         self._import_generation = 0
         self._import_unavailable = False
+        from automation import AutomationSettings
+        self.automation = AutomationSettings(self.directory)
         self.reset_caches()
         self._initialize_database()
 
@@ -1033,9 +1035,14 @@ class Store:
 
     def daily(self, now=None):
         now = (now or current_time()).astimezone(TZ)
-        if now.hour < 22:
-            return None
-        return self.snapshot(now, 'auto')
+        from automation import due
+        with self.lock:
+            if self._import_unavailable:
+                raise ValueError('导入恢复尚未完成，已暂停自动归档')
+            settings = self.automation.load()
+            if not settings['archive_enabled'] or not due(now, settings):
+                return None
+            return self.snapshot(now, 'auto')
 
     def snapshots(self):
         with self.connect() as conn:
