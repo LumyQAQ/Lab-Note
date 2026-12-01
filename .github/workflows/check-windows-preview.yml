@@ -31,7 +31,7 @@ jobs:
           PREFLIGHT: ${{ inputs.source_preflight }}
           ASSET: Lab-Note-1.7.3-preview.1-Windows-x64.zip
           VERSION: v1.7.3-preview.1
-          EXPECTED_SHA256: 43fdcb7a882266e2da4eb52fd6dd3f5527926de81db789d11095e682d6f513a6
+          EXPECTED_SHA256: 02580b066c1eb8768e816db27f6c5567c6c51efb274c93fe97cd5d38983961cf
         run: |
           $ErrorActionPreference = 'Stop'
           $assetUrl = "https://github.com/LumyQAQ/Lab-Note/releases/download/$env:VERSION/$env:ASSET"
