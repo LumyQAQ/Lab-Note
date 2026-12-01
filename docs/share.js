@@ -223,14 +223,14 @@ const INITIAL_VISIBLE = 3;
 
 /* --- 3. Live GitHub Releases Sync & Per-Generation Changelog --- */
 function parseSemver(ver) {
-  const m = String(ver || '').trim().match(/^v?(\d+)\.(\d+)\.(\d+)/);
-  return m ? [Number(m[1]), Number(m[2]), Number(m[3])] : [0, 0, 0];
+  const m = String(ver || '').trim().match(/^v?(\d+)\.(\d+)\.(\d+)(?:-beta\.(\d+))?/);
+  return m ? [Number(m[1]), Number(m[2]), Number(m[3]), m[4] ? Number(m[4]) : 0] : [0, 0, 0, 0];
 }
 
 function compareSemverDesc(a, b) {
   const pa = parseSemver(a);
   const pb = parseSemver(b);
-  for (let i = 0; i < 3; i++) {
+  for (let i = 0; i < 4; i++) {
     if (pb[i] !== pa[i]) return pb[i] - pa[i];
   }
   return 0;
@@ -282,6 +282,29 @@ function normalizeGitHubReleases(rawList, staticList) {
   for (const rel of rawList) {
     if (!rel || rel.draft) continue;
     const tag = String(rel.tag_name || '').trim();
+    const betaMatch = /^v(\d+\.\d+\.\d+-beta\.\d+)$/.exec(tag);
+    if (betaMatch) {
+      const version = betaMatch[1];
+      const macAsset = rel.assets?.find(a => a.name === `Lab-Note-${tag}-macOS-arm64.dmg` && a.browser_download_url);
+      const winAsset = rel.assets?.find(a => a.name === `Lab-Note-${tag}-Windows-x64-Setup.exe` && a.browser_download_url);
+      if (!macAsset && !winAsset) continue;
+      const snapshot = grouped.get(version);
+      const releaseUrl = rel.html_url || `https://github.com/${REPO}/releases/tag/${tag}`;
+      const desktop = { ...(snapshot?.desktop || {}) };
+      if (macAsset) desktop.mac = { tag, release_url: releaseUrl, download_url: macAsset.browser_download_url };
+      if (winAsset) desktop.win = { tag, release_url: releaseUrl, download_url: winAsset.browser_download_url };
+      const highlights = snapshot?.highlights?.length ? [...snapshot.highlights] : cleanReleaseBody(rel.body);
+      grouped.set(version, {
+        ...snapshot,
+        version,
+        channel: 'desktop-beta',
+        date: snapshot?.date || String(rel.published_at || '').slice(0, 10),
+        title: snapshot?.title || String(rel.name || '').replace(/^Lab Note\s*/i, '').trim() || `Lab Note ${tag}`,
+        highlights: [...new Set(highlights)],
+        desktop
+      });
+      continue;
+    }
     const match = /^v(\d+\.\d+\.\d+)(-preview\.\d+)?$/.exec(tag);
     if (!match || (!match[2] && rel.prerelease)) continue;
     const [, version, preview] = match;
@@ -371,87 +394,144 @@ function escHtml(str) {
 }
 
 
-function desktopTimelineCard(rel) {
-  const packages = Object.entries(rel.desktop).map(([platform, pkg]) =>
+function desktopTimelineCard(rel, isLatest) {
+  const packages = Object.entries(rel.desktop || {}).map(([platform, pkg]) =>
     '<a href="' + escHtml(pkg.download_url) + '">' +
-    (platform === 'mac' ? '下载 macOS Apple silicon DMG ↓' : '下载 Windows x64 安装器 ↓') + '</a>').join('');
-  return '<li class="release-card is-latest"><div class="release-rail">' +
-    '<div class="release-ver-row"><span class="release-ver">v' + escHtml(rel.version) + '</span>' +
-    '<span class="release-tag">桌面 Beta</span></div><span class="release-date">' + escHtml(rel.date) + '</span></div>' +
-    '<div class="release-body"><h3>' + escHtml(rel.title) + '</h3><ul class="release-items">' +
-    rel.highlights.map(text => '<li>' + escHtml(text) + '</li>').join('') + '</ul>' +
-    '<div class="release-links">' + packages + '<a href="' + escHtml(rel.desktop.mac.release_url) +
-    '">Beta 说明与校验文件 ↗</a></div></div></li>';
-}
-
-function renderTimeline(releases, showAll) {
-  const listEl = document.getElementById('release-timeline');
-  const moreWrap = document.getElementById('timeline-more-wrap');
-  const moreBtn = document.getElementById('timeline-more-btn');
-  if (!listEl) return;
-
-  const visible = showAll ? releases : releases.slice(0, INITIAL_VISIBLE);
-  listEl.innerHTML = visible.map((rel, idx) => {
-    if (rel.desktop) return desktopTimelineCard(rel);
-    const isLatest = idx === 0;
-    const items = (rel.highlights || []).length
-      ? rel.highlights
-      : ['请查看该版本的 GitHub 发布说明。'];
-    const macLink = rel.mac
-      ? `<a href="${escHtml(rel.mac.release_url)}" target="_blank" rel="noopener">macOS ${escHtml(rel.mac.tag)} 说明 ↗</a>`
-      : '';
-    const winLink = rel.win
-      ? `<a href="${escHtml(rel.win.release_url)}" target="_blank" rel="noopener">Windows ${escHtml(rel.win.tag)} 说明 ↗</a>`
-      : '';
-    const macDl = rel.mac?.download_url && /\.zip$/i.test(rel.mac.download_url)
-      ? `<a href="${escHtml(rel.mac.download_url)}" ${rel.mac.download_url.startsWith('downloads/') ? 'download' : 'target="_blank" rel="noopener"'}>下载 macOS ZIP ↓</a>`
-      : '';
-    const winDl = rel.win?.download_url && /\.zip$/i.test(rel.win.download_url)
-      ? `<a href="${escHtml(rel.win.download_url)}" target="_blank" rel="noopener">下载 Windows ZIP ↓</a>`
-      : '';
-    return `<li class="release-card ${isLatest ? 'is-latest' : ''}">
-      <div class="release-rail">
+    (platform === 'mac' ? '下载 macOS DMG ↓' : '下载 Windows EXE ↓') + '</a>').join('');
+  const releaseUrl = rel.desktop?.mac?.release_url || rel.desktop?.win?.release_url || `https://github.com/${REPO}/releases/tag/v${rel.version}`;
+  const items = (rel.highlights || []).length ? rel.highlights : ['请查看该版本的 GitHub 发布说明。'];
+  return `<li class="release-card is-beta ${isLatest ? 'is-latest' : ''}">
+    <div class="release-rail">
+      <div class="release-rail-top">
         <div class="release-ver-row">
           <span class="release-ver">v${escHtml(rel.version)}</span>
-          ${isLatest ? '<span class="release-tag">最新</span>' : ''}
+          <span class="release-tag ${isLatest ? 'is-beta' : 'is-muted'}">${isLatest ? '最新 Beta' : '桌面 Beta'}</span>
         </div>
         ${rel.date ? `<span class="release-date">${escHtml(rel.date)}</span>` : ''}
-        <div class="release-platforms">
-          ${rel.mac ? '<span class="plat-pill">macOS 正式版</span>' : ''}
-          ${rel.win ? '<span class="plat-pill">Windows x64</span>' : ''}
-        </div>
       </div>
-      <div class="release-body">
-        <h3>${escHtml(rel.title || `Lab Note v${rel.version}`)}</h3>
-        <ul class="release-items">${items.map(t => `<li>${escHtml(t)}</li>`).join('')}</ul>
-        <div class="release-links">${[macDl, winDl, macLink, winLink].filter(Boolean).join('')}</div>
+      <div class="release-platforms">
+        ${rel.desktop?.mac ? '<span class="plat-pill">macOS Apple silicon</span>' : ''}
+        ${rel.desktop?.win ? '<span class="plat-pill">Windows x64</span>' : ''}
       </div>
-    </li>`;
-  }).join('');
+    </div>
+    <div class="release-body">
+      <h3>${escHtml(rel.title || `Lab Note v${rel.version}`)}</h3>
+      <ul class="release-items">${items.map(text => `<li>${escHtml(text)}</li>`).join('')}</ul>
+      <div class="release-links">${packages}<a href="${escHtml(releaseUrl)}" target="_blank" rel="noopener">Beta 说明与校验 ↗</a></div>
+    </div>
+  </li>`;
+}
 
+function stableTimelineCard(rel, isLatest) {
+  const items = (rel.highlights || []).length
+    ? rel.highlights
+    : ['请查看该版本的 GitHub 发布说明。'];
+  const macLink = rel.mac
+    ? `<a href="${escHtml(rel.mac.release_url)}" target="_blank" rel="noopener">macOS ${escHtml(rel.mac.tag)} 说明 ↗</a>`
+    : '';
+  const winLink = rel.win
+    ? `<a href="${escHtml(rel.win.release_url)}" target="_blank" rel="noopener">Windows ${escHtml(rel.win.tag)} 说明 ↗</a>`
+    : '';
+  const macDl = rel.mac?.download_url && /\.zip$/i.test(rel.mac.download_url)
+    ? `<a href="${escHtml(rel.mac.download_url)}" ${rel.mac.download_url.startsWith('downloads/') ? 'download' : 'target="_blank" rel="noopener"'}>下载 macOS ZIP ↓</a>`
+    : '';
+  const winDl = rel.win?.download_url && /\.zip$/i.test(rel.win.download_url)
+    ? `<a href="${escHtml(rel.win.download_url)}" target="_blank" rel="noopener">下载 Windows ZIP ↓</a>`
+    : '';
+  return `<li class="release-card ${isLatest ? 'is-latest' : ''}">
+    <div class="release-rail">
+      <div class="release-rail-top">
+        <div class="release-ver-row">
+          <span class="release-ver">v${escHtml(rel.version)}</span>
+          ${isLatest ? '<span class="release-tag">最新正式版</span>' : ''}
+        </div>
+        ${rel.date ? `<span class="release-date">${escHtml(rel.date)}</span>` : ''}
+      </div>
+      <div class="release-platforms">
+        ${rel.mac ? '<span class="plat-pill">macOS 正式版</span>' : ''}
+        ${rel.win ? '<span class="plat-pill">Windows x64</span>' : ''}
+      </div>
+    </div>
+    <div class="release-body">
+      <h3>${escHtml(rel.title || `Lab Note v${rel.version}`)}</h3>
+      <ul class="release-items">${items.map(t => `<li>${escHtml(t)}</li>`).join('')}</ul>
+      <div class="release-links">${[macDl, winDl, macLink, winLink].filter(Boolean).join('')}</div>
+    </div>
+  </li>`;
+}
+
+function splitChannels(releases) {
+  const beta = releases.filter(r => Boolean(r.desktop || r.channel === 'desktop-beta'));
+  const stable = releases.filter(r => !r.desktop && r.channel !== 'desktop-beta');
+  return { stable, beta };
+}
+
+function renderColumnTimeline(listEl, moreWrap, moreBtn, items, showAll, renderer, label) {
+  if (!listEl) return;
+  if (!items.length) {
+    listEl.innerHTML = `<li class="release-card"><div class="release-body"><p class="muted">暂无${escHtml(label)}发布记录。</p></div></li>`;
+    if (moreWrap) moreWrap.hidden = true;
+    return;
+  }
+  const visible = showAll ? items : items.slice(0, INITIAL_VISIBLE);
+  listEl.innerHTML = visible.map((rel, idx) => renderer(rel, idx === 0)).join('');
   if (moreWrap && moreBtn) {
-    const hiddenCount = releases.length - INITIAL_VISIBLE;
+    const hiddenCount = items.length - INITIAL_VISIBLE;
     if (hiddenCount > 0) {
       moreWrap.hidden = false;
-      moreBtn.textContent = showAll ? '收起早期版本' : `展开更早版本（其余 ${hiddenCount} 代）`;
+      moreBtn.textContent = showAll ? `收起更早${label}` : `展开更早${label}（其余 ${hiddenCount} 代）`;
     } else {
       moreWrap.hidden = true;
     }
   }
 }
 
+function renderTimeline(releases, state) {
+  const { stable, beta } = splitChannels(releases);
+  renderColumnTimeline(
+    document.getElementById('release-timeline-stable'),
+    document.getElementById('timeline-more-stable-wrap'),
+    document.getElementById('timeline-more-stable-btn'),
+    stable,
+    state.stable,
+    stableTimelineCard,
+    '正式版'
+  );
+  renderColumnTimeline(
+    document.getElementById('release-timeline-beta'),
+    document.getElementById('timeline-more-beta-wrap'),
+    document.getElementById('timeline-more-beta-btn'),
+    beta,
+    state.beta,
+    desktopTimelineCard,
+    ' Beta 版'
+  );
+}
+
 (async function initChangelog() {
   const statusEl = document.getElementById('changelog-sync-status');
-  const moreBtn = document.getElementById('timeline-more-btn');
-  let showAll = false;
+  const stableMoreBtn = document.getElementById('timeline-more-stable-btn');
+  const betaMoreBtn = document.getElementById('timeline-more-beta-btn');
+  const showAllState = { stable: false, beta: false };
   let currentReleases = [];
 
-  if (moreBtn) {
-    moreBtn.onclick = () => {
-      showAll = !showAll;
-      renderTimeline(currentReleases, showAll);
+  if (stableMoreBtn) {
+    stableMoreBtn.onclick = () => {
+      showAllState.stable = !showAllState.stable;
+      renderTimeline(currentReleases, showAllState);
     };
   }
+  if (betaMoreBtn) {
+    betaMoreBtn.onclick = () => {
+      showAllState.beta = !showAllState.beta;
+      renderTimeline(currentReleases, showAllState);
+    };
+  }
+
+  const formatCounts = list => {
+    const { stable, beta } = splitChannels(list);
+    return `正式版 ${stable.length} 代 · Beta ${beta.length} 代`;
+  };
 
   // 1. Load static snapshot first for instant render (zero flicker, works offline)
   let staticReleases = [];
@@ -463,8 +543,8 @@ function renderTimeline(releases, showAll) {
   if (staticReleases.length) {
     currentReleases = normalizeGitHubReleases([], staticReleases);
     updateHeroAndInstall(currentReleases);
-    renderTimeline(currentReleases, showAll);
-    if (statusEl) statusEl.textContent = `已载入 ${currentReleases.length} 代版本记录`;
+    renderTimeline(currentReleases, showAllState);
+    if (statusEl) statusEl.textContent = `已载入版本记录 · ${formatCounts(currentReleases)}`;
   }
 
   // 2. Live sync from GitHub Releases API so future releases appear automatically
@@ -481,16 +561,16 @@ function renderTimeline(releases, showAll) {
     const merged = normalizeGitHubReleases(liveRaw, staticReleases);
     if (merged.length) {
       currentReleases = merged;
-      renderTimeline(currentReleases, showAll);
+      renderTimeline(currentReleases, showAllState);
       updateHeroAndInstall(currentReleases);
       if (statusEl) {
-        statusEl.textContent = `已同步 GitHub Releases · 共 ${currentReleases.length} 代版本`;
+        statusEl.textContent = `已同步 GitHub Releases · ${formatCounts(currentReleases)}`;
       }
     }
   } catch (_) {
     clearTimeout(timer);
     if (statusEl && currentReleases.length) {
-      statusEl.textContent = `本地版本归档 · 共 ${currentReleases.length} 代版本`;
+      statusEl.textContent = `本地版本归档 · ${formatCounts(currentReleases)}`;
     }
   }
 })();

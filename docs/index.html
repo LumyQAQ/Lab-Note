@@ -21,8 +21,8 @@
       } catch (_) {}
     })();
   </script>
-  <link rel="stylesheet" href="share.css?v=1.8.2-beta.1">
-  <script defer src="share.js?v=1.8.2-beta.1"></script>
+  <link rel="stylesheet" href="share.css?v=1.8.2-beta.1-cols">
+  <script defer src="share.js?v=1.8.2-beta.1-cols"></script>
 </head>
 <body>
   <a class="skip" href="#main">跳到正文</a>
@@ -189,10 +189,34 @@
           </div>
         </div>
 
-        <ol class="timeline" id="release-timeline" aria-live="polite"></ol>
+        <div class="changelog-columns">
+          <div class="changelog-col changelog-col-stable">
+            <div class="changelog-col-head">
+              <div class="changelog-col-title-row">
+                <h3>正式版更新</h3>
+                <strong class="channel-badge stable-badge">便携版 · 稳定通道</strong>
+              </div>
+              <p>macOS 正式版与 Windows 便携预览版，在浏览器打开工作台。</p>
+            </div>
+            <ol class="timeline" id="release-timeline-stable" aria-live="polite"></ol>
+            <div class="timeline-more-wrap" id="timeline-more-stable-wrap" hidden>
+              <button type="button" class="button secondary-download" id="timeline-more-stable-btn">展开更早正式版</button>
+            </div>
+          </div>
 
-        <div class="timeline-more-wrap" id="timeline-more-wrap" hidden>
-          <button type="button" class="button secondary-download" id="timeline-more-btn">展开更早版本</button>
+          <div class="changelog-col changelog-col-beta">
+            <div class="changelog-col-head is-beta">
+              <div class="changelog-col-title-row">
+                <h3>Beta 版更新</h3>
+                <strong class="channel-badge beta-badge">桌面安装版 · BETA</strong>
+              </div>
+              <p>原生桌面窗口与系统托盘，内置 Python，持续尝鲜迭代。</p>
+            </div>
+            <ol class="timeline" id="release-timeline-beta" aria-live="polite"></ol>
+            <div class="timeline-more-wrap" id="timeline-more-beta-wrap" hidden>
+              <button type="button" class="button secondary-download" id="timeline-more-beta-btn">展开更早 Beta 版</button>
+            </div>
+          </div>
         </div>
       </div>
     </section>
