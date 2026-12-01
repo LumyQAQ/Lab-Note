@@ -1,4 +1,5 @@
 """Backup settings and archives use isolated synthetic data directories."""
+from contextlib import closing
 import hashlib
 import json
 import sqlite3
@@ -45,7 +46,7 @@ class BackupDirTests(unittest.TestCase):
         self.assertEqual(self.store.backup_status()['last_backup'], second.name)
         digest = hashlib.sha256(second.read_bytes()).hexdigest()
         self.assertEqual(second.with_suffix('.sha256').read_text().split()[0], digest)
-        with sqlite3.connect(second) as conn:
+        with closing(sqlite3.connect(second)) as conn, conn:
             self.assertEqual(conn.execute('PRAGMA integrity_check').fetchone()[0], 'ok')
         reset = self.store.set_backup_dir(None)
         self.assertFalse(reset['is_custom_backup_dir'])

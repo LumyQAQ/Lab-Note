@@ -1,4 +1,5 @@
 """Historical state, storage maintenance and migration on synthetic databases."""
+from contextlib import closing
 import hashlib
 import json
 import shutil
@@ -32,7 +33,7 @@ class StorageTests(unittest.TestCase):
             self.assertEqual(pack_state_blob(value), packed)
 
     def test_concurrent_legacy_migration_and_writes(self):
-        with sqlite3.connect(self.directory / 'culture.sqlite3') as conn:
+        with closing(sqlite3.connect(self.directory / 'culture.sqlite3')) as conn, conn:
             conn.execute('CREATE TABLE events (id INTEGER PRIMARY KEY, at TEXT NOT NULL, action TEXT NOT NULL, '
                          'payload TEXT NOT NULL, before_state TEXT NOT NULL, after_state TEXT NOT NULL)')
             conn.execute('CREATE TABLE current_state (id INTEGER PRIMARY KEY, body TEXT NOT NULL)')
