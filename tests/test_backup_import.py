@@ -383,12 +383,23 @@ class BackupImportHttpTests(unittest.TestCase):
             'action':'rename', 'payload':{'id':cid, 'name':'after'}, 'revision':1}).encode()
         expected_revision = 1 if method == 'GET' else 2
         finished, state_ready = threading.Event(), threading.Event()
+        body_entered, release_body = threading.Event(), threading.Event()
         results = []
         handler = self.server.RequestHandlerClass
         original = getattr(handler, 'do_' + method)
         def observe_response(request):
+            original_write = request.wfile.write
+            def write(data):
+                if len(data) > 1024 * 1024:
+                    # Pause the real body-write boundary after real headers,
+                    # independently of each operating system's TCP buffers.
+                    body_entered.set()
+                    if not release_body.wait(15):
+                        raise RuntimeError('test response body was not released')
+                return original_write(data)
             try:
-                return original(request)
+                with patch.object(request.wfile, 'write', side_effect=write):
+                    return original(request)
             finally:
                 finished.set()
         def read_state():
@@ -398,8 +409,7 @@ class BackupImportHttpTests(unittest.TestCase):
             state_ready.set()
         reader = threading.Thread(target=read_state)
         connection = socket.socket()
-        connection.setsockopt(socket.SOL_SOCKET, socket.SO_RCVBUF, 1024)
-        connection.settimeout(10)
+        connection.settimeout(15)
         response = None
         try:
             with patch.object(handler, 'do_' + method, observe_response):
@@ -413,15 +423,19 @@ class BackupImportHttpTests(unittest.TestCase):
                 response = HTTPResponse(connection)
                 response.begin()
                 self.assertEqual(response.status, 200)
-                self.assertFalse(finished.wait(0.1), 'large response must still be waiting for its reader')
+                self.assertTrue(body_entered.wait(5), 'response body write was not reached')
+                self.assertFalse(finished.is_set(), 'response must wait for the body release')
                 reader.start()
-                responsive = state_ready.wait(1)
-                # Drain even on the old implementation, releasing its blocked
-                # send before asserting. This also verifies the complete JSON.
-                connection.setsockopt(socket.SOL_SOCKET, socket.SO_RCVBUF, 1024 * 1024)
+                try:
+                    responsive = state_ready.wait(5)
+                finally:
+                    release_body.set()
+                # Complete the real socket write even on a failing implementation
+                # and validate the full JSON response after the pause.
                 data = json.loads(response.read())
-                self.assertTrue(finished.wait(2))
+                self.assertTrue(finished.wait(5))
         finally:
+            release_body.set()
             if response is not None:
                 response.close()
             connection.close()
