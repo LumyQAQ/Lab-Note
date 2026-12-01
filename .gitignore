@@ -248,3 +248,10 @@
 !/docs/downloads/lab-note-v1.7.2.zip.sig
 !/docs/downloads/lab-note-v1.7.3.zip
 !/docs/downloads/lab-note-v1.7.3.zip.sig
+
+!/packaging/agent-skill/
+!/packaging/agent-skill/SKILL.md
+!/packaging/agent-skill/clients.md
+!/docs/downloads/lab-note-agent-skill.zip
+!/docs/downloads/lab-note-agent-skill.md
+!/docs/downloads/agent-skill.json

@@ -308,6 +308,41 @@ class AgentApiAndMcpTests(unittest.TestCase):
             self.assertEqual(rc, 0)
             self.assertFalse((Path(sidecar_dir) / 'runtime.json').exists())
 
+    def test_public_agent_zip_is_reproducible_and_connects_from_another_directory(self):
+        import hashlib
+        import runpy
+
+        repo = ROOT.parent
+        public = repo / 'docs/downloads'
+        builder = runpy.run_path(str(repo / 'scripts/build_workbuddy_skill.py'))['build_skill_package']
+        with tempfile.TemporaryDirectory() as tmp:
+            build_dir = Path(tmp) / 'build'
+            archive, meta = builder(build_dir, root=repo, edition='agent')
+            self.assertEqual(archive.read_bytes(), (public / meta['zip_file']).read_bytes())
+            self.assertEqual(hashlib.sha256(archive.read_bytes()).hexdigest(), meta['sha256'])
+            self.assertEqual(meta, json.loads((public / 'agent-skill.json').read_bytes()))
+            # A user extracting into a client's skill directory should get one discoverable skill.
+            installed = Path(tmp) / 'local project' / '.agents' / 'skills' / 'lab-note'
+            with zipfile.ZipFile(archive) as z:
+                self.assertCountEqual(z.namelist(), ['SKILL.md', 'scripts/lab_note_cli.py',
+                                                    'references/clients.md', 'references/mcp-config.example.json'])
+                self.assertEqual(z.read('SKILL.md'), (public / meta['skill_md_file']).read_bytes())
+                z.extractall(installed)
+            # Use the interpreter supplied by the workbench, with the script path from the ZIP.
+            _, info = self.req('GET', '/api/mcp-config')
+            entry = info['config']['mcpServers']['lab-note']
+            for cmd in ('health', 'today'):
+                result = subprocess.run([entry['command'], '-B', str(installed / 'scripts/lab_note_cli.py'), cmd],
+                                        cwd=tmp, env={**os.environ, **entry['env']},
+                                        check=True, capture_output=True, text=True, timeout=15)
+                output = json.loads(result.stdout)
+                if cmd == 'health':
+                    self.assertTrue(output['ok'])
+                    self.assertEqual(Path(output['data_dir']), self.data_dir.resolve())
+                else:
+                    self.assertEqual(output['today'], self.today)
+            self.assertEqual(self.server.store.state()['revision'], 0)
+
     def test_workbuddy_skill_zip_and_zero_dep_cli_end_to_end(self):
         import importlib.util
         builder_path = ROOT.parent / 'scripts' / 'build_workbuddy_skill.py'

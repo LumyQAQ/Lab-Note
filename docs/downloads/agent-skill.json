@@ -1,0 +1,13 @@
+{
+  "name": "lab-note",
+  "zip_file": "lab-note-agent-skill.zip",
+  "skill_md_file": "lab-note-agent-skill.md",
+  "size_bytes": 8324,
+  "sha256": "a83e757b5e015826a5e3162b78b9ba3e81a137947985dfbb107f17937267ec5d",
+  "files": [
+    "SKILL.md",
+    "scripts/lab_note_cli.py",
+    "references/clients.md",
+    "references/mcp-config.example.json"
+  ]
+}

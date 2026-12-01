@@ -575,63 +575,79 @@ function renderTimeline(releases, state) {
   }
 })();
 
-/* --- 4. WorkBuddy Skill Pack One-Click Copy & Metadata --- */
-(function initWorkbuddySkillPack() {
-  const copyBtn = document.getElementById('copy-skill-md-btn');
-  const noteEl = document.getElementById('hero-skill-note');
-  const metaEl = document.getElementById('skill-pack-meta');
-  let cachedSkillMd = '';
+/* Agent skill download, guide and copy action. */
+(function initAgentSkill() {
+  const guide = document.getElementById('agent-guide');
+  if (!guide) return;
+  function openLinkedGuide() {
+    if (location.hash === '#agent-guide' || location.hash === '#workbuddy-guide') guide.open = true;
+  }
+  openLinkedGuide();
+  window.addEventListener('hashchange', openLinkedGuide);
+  document.querySelectorAll('a[href="#agent-guide"], a[href="#workbuddy-guide"]').forEach(link => {
+    link.addEventListener('click', () => { guide.open = true; });
+  });
 
-  async function writeClipboard(text) {
-    if (navigator.clipboard && window.isSecureContext) {
-      await navigator.clipboard.writeText(text);
-      return;
+  const copy = document.getElementById('copy-skill-md-btn');
+  const source = document.getElementById('agent-skill-source');
+  const manifest = document.getElementById('agent-skill-manifest');
+  const packageLink = document.getElementById('hero-skill-dl');
+  const meta = document.getElementById('skill-pack-meta');
+
+  async function copyText(text) {
+    if (window.isSecureContext && navigator.clipboard) {
+      try {
+        await navigator.clipboard.writeText(text);
+        return;
+      } catch { /* Some clients only enable the legacy copy action. */ }
     }
-    const ta = document.createElement('textarea');
-    ta.value = text;
-    ta.setAttribute('readonly', '');
-    ta.style.position = 'fixed';
-    ta.style.opacity = '0';
-    document.body.appendChild(ta);
-    ta.select();
-    const ok = document.execCommand('copy');
-    ta.remove();
-    if (!ok) throw new Error('clipboard unavailable');
+    const field = document.createElement('textarea');
+    field.value = text;
+    field.readOnly = true;
+    field.style.cssText = 'position:fixed;opacity:0';
+    document.body.appendChild(field);
+    try {
+      field.select();
+      if (!document.execCommand('copy')) throw new Error('Clipboard unavailable');
+    } finally {
+      field.remove();
+    }
   }
 
-  if (copyBtn) {
-    const labelSpan = copyBtn.querySelector('span');
-    const defaultHtml = labelSpan ? labelSpan.innerHTML : copyBtn.innerHTML;
-    copyBtn.onclick = async () => {
-      copyBtn.disabled = true;
+  if (copy && source) {
+    copy.hidden = false;
+    const label = copy.querySelector('span');
+    const initial = label.innerHTML;
+    let cached = '', reset;
+    copy.onclick = async () => {
+      clearTimeout(reset);
+      copy.disabled = true;
       try {
-        if (!cachedSkillMd) {
-          const res = await fetch('downloads/lab-note-skill.md', { cache: 'no-cache' });
-          if (!res.ok) throw new Error(`HTTP ${res.status}`);
-          cachedSkillMd = await res.text();
+        if (!cached) {
+          const response = await fetch(source.href, {cache: 'no-cache'});
+          if (!response.ok) throw new Error('Skill unavailable');
+          cached = await response.text();
         }
-        await writeClipboard(cachedSkillMd);
-        if (labelSpan) labelSpan.innerHTML = '已复制 SKILL.md <small>可直接粘贴到 WorkBuddy</small>';
-        if (noteEl) noteEl.innerHTML = '已复制技能全文到剪贴板，或直接下载左侧 ZIP 拖入导入 · <a href="#workbuddy-guide">2 步导入说明</a>';
-        setTimeout(() => {
-          if (labelSpan) labelSpan.innerHTML = defaultHtml;
-        }, 2600);
-      } catch (_) {
-        window.open('downloads/lab-note-skill.md', '_blank', 'noopener');
+        await copyText(cached);
+        label.innerHTML = '已复制技能说明 <small>连接脚本在 ZIP 中</small>';
+      } catch {
+        guide.open = true;
+        source.focus();
+        label.innerHTML = '请打开技能原文 <small>可手动复制</small>';
       } finally {
-        copyBtn.disabled = false;
+        copy.disabled = false;
+        reset = setTimeout(() => { label.innerHTML = initial; }, 2600);
       }
     };
   }
-
-  if (metaEl) {
-    fetch('downloads/workbuddy-skill.json', { cache: 'no-cache' })
-      .then(res => (res.ok ? res.json() : null))
-      .then(meta => {
-        if (!meta || !meta.sha256) return;
-        const kb = (Number(meta.size_bytes || 0) / 1024).toFixed(1);
-        metaEl.innerHTML = `仅连接本机 <code>127.0.0.1</code>，绝不直接读取或修改数据库。当前技能包大小 ${escHtml(kb)} KB · SHA-256：<code>${escHtml(meta.sha256.slice(0, 16))}…</code>`;
-      })
-      .catch(() => {});
+  if (manifest && packageLink && meta) {
+    fetch(manifest.href, {cache: 'no-cache'}).then(response => response.ok ? response.json() : null)
+      .then(data => {
+        if (data && data.zip_file === new URL(packageLink.href).pathname.split('/').pop()
+            && Number.isSafeInteger(data.size_bytes) && data.size_bytes > 0
+            && /^[0-9a-f]{64}$/.test(data.sha256)) {
+          meta.textContent = ' · ' + (data.size_bytes / 1024).toFixed(1) + ' KiB';
+        }
+      }).catch(() => {});
   }
 })();

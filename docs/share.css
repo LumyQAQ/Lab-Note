@@ -901,6 +901,10 @@ nav a:hover, .inline:hover, .footer a:hover { text-decoration-color: currentColo
   margin-top: 10px;
 }
 .platform-guides ol { padding-left: 22px; }
+.agent-clients { margin: 16px 0; }
+.agent-clients > div { padding: 10px 0; border-bottom: 1px solid var(--install-line); }
+.agent-clients dt { color: var(--install-ink); font-weight: 650; }
+.agent-clients dd { margin: 3px 0 0; color: var(--install-muted); font-size: 14px; overflow-wrap: anywhere; }
 .platform-guides pre {
   white-space: pre-wrap;
   overflow-wrap: anywhere;

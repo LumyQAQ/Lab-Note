@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Zero-dependency Python 3 stdlib CLI bridge for the Lab Note WorkBuddy Skill.
+"""Zero-dependency Python 3 stdlib CLI bridge for the Lab Note Agent Skill.
 
 Connects ONLY to the user's running local Lab Note HTTP server (127.0.0.1)
 discovered via runtime.json. Never reads or modifies SQLite files directly.
@@ -165,7 +165,7 @@ def _load_json_payload(raw, file_path):
 
 
 def main(argv=None):
-    parser = argparse.ArgumentParser(description='Lab Note WorkBuddy Skill 零依赖本机连接脚本')
+    parser = argparse.ArgumentParser(description='Lab Note Agent Skill 零依赖本机连接脚本')
     parser.add_argument('--data-dir', help='可选：指定 Lab Note 数据目录（默认自动发现）')
     sub = parser.add_subparsers(dest='cmd', required=True)
 
