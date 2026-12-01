@@ -79,7 +79,7 @@ jobs:
           PY
 
       - name: Python unit and MCP preflight tests
-        run: python -B -m unittest discover -s tests -q
+        run: python -B desktop-tauri/scripts/run_preflight.py --log python-preflight.log
 
       - name: Resource allowlist and archive validation tests
         run: python -B -m unittest discover -s desktop-tauri/scripts -p test_packaging.py -v
@@ -189,7 +189,9 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: evidence-desktop-${{ matrix.platform }}
-          path: '*smoke.json'
+          path: |
+            *smoke.json
+            python-preflight.log
           if-no-files-found: ignore
           retention-days: 14
 
