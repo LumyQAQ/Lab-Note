@@ -133,7 +133,7 @@
                   <span class="arrow" aria-hidden="true">↓</span>
                 </a>
               </div>
-              <p class="version-footnote">Windows 便携包为预览版 · <a href="#install-latest-summary">安装与升级说明</a></p>
+              <p class="version-footnote">macOS 首次打开若被拦截，见<a href="#macos-portable">放行指引</a> · Windows 便携包为预览版 · <a href="#install-latest-summary">安装与升级说明</a></p>
             </article>
 
             <article class="version-option version-option-skill" id="workbuddy-skill" aria-labelledby="skill-choice-title">
@@ -293,10 +293,21 @@
             <summary>macOS 便携包（正式版）<span id="guide-mac-ver">v1.7.3</span></summary>
             <p>需要 Python 3.9 或更新版本。程序沿用本机原有数据目录，升级不会覆盖既有实验记录。</p>
             <ol>
-              <li>下载并解压 <a id="guide-mac-dl" href="downloads/lab-note-v1.7.3.zip" download>macOS 正式版 ZIP</a>。</li>
+              <li>下载 <a id="guide-mac-dl" href="downloads/lab-note-v1.7.3.zip" download>macOS 正式版 ZIP</a>，按<a href="verification.html">官方验签说明</a>核验原始 ZIP 后解压。</li>
               <li>双击目录中的 <code>启动实验日记.command</code>，浏览器会自动打开工作台；后续版本可双击 <code>更新培养工作台.command</code> 自动校验签名并升级。</li>
             </ol>
-            <p>也可在解压目录的终端执行：</p>
+            <p id="macos-portable"><strong>macOS 首次打开时的 Gatekeeper 提示</strong></p>
+            <p>便携版提供作者的 Ed25519 发布签名，未使用 Apple Developer ID 签名，也未经 Apple 公证。浏览器下载的文件可能带有隔离标记。若双击 <code>.command</code> 脚本时提示「无法验证开发者」或「无法检查是否包含恶意软件」，请先<a href="verification.html">核验原始 ZIP</a>。若系统明确报告文件有害或已损坏，请停止打开并重新获取官方包。</p>
+            <ol>
+              <li><strong>在系统设置中放行。</strong>点「完成」关闭提示，再进入「系统设置 → 隐私与安全性」。在「安全性」中找到刚才尝试打开的脚本，点「仍要打开」，按提示验证身份，再点「打开」。<a href="https://support.apple.com/102445" target="_blank" rel="noopener">Apple 官方说明 ↗</a></li>
+              <li><strong>在终端清除隔离标记。</strong>将引号内的路径换成本次验签后解压得到的 <code>Lab-Note</code> 文件夹的完整路径。命令会递归处理这个文件夹，完成后再双击启动脚本。
+                <pre><code>xattr -dr com.apple.quarantine "/实际解压路径/Lab-Note"</code></pre>
+              </li>
+              <li><strong>从终端获取便携包。</strong>用 <code>git clone</code> 克隆<a href="https://github.com/LumyQAQ/Lab-Note">官方仓库</a>，从 <code>docs/downloads/</code> 取对应版本的 ZIP 和签名。终端直接获取的文件通常没有浏览器附加的隔离标记。下面的 <code>curl</code> 命令也可下载 v1.7.3 的正式包。
+                <pre><code>curl -fLO https://github.com/LumyQAQ/Lab-Note/releases/download/v1.7.3/lab-note-v1.7.3.zip</code></pre>
+              </li>
+            </ol>
+            <p>验签并解压后，也可在包含 <code>app/</code> 的目录打开终端，用下面的命令启动工作台。</p>
             <pre><code>python3 app/launch.py</code></pre>
             <p>启动器默认优先使用 8875 端口，被占用时会自动选择空闲端口。</p>
             <a class="install-link" id="guide-mac-rel" href="https://github.com/LumyQAQ/Lab-Note/releases/tag/v1.7.3" target="_blank" rel="noopener">查看 macOS 版本说明 ↗</a>

@@ -64,6 +64,25 @@
 
 3. 启动器会打开浏览器并显示实际使用的本机地址。首次打开是空白记录，点击「当前培养 → 新增容器」开始填写。
 
+### macOS 首次打开时的 Gatekeeper 提示
+
+便携版提供作者的 Ed25519 发布签名，未使用 Apple Developer ID 签名，也未经 Apple 公证。浏览器下载的 ZIP 可能带有隔离标记（`com.apple.quarantine`）。若首次双击 `启动实验日记.command` 或 `更新培养工作台.command` 时提示「无法验证开发者」或「无法检查是否包含恶意软件」，请先按[官方验签说明](https://lumyqaq.github.io/Lab-Note/verification.html)核验原始 ZIP。若系统明确报告文件有害或已损坏，请停止打开并重新获取官方包。
+
+1. **在系统设置中放行。** 点「完成」关闭提示，再进入「系统设置 → 隐私与安全性」。在「安全性」中找到刚才尝试打开的脚本，点「仍要打开」，按提示验证身份，再点「打开」。[Apple 官方说明](https://support.apple.com/102445)
+2. **在终端清除隔离标记。** 将下方引号内的路径换成本次验签后解压得到的 `Lab-Note` 文件夹的完整路径。命令会递归处理这个文件夹，完成后再双击启动脚本。
+
+   ```sh
+   xattr -dr com.apple.quarantine "/实际解压路径/Lab-Note"
+   ```
+
+3. **从终端获取便携包。** 用 `git clone https://github.com/LumyQAQ/Lab-Note.git` 克隆官方仓库后，可从 `docs/downloads/` 取对应版本的 ZIP 和签名。也可用下面的 `curl` 命令从官方 Release 下载 v1.7.3 的 ZIP。
+
+   ```sh
+   curl -fLO https://github.com/LumyQAQ/Lab-Note/releases/download/v1.7.3/lab-note-v1.7.3.zip
+   ```
+
+   终端直接获取的文件通常没有浏览器附加的隔离标记。验签并解压后，在包含 `app/` 的目录运行 `python3 app/launch.py`。
+
 v1.7.2 macOS 便携版默认把数据保存在 `~/Library/Application Support/Culture Notes Share/`。默认仅监听本机地址 127.0.0.1，优先使用 8875，端口被占用时会自动选择空闲端口，可以与使用 8765 的桌面版本分别运行。
 
 ## 手机与平板访问
