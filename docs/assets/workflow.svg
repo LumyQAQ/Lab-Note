@@ -1,0 +1,149 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 960 296" role="img" stroke-linecap="round" stroke-linejoin="round" aria-labelledby="workflow-title workflow-desc" lang="zh-CN" xml:lang="zh-CN" id="workflow-root">
+  <title id="workflow-title">Lab Note 培养记录流程</title>
+  <desc id="workflow-desc">登记容器与孔板，按来源孔追踪传代铺板，再关联冻存库位和实验记录。可用 Word 模板导出，通过本机 MCP 接入助手，或在配对手机上读写同一份记录。</desc>
+  <defs>
+      <style>#workflow-root { font-family: "PingFang SC", "Hiragino Sans GB", "Noto Sans CJK SC", "Microsoft YaHei", system-ui, sans-serif;
+        --paper: #f7f5ed;
+        --ink: #173328;
+        --secondary: #475c50;
+        --forest: #1c493b;
+        --wash: #e7ecde;
+        --selected: #cdddc6;
+        --trace: #788477; }
+      @media (prefers-color-scheme: dark) {
+#workflow-root { --paper: #141d19;
+          --ink: #e5efe9;
+          --secondary: #b2c4b7;
+          --forest: #bad6bf;
+          --wash: #202d26;
+          --selected: #3b5445;
+          --trace: #91a395; }
+}
+      #workflow-root .paper { fill: var(--paper); }
+      #workflow-root .wire { fill: none;
+        stroke: var(--trace);
+        stroke-width: 1;
+        vector-effect: non-scaling-stroke; }
+      #workflow-root .point { fill: var(--forest); }
+      #workflow-root .wide { --stage-size: 20px; --output-size: 20px; --detail-size: 16px; }
+      #workflow-root .compact { --stage-size: 18px; --output-size: 17px; --detail-size: 15px; display: none; }
+      #mobile:target ~ .wide { display: none; }
+      #mobile:target ~ .compact { display: inline; }</style>
+
+
+    <g id="workflow-plate" stroke="var(--forest)">
+      <path fill="var(--wash)" vector-effect="non-scaling-stroke" d="M4 18 15 7h58l9 8v31l-9 9H12l-8-7z"/>
+      <path fill="var(--paper)" vector-effect="non-scaling-stroke" d="M4 14 15 3h58l9 8v31l-9 9H12l-8-7z"/>
+      <circle fill="var(--selected)" vector-effect="non-scaling-stroke" cx="22" cy="18" r="6.5"/>
+      <circle fill="var(--wash)" vector-effect="non-scaling-stroke" cx="43" cy="18" r="6.5"/>
+      <circle fill="var(--wash)" vector-effect="non-scaling-stroke" cx="64" cy="18" r="6.5"/>
+      <circle fill="var(--wash)" vector-effect="non-scaling-stroke" cx="22" cy="36" r="6.5"/>
+      <circle fill="var(--wash)" vector-effect="non-scaling-stroke" cx="43" cy="36" r="6.5"/>
+      <circle fill="var(--wash)" vector-effect="non-scaling-stroke" cx="64" cy="36" r="6.5"/>
+    </g>
+    <g id="workflow-lineage" stroke="var(--forest)">
+      <path fill="none" vector-effect="non-scaling-stroke" d="M25 28h12v-11q0-7 7-7h10M37 28v11q0 7 7 7h10"/>
+      <circle fill="var(--forest)" stroke="none" cx="37" cy="28" r="2.5"/>
+      <rect fill="var(--selected)" vector-effect="non-scaling-stroke" x="0.5" y="14.5" width="26" height="27" rx="4"/>
+      <circle fill="var(--paper)" vector-effect="non-scaling-stroke" cx="13.5" cy="28" r="6.5"/>
+      <rect fill="var(--wash)" vector-effect="non-scaling-stroke" x="55" y="0.5" width="27" height="20" rx="4"/>
+      <rect fill="var(--wash)" vector-effect="non-scaling-stroke" x="55" y="35.5" width="27" height="20" rx="4"/>
+      <circle fill="var(--paper)" vector-effect="non-scaling-stroke" cx="68.5" cy="10.5" r="4.5"/>
+      <circle fill="var(--paper)" vector-effect="non-scaling-stroke" cx="68.5" cy="45.5" r="4.5"/>
+    </g>
+    <g id="workflow-inventory" stroke="var(--forest)">
+      <rect fill="var(--wash)" vector-effect="non-scaling-stroke" x="1" y="8" width="48" height="42" rx="4"/>
+      <rect fill="var(--paper)" vector-effect="non-scaling-stroke" x="7" y="14" width="36" height="30" rx="1"/>
+      <rect fill="var(--selected)" vector-effect="non-scaling-stroke" x="19" y="24" width="12" height="10"/>
+      <path fill="none" vector-effect="non-scaling-stroke" d="M19 14v30m12-30v30M7 24h36M7 34h36"/>
+      <path fill="var(--paper)" vector-effect="non-scaling-stroke" d="M49 2h23l9 9v41H49a3 3 0 0 1-3-3V5a3 3 0 0 1 3-3z"/>
+      <path fill="none" vector-effect="non-scaling-stroke" d="M71 2v10h10M53 21h20m-20 8h20m-20 8h13"/>
+    </g>
+    <g id="workflow-document" stroke="var(--forest)">
+      <path fill="var(--paper)" vector-effect="non-scaling-stroke" d="M5 1h11l6 6v16H5z"/>
+      <path fill="none" vector-effect="non-scaling-stroke" d="M16 1v6h6M9 12h9m-9 5h7"/>
+    </g>
+    <g id="workflow-connector" stroke="var(--forest)">
+      <rect fill="var(--wash)" vector-effect="non-scaling-stroke" x="1" y="8" width="8" height="9" rx="2"/>
+      <rect fill="var(--paper)" vector-effect="non-scaling-stroke" x="15" y="3" width="9" height="7" rx="1.5"/>
+      <rect fill="var(--paper)" vector-effect="non-scaling-stroke" x="15" y="16" width="9" height="7" rx="1.5"/>
+      <path fill="none" vector-effect="non-scaling-stroke" d="M9 12.5h3V8q0-1.5 1.5-1.5H15m-3 6v5.5q0 1.5 1.5 1.5H15"/>
+    </g>
+    <g id="workflow-phone" stroke="var(--forest)">
+      <rect fill="var(--paper)" vector-effect="non-scaling-stroke" x="5" y="1" width="16" height="23" rx="3"/>
+      <path fill="none" vector-effect="non-scaling-stroke" d="M11 4h4m-5 17h6"/>
+    </g>
+
+    <g id="workflow-registration-label">
+      <text fill="var(--ink)" font-size="var(--stage-size)" font-weight="650">容器与孔板登记</text>
+      <text fill="var(--secondary)" font-size="var(--detail-size)" dy="1.65em">登记细胞和培养起始日</text>
+    </g>
+    <g id="workflow-lineage-label">
+      <text fill="var(--ink)" font-size="var(--stage-size)" font-weight="650">传代铺板与谱系追踪</text>
+      <text fill="var(--secondary)" font-size="var(--detail-size)" dy="1.65em">关联来源孔、目标孔和分组</text>
+    </g>
+    <g id="workflow-inventory-label">
+      <text fill="var(--ink)" font-size="var(--stage-size)" font-weight="650">冻存库位与实验记录</text>
+      <text fill="var(--secondary)" font-size="var(--detail-size)" dy="1.65em">定位冻存管，追溯实验来源</text>
+    </g>
+    <g id="workflow-word-label">
+      <text fill="var(--ink)" font-size="var(--output-size)" font-weight="600">Word 模板</text>
+      <text fill="var(--secondary)" font-size="var(--detail-size)" dy="1.55em">导出实验记录</text>
+    </g>
+    <g id="workflow-mcp-label">
+      <text fill="var(--ink)" font-size="var(--output-size)" font-weight="600">本机 MCP</text>
+      <text fill="var(--secondary)" font-size="var(--detail-size)" dy="1.55em">连接 AI 助手</text>
+    </g>
+    <g id="workflow-pwa-label">
+      <text fill="var(--ink)" font-size="var(--output-size)" font-weight="600">手机 PWA</text>
+      <text fill="var(--secondary)" font-size="var(--detail-size)" dy="1.55em">配对后读写同一份记录</text>
+    </g>
+  </defs>
+
+  <view id="mobile" viewBox="0 0 320 404"/>
+  <g class="wide" aria-hidden="true">
+    <rect class="paper" width="960" height="296"/>
+    <path class="wire" d="M166 136H277m-5-4 5 4-5 4M383 136H500m-5-4 5 4-5 4"/>
+    <path class="wire" d="M609 136H704M669 136V68q0-8 8-8h27M669 136v68q0 8 8 8h27"/>
+    <circle class="point" cx="669" cy="136" r="2.75"/>
+
+    <use href="#workflow-plate" x="72" y="108"/>
+    <use href="#workflow-lineage" x="294" y="108"/>
+    <use href="#workflow-inventory" x="516" y="108"/>
+    <g text-anchor="middle">
+      <use href="#workflow-registration-label" x="114" y="200"/>
+      <use href="#workflow-lineage-label" x="336" y="200"/>
+      <use href="#workflow-inventory-label" x="558" y="200"/>
+    </g>
+
+    <use href="#workflow-document" x="720" y="48"/>
+    <use href="#workflow-connector" x="720" y="123"/>
+    <use href="#workflow-phone" x="720" y="200"/>
+    <use href="#workflow-word-label" x="760" y="64"/>
+    <use href="#workflow-mcp-label" x="760" y="140"/>
+    <use href="#workflow-pwa-label" x="760" y="216"/>
+  </g>
+
+  <g class="compact" aria-hidden="true">
+    <rect class="paper" width="320" height="404"/>
+    <path class="wire" d="M44 60v19m-4-5 4 5 4-5M44 133v19m-4-5 4 5 4-5"/>
+    <path class="wire" d="M44 207v140q0 9 9 9h15M44 244h24M44 300h24"/>
+    <circle class="point" cx="44" cy="244" r="2"/>
+    <circle class="point" cx="44" cy="300" r="2"/>
+
+    <use href="#workflow-plate" transform="translate(15 16) scale(.68)"/>
+    <use href="#workflow-lineage" transform="translate(15 89) scale(.68)"/>
+    <use href="#workflow-inventory" transform="translate(15 162) scale(.68)"/>
+    <use href="#workflow-registration-label" x="88" y="37"/>
+    <use href="#workflow-lineage-label" x="88" y="110"/>
+    <use href="#workflow-inventory-label" x="88" y="183"/>
+
+    <use href="#workflow-document" x="76" y="232"/>
+    <use href="#workflow-connector" x="76" y="287"/>
+    <use href="#workflow-phone" x="76" y="344"/>
+    <use href="#workflow-word-label" x="116" y="243"/>
+    <use href="#workflow-mcp-label" x="116" y="299"/>
+    <use href="#workflow-pwa-label" x="116" y="355"/>
+  </g>
+</svg>

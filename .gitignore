@@ -71,6 +71,7 @@
 !/docs/.nojekyll
 !/docs/assets/notebook.png
 !/docs/assets/workbench.png
+!/docs/assets/workflow.svg
 !/docs/downloads/lab-note-v1.0.zip
 !/docs/index.html
 !/docs/share.css
@@ -152,6 +153,7 @@
 !/tests/test_mobile_tls.py
 !/tests/test_mobile_ui.cjs
 !/tests/test_interface_polish.cjs
+!/tests/test_install_page_browser.cjs
 !/app/templates/
 !/app/word_export.py
 !/app/word_templates.py

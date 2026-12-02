@@ -5,18 +5,22 @@
 个人使用的细胞培养与实验记录工作台。培养记录按容器和真实孔位组织，可以从某个孔查看培养日龄、操作日志、来源和关联实验。
 
 <!-- repository-only:start -->
-![首次启动的空白工作台](docs/assets/workbench.png)
+<picture>
+  <source media="(max-width: 767px)" srcset="docs/assets/workflow.svg#mobile" width="400">
+  <img src="docs/assets/workflow.svg" width="960" alt="登记容器与孔板，按来源孔追踪传代铺板，再关联冻存库位和实验记录。可用 Word 模板导出，通过本机 MCP 接入助手，或在配对手机上读写同一份记录。">
+</picture>
 
-[在线分享页](https://lumyqaq.github.io/Lab-Note/) · [下载与签名校验](https://lumyqaq.github.io/Lab-Note/verification.html)
+[在线预览](https://lumyqaq.github.io/Lab-Note/) · [安装指南](https://lumyqaq.github.io/Lab-Note/#install) · [下载与签名校验](https://lumyqaq.github.io/Lab-Note/verification.html)
 
-| 系统 | 下载 | 启动 |
+| 版本 | 下载 | 启动 |
 | --- | --- | --- |
-| Windows 10 / 11 x64 | [1.7.2-preview.1 预览版 ZIP](https://github.com/LumyQAQ/Lab-Note/releases/download/v1.7.2-preview.1/Lab-Note-1.7.2-preview.1-Windows-x64.zip) | 全部解压后双击 `Start-Lab-Note.cmd`，已附 Python |
-| macOS | [1.7.2 正式版 ZIP](docs/downloads/lab-note-v1.7.2.zip) | 安装 Python 3.9+，双击「启动实验日记.command」 |
+| macOS 便携正式版 1.7.3 | [macOS ZIP](docs/downloads/lab-note-v1.7.3.zip) | 安装 Python 3.9+，解压后双击「启动实验日记.command」 |
+| Windows 便携预览版 1.7.3-preview.1 | [Windows 10 / 11 x64 ZIP](https://github.com/LumyQAQ/Lab-Note/releases/download/v1.7.3-preview.1/Lab-Note-1.7.3-preview.1-Windows-x64.zip) | 全部解压后双击 `Start-Lab-Note.cmd`，已附 Python |
+| 桌面安装版 1.8.2-beta.1 | [macOS Apple silicon DMG](https://github.com/LumyQAQ/Lab-Note/releases/download/v1.8.2-beta.1/Lab-Note-v1.8.2-beta.1-macOS-arm64.dmg) · [Windows x64 安装器](https://github.com/LumyQAQ/Lab-Note/releases/download/v1.8.2-beta.1/Lab-Note-v1.8.2-beta.1-Windows-x64-Setup.exe) | 安装后打开 Lab Note，已附 Python |
 
 ## 桌面安装版 Beta
 
-[v1.8.2-beta.1 桌面安装版](https://github.com/LumyQAQ/Lab-Note/releases/tag/v1.8.2-beta.1) 提供 macOS Apple silicon DMG 和 Windows x64 安装器，附带 Python、三份 Word 模板与 WorkBuddy MCP 接入文件。稳定便携版仍可使用上表下载。
+桌面安装版附带三份 Word 模板与 WorkBuddy MCP 接入文件。[v1.8.2-beta.1 发行说明](https://github.com/LumyQAQ/Lab-Note/releases/tag/v1.8.2-beta.1)
 
 桌面版支持单一实例和系统托盘。托盘菜单可打开工作台、打开当前备份目录、复制 WorkBuddy MCP 配置或退出。应用通过本机 API 操作记录，退出会关闭由它启动的 Python 后端。
 
@@ -24,7 +28,13 @@
 
 此 Beta 未提供开发者证书签名和 Apple 公证。macOS 首次打开被拦截时，可到系统设置的隐私与安全性页面选择仍要打开；Windows SmartScreen 可选择更多信息后仍要运行。
 
-## 本次更新
+## 近期更新
+
+### 便携版 1.7.3
+
+随包脚本 `lab_note_cli.py` 可让 WorkBuddy 自动找到正在运行的本机工作台，查询待核对项目与冻存库存，登记操作，保存实验记录草稿并导出 Word。[1.7.3 发行说明](https://github.com/LumyQAQ/Lab-Note/releases/tag/v1.7.3)
+
+### 桌面版 1.8.2-beta.1 与便携版 1.7.2
 
 桌面 v1.8.2-beta.1 与便携 v1.7.2 共用新的自动化设置：自动留档和自动更新检测分别开关，默认均开启，每日时间默认北京时间 22:00，可按 HH:MM 修改。更新检测在启动和每日设定时间执行，不依赖自动留档开关；关闭后停止自动检查与提醒，仍可手动检查。最新版保持静默，有适用新版本时可选择「查看下载」「稍后提醒」「以后不再提醒」，最后一项会保存关闭自动检测的设置。检查过程保留未保存的编辑，并忽略安装前旧版本留下的过期更新缓存。桌面 Beta 只提示对应平台的 DMG / EXE，便携版沿用各自 ZIP 通道。
 
@@ -46,7 +56,7 @@
 
 默认优先使用 8875，端口冲突时自动改用空闲端口。要切换运行中服务的端口，先执行 `Stop-Lab-Note.cmd`。记录和日志位于 `%LOCALAPPDATA%\Lab Note`。可双击 `Check-Lab-Note.cmd` 用临时库自检。
 
-主分支包含两平台的共用源码。Windows 预览版附件见 [v1.7.2-preview.1](https://github.com/LumyQAQ/Lab-Note/releases/tag/v1.7.2-preview.1)。
+主分支包含两平台的共用源码。[Windows 预览版 1.7.3-preview.1 发行说明与附件](https://github.com/LumyQAQ/Lab-Note/releases/tag/v1.7.3-preview.1)
 <!-- repository-only:end -->
 
 [软件署名及发布校验](AUTHORS.md)
@@ -83,7 +93,7 @@
 
    终端直接获取的文件通常没有浏览器附加的隔离标记。验签并解压后，在包含 `app/` 的目录运行 `python3 app/launch.py`。
 
-v1.7.2 macOS 便携版默认把数据保存在 `~/Library/Application Support/Culture Notes Share/`。默认仅监听本机地址 127.0.0.1，优先使用 8875，端口被占用时会自动选择空闲端口，可以与使用 8765 的桌面版本分别运行。
+macOS 便携版首次安装时将数据保存在 `~/Library/Application Support/Lab Note/`。如果这个目录没有数据库，而原来的 `~/Library/Application Support/Culture Notes Share/` 已有数据库，程序会沿用原目录。默认仅监听本机地址 `127.0.0.1`，优先使用 8875，端口被占用时自动选择空闲端口。
 
 ## 手机与平板访问
 
@@ -93,6 +103,10 @@ v1.7.2 macOS 便携版默认把数据保存在 `~/Library/Application Support/Cu
 4. 可在电脑端撤销某台设备或停止共享。希望电脑重启并再次打开工作台后自动恢复共享时，在控制中心开启自动恢复。每份工作台单独生成证书与配对凭据。
 
 ## 可以记录什么
+
+<!-- repository-only:start -->
+![带演示数据的培养工作台，按容器展示孔位、培养日龄和待核对状态](docs/assets/workbench.png)
+<!-- repository-only:end -->
 
 | 场景 | 功能 |
 | --- | --- |
@@ -125,9 +139,9 @@ python3 -m unittest discover -s tests -v
 
 ## 备份与恢复
 
-桌面版 v1.8.2-beta.1 与便携版 v1.7.2 均可在「数据与备份 → 导入旧版完整备份」选择旧版导出的 ZIP（最大 64 MB）。先校验 SHA-256、数据库结构与 Word 模板并显示记录数量，勾选替换确认后自动备份当前数据，再导入数据库、完整历史和自定义 Word 模板。导入入口仅限电脑本机，ZIP 不会上传到外部服务。导入是一次性替换，不会合并或持续同步两份数据库。请先停止旧版编辑；导入失败时程序会恢复导入前数据，若中途退出则在下次启动时检查恢复。
+桌面版 v1.8.2-beta.1 与便携版 v1.7.3 均可在「数据与备份 → 导入旧版完整备份」选择旧版导出的 ZIP（最大 64 MB）。先校验 SHA-256、数据库结构与 Word 模板并显示记录数量，勾选替换确认后自动备份当前数据，再导入数据库、完整历史和自定义 Word 模板。导入入口仅限电脑本机，ZIP 不会上传到外部服务。导入是一次性替换，不会合并或持续同步两份数据库。请先停止旧版编辑；导入失败时程序会恢复导入前数据，若中途退出则在下次启动时检查恢复。
 
 
-从旧版升级前，可在旧版的「数据与备份」下载 ZIP 并留存。1.7.2 可以读取旧库。写入压缩历史后，恢复到 1.4.0 需要使用升级前备份。
+从旧版升级前，可在旧版的「数据与备份」下载 ZIP 并留存。新版可以读取旧库。写入压缩历史后，恢复到 1.4.0 需要使用升级前备份。
 
 在「数据与备份」下载 ZIP。解压后，可在解压目录运行 `shasum -a 256 -c original-file.sha256` 核对数据库。将 `culture.sqlite3` 放到单独的恢复目录；若备份中包含 `word_templates/`，也复制到该恢复目录，用 `python3 app/server.py --data-dir "恢复目录" --port 8890` 打开核验。

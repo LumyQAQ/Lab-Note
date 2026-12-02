@@ -7,12 +7,17 @@ const INITIAL_VISIBLE = 3;
 /* --- 1. Theme Toggle (Light / Botanical Dark) --- */
 (function initTheme() {
   const btn = document.getElementById('site-theme-toggle');
-  if (!btn) return;
+  const systemTheme = window.matchMedia('(prefers-color-scheme: dark)');
+  let saved;
+  try { saved = localStorage.getItem('lab-note-site-theme'); } catch (_) {}
+  const systemChoice = () => systemTheme.matches ? 'dark' : 'light';
   const apply = theme => {
     const dark = theme === 'dark';
     document.documentElement.dataset.theme = dark ? 'dark' : 'light';
-    btn.setAttribute('aria-pressed', String(dark));
-    btn.textContent = dark ? '浅色' : '深色';
+    if (btn) {
+      btn.setAttribute('aria-pressed', String(dark));
+      btn.textContent = '深色模式';
+    }
     const meta = document.querySelector('meta[name="theme-color"]');
     if (meta) meta.setAttribute('content', dark ? '#111815' : '#f6f6ee');
     const wbImg = document.getElementById('workbench-img');
@@ -21,13 +26,35 @@ const INITIAL_VISIBLE = 3;
       if (targetSrc && wbImg.getAttribute('src') !== targetSrc) wbImg.setAttribute('src', targetSrc);
     }
   };
-  apply(document.documentElement.dataset.theme === 'dark' ? 'dark' : 'light');
-  btn.onclick = () => {
-    const next = document.documentElement.dataset.theme === 'dark' ? 'light' : 'dark';
-    try { localStorage.setItem('lab-note-site-theme', next); } catch (_) {}
-    apply(next);
+  const usePreference = () => apply(saved === 'light' || saved === 'dark' ? saved : systemChoice());
+  usePreference();
+  if (systemTheme.addEventListener) systemTheme.addEventListener('change', usePreference);
+  else systemTheme.addListener(usePreference);
+  if (btn) btn.onclick = () => {
+    saved = document.documentElement.dataset.theme === 'dark' ? 'light' : 'dark';
+    try { localStorage.setItem('lab-note-site-theme', saved); } catch (_) {}
+    apply(saved);
   };
 })();
+
+// Both tab lists switch their local content immediately on arrow-key navigation.
+function bindTabKeys(tabs, activate) {
+  tabs.forEach((tab, index) => tab.addEventListener('keydown', event => {
+    if (event.altKey || event.ctrlKey || event.metaKey) return;
+    let next;
+    switch (event.key) {
+      case 'ArrowLeft': next = (index + tabs.length - 1) % tabs.length; break;
+      case 'ArrowRight': next = (index + 1) % tabs.length; break;
+      case 'Home': next = 0; break;
+      case 'End': next = tabs.length - 1; break;
+      case ' ': next = index; break;
+      default: return;
+    }
+    event.preventDefault();
+    activate(tabs[next]);
+    tabs[next].focus();
+  }));
+}
 
 /* --- 2. Interactive Multi-Format Culture & Cryo Demo --- */
 (function initDemo() {
@@ -193,7 +220,12 @@ const INITIAL_VISIBLE = 3;
     const preset = cfg.presets.find(p => p.id === currentPresetId) || cfg.presets[0];
     currentPresetId = preset.id;
 
-    tabs.forEach(t => t.setAttribute('aria-selected', String(t.dataset.demoMode === mode)));
+    tabs.forEach(tab => {
+      const selected = tab.dataset.demoMode === mode;
+      tab.setAttribute('aria-selected', String(selected));
+      tab.tabIndex = selected ? 0 : -1;
+      if (selected) document.getElementById('demo-panel').setAttribute('aria-labelledby', tab.id);
+    });
     if (compatEl) compatEl.textContent = cfg.compat;
 
     presetsWrap.innerHTML = '';
@@ -218,6 +250,7 @@ const INITIAL_VISIBLE = 3;
   tabs.forEach(tab => {
     tab.onclick = () => renderMode(tab.dataset.demoMode);
   });
+  bindTabKeys(tabs, tab => renderMode(tab.dataset.demoMode));
   renderMode('culture', MODES.culture.defaultPreset);
 })();
 
@@ -348,6 +381,109 @@ function normalizeGitHubReleases(rawList, staticList) {
     .sort((a, b) => compareSemverDesc(a.version, b.version));
 }
 
+function detectDownloadDevice() {
+  const ua = navigator.userAgent;
+  const platform = navigator.userAgentData?.platform || navigator.platform;
+  const mac = /mac/i.test(platform) || /Macintosh/i.test(ua);
+  if (navigator.userAgentData?.mobile || /Android|iPhone|iPad|iPod|Mobile|Tablet|Windows Phone/i.test(ua)
+      || (mac && navigator.maxTouchPoints > 1)) {
+    return { os: 'mobile' };
+  }
+  if (/Windows|^Win/i.test(platform) || /Windows NT/i.test(ua)) {
+    if (/Windows NT [0-6]\./i.test(ua) || /\b(?:ARM(?:64)?|aarch64|i[3-6]86|x86)\b/i.test(ua)) {
+      return { os: 'win', arch: 'unsupported' };
+    }
+    // Chromium's reduced Windows UA always says Win64/x64, including on ARM.
+    const reduced = /(?:Chrome|Chromium|Edg|OPR)\//i.test(ua);
+    const x64 = !reduced && /\b(?:Win64|x64|AMD64|x86_64)\b/i.test(ua + ' ' + platform);
+    return { os: 'win', arch: x64 ? 'x64' : '' };
+  }
+  if (mac) {
+    // Safari on Apple silicon can report "Intel Mac". The portable ZIP runs on both.
+    return { os: 'mac', arch: /\b(?:arm64|aarch64)\b/i.test(ua + ' ' + platform) ? 'arm64' : '' };
+  }
+  return { os: 'other' };
+}
+
+const downloadDevice = detectDownloadDevice();
+
+function updatePrimaryDownload() {
+  const hero = document.getElementById('hero-download');
+  if (!hero) return;
+  let id, href = '#versions', label = '选择下载版本', note = '桌面安装版支持 Apple silicon Mac 和 Windows x64。';
+  if (downloadDevice.os === 'mac') {
+    if (downloadDevice.arch === 'arm64') {
+      id = 'hero-mac-dl';
+      label = '下载 macOS 桌面版 Beta';
+      note = 'Apple silicon · DMG · 内置 Python';
+    } else {
+      id = 'portable-mac-dl';
+      label = '下载 macOS 便携版';
+      note = '通用正式 ZIP · 需 Python 3.9 或更高版本';
+    }
+  } else if (downloadDevice.os === 'win') {
+    if (downloadDevice.arch === 'x64') {
+      id = 'hero-win-dl';
+      label = '下载 Windows 桌面版 Beta';
+      note = 'Windows 10/11 x64 · EXE · 内置 Python';
+    } else {
+      href = '#install-windows';
+      label = downloadDevice.arch === 'unsupported' ? '查看 Windows 兼容性' : '选择 Windows 下载版本';
+      note = '当前提供 Windows 10/11 x64 安装包，请在「系统信息」核对系统类型。';
+    }
+  } else if (downloadDevice.os === 'mobile') {
+    href = '#install-mobile';
+    label = '查看手机与平板配对步骤';
+    note = '在电脑开启共享，再用这台设备扫码连接。';
+  }
+
+  const source = id && document.getElementById(id);
+  hero.setAttribute('href', source ? source.getAttribute('href') : href);
+  hero.toggleAttribute('download', Boolean(source?.hasAttribute('download')));
+  hero.querySelector('.hero-download-label').textContent = label;
+  document.getElementById('hero-download-note').textContent = note;
+  if (source) {
+    const version = source.querySelector('small').textContent;
+    const channel = id === 'portable-mac-dl' ? 'macOS 便携正式版' : '桌面安装版 Beta';
+    document.getElementById('hero-version-text').textContent = version + ' ' + channel;
+  }
+  const alternatives = document.querySelector('.hero-other-versions');
+  const choosingVersion = !source && href === '#versions';
+  alternatives.setAttribute('href', choosingVersion ? '#workbuddy-skill' : '#versions');
+  alternatives.textContent = choosingVersion ? 'AI 助手技能包' : '所有版本与技能包';
+  document.querySelectorAll('.version-option').forEach(card => {
+    const recommended = Boolean(source && card.contains(source));
+    card.classList.toggle('is-recommended', recommended);
+    const tag = card.querySelector('[data-recommend-label]');
+    if (tag) tag.hidden = !recommended;
+    card.querySelectorAll('.hero-actions a.button').forEach(link => {
+      link.classList.toggle('primary', link === source);
+      link.classList.toggle('secondary-download', link !== source);
+    });
+  });
+}
+
+(function initPrimaryDownload() {
+  if (!document.getElementById('hero-download')) return;
+  updatePrimaryDownload();
+  const hints = navigator.userAgentData;
+  if (!hints?.getHighEntropyValues || !['mac', 'win'].includes(downloadDevice.os)
+      || downloadDevice.arch === 'unsupported') return;
+  hints.getHighEntropyValues(['architecture', 'bitness']).then(({ architecture, bitness }) => {
+    if (!architecture) return;
+    if (downloadDevice.os === 'mac') {
+      const arm64 = /^(arm64|aarch64)$/i.test(architecture) || (/^arm$/i.test(architecture) && bitness === '64');
+      downloadDevice.arch = arm64 && bitness !== '32' ? 'arm64' : '';
+    } else {
+      const x64 = /^(x64|x86_64|amd64)$/i.test(architecture)
+        || (/^x86$/i.test(architecture) && bitness === '64');
+      const incompatible = /^(arm|arm64|aarch64)$/i.test(architecture) || bitness === '32';
+      downloadDevice.arch = incompatible ? 'unsupported' : x64 ? 'x64' : '';
+    }
+    updatePrimaryDownload();
+  }).catch(() => {});
+})();
+
 function updateHeroAndInstall(releases) {
   // Desktop installers and portable packages have independent release channels.
   const desktopRelease = releases.find(item => item.desktop?.mac?.download_url && item.desktop?.win?.download_url);
@@ -362,14 +498,15 @@ function updateHeroAndInstall(releases) {
       }
       const version = document.getElementById(`hero-${platform}-ver`);
       if (version) version.textContent = pkg.tag;
+      const releaseLink = document.getElementById(`beta-${platform}-rel`);
+      if (releaseLink) releaseLink.href = pkg.release_url;
     }
   }
 
   releases = releases.filter(item => !item.desktop);
   const latest = releases[0];
-  if (!latest) return;
   const installVersion = document.getElementById('install-latest-version');
-  if (installVersion) installVersion.textContent = `v${latest.version}`;
+  if (installVersion && latest) installVersion.textContent = `v${latest.version}`;
 
   for (const platform of ['mac', 'win']) {
     const pkg = releases.find(r => r[platform]?.download_url)?.[platform];
@@ -382,7 +519,15 @@ function updateHeroAndInstall(releases) {
     }
     const releaseLink = document.getElementById(`guide-${platform}-rel`);
     if (releaseLink) releaseLink.href = pkg.release_url;
+    if (platform === 'mac') {
+      const command = document.getElementById('guide-mac-fetch');
+      const filename = pkg.download_url.split('/').pop();
+      if (command && /^v\d+\.\d+\.\d+$/.test(pkg.tag) && /^lab-note-v[\d.]+\.zip$/.test(filename)) {
+        command.textContent = `curl -fLO https://github.com/${REPO}/releases/download/${pkg.tag}/${filename}`;
+      }
+    }
   }
+  updatePrimaryDownload();
 }
 
 function escHtml(str) {
@@ -510,6 +655,7 @@ function renderTimeline(releases, state) {
 
 (async function initChangelog() {
   const statusEl = document.getElementById('changelog-sync-status');
+  if (!statusEl) return;
   const stableMoreBtn = document.getElementById('timeline-more-stable-btn');
   const betaMoreBtn = document.getElementById('timeline-more-beta-btn');
   const showAllState = { stable: false, beta: false };
@@ -537,7 +683,10 @@ function renderTimeline(releases, state) {
   let staticReleases = [];
   try {
     const res = await fetch('releases.json', { cache: 'no-cache' });
-    if (res.ok) staticReleases = await res.json();
+    if (res.ok) {
+      const snapshot = await res.json();
+      if (Array.isArray(snapshot)) staticReleases = snapshot;
+    }
   } catch (_) {}
 
   if (staticReleases.length) {
@@ -566,27 +715,169 @@ function renderTimeline(releases, state) {
       if (statusEl) {
         statusEl.textContent = `已同步 GitHub Releases · ${formatCounts(currentReleases)}`;
       }
+    } else {
+      statusEl.textContent = '暂无版本记录，可查看 GitHub Releases。';
     }
   } catch (_) {
     clearTimeout(timer);
-    if (statusEl && currentReleases.length) {
-      statusEl.textContent = `本地版本归档 · ${formatCounts(currentReleases)}`;
-    }
+    statusEl.textContent = currentReleases.length
+      ? `本地版本归档 · ${formatCounts(currentReleases)}`
+      : '当前显示随页面保存的下载版本。';
   }
+})();
+
+/* The static guide is four ordinary sections and links, including without JavaScript. */
+const revealGuideTarget = (function initInstallGuides() {
+  const root = document.getElementById('desktop-beta');
+  if (!root) return () => false;
+  const tablist = root.querySelector('.install-tabs');
+  const tabs = Array.from(tablist.querySelectorAll('.install-tab'));
+  const panels = tabs.map(tab => document.getElementById(tab.hash.slice(1)));
+  const extras = Array.from(root.querySelectorAll('[data-guide-extra]'));
+  const preferred = tabs.find(tab => tab.dataset.guide === downloadDevice.os) || tabs[0];
+  let active = preferred;
+
+  function activate(tab) {
+    active = tab;
+    tabs.forEach((item, index) => {
+      const selected = item === tab;
+      item.setAttribute('aria-selected', String(selected));
+      item.tabIndex = selected ? 0 : -1;
+      panels[index].hidden = !selected;
+    });
+    extras.forEach(section => { section.hidden = !section.dataset.guideExtra.split(' ').includes(tab.dataset.guide); });
+  }
+
+  function selectTab(tab) {
+    activate(tab);
+    // Keep the selected guide shareable without shifting keyboard focus to the panel.
+    try { history.replaceState(history.state, '', tab.hash); } catch (_) {}
+  }
+
+  tablist.setAttribute('role', 'tablist');
+  tabs.forEach((tab, index) => {
+    const panel = panels[index];
+    tab.setAttribute('role', 'tab');
+    tab.setAttribute('aria-controls', panel.id);
+    panel.setAttribute('role', 'tabpanel');
+    panel.setAttribute('aria-labelledby', tab.id);
+    panel.tabIndex = 0;
+    tab.addEventListener('click', event => {
+      if (event.ctrlKey || event.metaKey || event.shiftKey || event.altKey) return;
+      event.preventDefault();
+      selectTab(tab);
+    });
+  });
+  bindTabKeys(tabs, selectTab);
+  activate(preferred);
+
+  function reveal(target) {
+    if (!target || !root.contains(target)) return false;
+    const extra = target.closest('[data-guide-extra]');
+    let tab = tabs[panels.indexOf(target.closest('.install-panel'))];
+    if (extra) {
+      const keys = extra.dataset.guideExtra.split(' ');
+      tab = [active, preferred, ...tabs].find(item => keys.includes(item.dataset.guide));
+    } else if (target === root) {
+      tab = tabs.find(item => item.dataset.guide === (downloadDevice.os === 'win' ? 'win' : 'mac'));
+    }
+    const disclosure = target.closest('details');
+    const changed = Boolean((tab && tab !== active) || (disclosure && !disclosure.open));
+    if (tab) activate(tab);
+    if (disclosure) disclosure.open = true;
+    return changed;
+  }
+
+  function followHash() {
+    const target = document.getElementById(location.hash.slice(1));
+    if (reveal(target)) target.scrollIntoView();
+  }
+  // Selecting an existing hash a second time does not fire hashchange.
+  document.addEventListener('click', event => {
+    if (event.defaultPrevented || event.ctrlKey || event.metaKey || event.shiftKey || event.altKey) return;
+    const link = event.target.closest('a[href^="#"]');
+    if (link) reveal(document.getElementById(link.hash.slice(1)));
+  });
+  window.addEventListener('hashchange', followHash);
+  followHash();
+  return reveal;
+})();
+
+async function copyText(text) {
+  if (window.isSecureContext && navigator.clipboard?.writeText) {
+    try {
+      await navigator.clipboard.writeText(text);
+      return;
+    } catch (_) { /* Embedded browsers can allow only the legacy clipboard action. */ }
+  }
+  const previous = document.activeElement;
+  const field = document.createElement('textarea');
+  field.value = text;
+  field.readOnly = true;
+  field.tabIndex = -1;
+  field.style.cssText = 'position:fixed;inset:0 auto auto 0;opacity:0';
+  document.body.append(field);
+  try {
+    field.focus({ preventScroll: true });
+    field.select();
+    if (!document.execCommand('copy')) throw new Error('Clipboard unavailable');
+  } finally {
+    field.remove();
+    previous?.focus({ preventScroll: true });
+  }
+}
+
+(function initCommandCopy() {
+  document.querySelectorAll('pre > code').forEach((code, index) => {
+    const pre = code.parentElement;
+    const name = pre.dataset.copyLabel || '命令 ' + (index + 1);
+    pre.tabIndex = 0;
+    pre.setAttribute('role', 'group');
+    pre.setAttribute('aria-label', name);
+    const block = document.createElement('div');
+    block.className = 'command-block';
+    const toolbar = document.createElement('div');
+    toolbar.className = 'command-toolbar';
+    const button = document.createElement('button');
+    button.type = 'button';
+    button.className = 'copy-command';
+    button.textContent = '复制';
+    button.setAttribute('aria-label', '复制' + name);
+    const status = document.createElement('span');
+    status.className = 'copy-status';
+    status.setAttribute('role', 'status');
+    status.setAttribute('aria-atomic', 'true');
+    toolbar.append(status, button);
+    pre.before(block);
+    block.append(toolbar, pre);
+
+    let reset;
+    button.addEventListener('click', async () => {
+      clearTimeout(reset);
+      status.textContent = '';
+      try {
+        await copyText(code.textContent);
+        status.textContent = '已复制';
+        reset = setTimeout(() => { status.textContent = ''; }, 3000);
+      } catch (_) {
+        pre.focus({ preventScroll: true });
+        const selection = window.getSelection();
+        if (selection) {
+          const range = document.createRange();
+          range.selectNodeContents(code);
+          selection.removeAllRanges();
+          selection.addRange(range);
+        }
+        status.textContent = selection?.toString() === code.textContent
+          ? '自动复制受限。已选中命令，请手动复制。' : '自动复制受限，请选中命令并手动复制。';
+      }
+    });
+  });
 })();
 
 /* Agent skill download, guide and copy action. */
 (function initAgentSkill() {
-  const guide = document.getElementById('agent-guide');
-  if (!guide) return;
-  function openLinkedGuide() {
-    if (location.hash === '#agent-guide' || location.hash === '#workbuddy-guide') guide.open = true;
-  }
-  openLinkedGuide();
-  window.addEventListener('hashchange', openLinkedGuide);
-  document.querySelectorAll('a[href="#agent-guide"], a[href="#workbuddy-guide"]').forEach(link => {
-    link.addEventListener('click', () => { guide.open = true; });
-  });
+  if (!document.getElementById('agent-guide')) return;
 
   const copy = document.getElementById('copy-skill-md-btn');
   const source = document.getElementById('agent-skill-source');
@@ -594,34 +885,15 @@ function renderTimeline(releases, state) {
   const packageLink = document.getElementById('hero-skill-dl');
   const meta = document.getElementById('skill-pack-meta');
 
-  async function copyText(text) {
-    if (window.isSecureContext && navigator.clipboard) {
-      try {
-        await navigator.clipboard.writeText(text);
-        return;
-      } catch { /* Some clients only enable the legacy copy action. */ }
-    }
-    const field = document.createElement('textarea');
-    field.value = text;
-    field.readOnly = true;
-    field.style.cssText = 'position:fixed;opacity:0';
-    document.body.appendChild(field);
-    try {
-      field.select();
-      if (!document.execCommand('copy')) throw new Error('Clipboard unavailable');
-    } finally {
-      field.remove();
-    }
-  }
-
   if (copy && source) {
     copy.hidden = false;
     const label = copy.querySelector('span');
     const initial = label.innerHTML;
-    let cached = '', reset;
+    let cached = '', reset, busy = false;
     copy.onclick = async () => {
+      if (busy) return;
       clearTimeout(reset);
-      copy.disabled = true;
+      busy = true;
       try {
         if (!cached) {
           const response = await fetch(source.href, {cache: 'no-cache'});
@@ -630,13 +902,13 @@ function renderTimeline(releases, state) {
         }
         await copyText(cached);
         label.innerHTML = '已复制技能说明 <small>连接脚本在 ZIP 中</small>';
+        reset = setTimeout(() => { label.innerHTML = initial; }, 3000);
       } catch {
-        guide.open = true;
+        revealGuideTarget(source);
         source.focus();
         label.innerHTML = '请打开技能原文 <small>可手动复制</small>';
       } finally {
-        copy.disabled = false;
-        reset = setTimeout(() => { label.innerHTML = initial; }, 2600);
+        busy = false;
       }
     };
   }

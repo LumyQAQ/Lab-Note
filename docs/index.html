@@ -15,14 +15,16 @@
   <link rel="icon" href="assets/notebook.png">
   <script>
     (function () {
-      try {
-        var saved = localStorage.getItem('lab-note-site-theme');
-        if (saved === 'dark' || saved === 'light') document.documentElement.dataset.theme = saved;
-      } catch (_) {}
+      var theme;
+      try { theme = localStorage.getItem('lab-note-site-theme'); } catch (_) {}
+      if (theme !== 'light' && theme !== 'dark') {
+        theme = window.matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light';
+      }
+      document.documentElement.dataset.theme = theme;
     })();
   </script>
-  <link rel="stylesheet" href="share.css?v=agent-skill-1">
-  <script defer src="share.js?v=agent-skill-1"></script>
+  <link rel="stylesheet" href="share.css?v=install-guides-2">
+  <script defer src="share.js?v=install-guides-2"></script>
 </head>
 <body>
   <a class="skip" href="#main">跳到正文</a>
@@ -42,7 +44,7 @@
     </div>
   </header>
 
-  <main id="main">
+  <main id="main" tabindex="-1">
     <section class="intro">
       <div class="wrap">
         <div class="hero">
@@ -55,6 +57,13 @@
             </div>
             <h1 lang="en">Lab Note<span aria-hidden="true">.</span></h1>
             <p class="lead">从培养瓶、培养皿、多孔板到冻存盒，查清每份细胞的来源、每日观察与后续实验。</p>
+            <div class="hero-actions hero-download-actions">
+              <a class="button primary" id="hero-download" href="#versions" aria-describedby="hero-download-note">
+                <span class="hero-download-label">选择下载版本</span><span class="arrow" aria-hidden="true">↓</span>
+              </a>
+              <a class="hero-other-versions" href="#workbuddy-skill">AI 助手技能包</a>
+            </div>
+            <p class="hero-download-note" id="hero-download-note">桌面安装版支持 Apple silicon Mac 和 Windows x64。</p>
           </div>
 
           <div class="demo" id="plate-demo" aria-label="交互式多规格模板预览" data-enter>
@@ -64,76 +73,80 @@
                 <h2 id="demo-title">24 孔板</h2>
               </div>
               <div class="demo-switch" role="tablist" aria-label="切换预览大类">
-                <button type="button" role="tab" data-demo-mode="culture" aria-selected="true">培养容器</button>
-                <button type="button" role="tab" data-demo-mode="cryo" aria-selected="false">冻存库位</button>
+                <button type="button" role="tab" id="demo-tab-culture" data-demo-mode="culture" aria-controls="demo-panel" aria-selected="true">培养容器</button>
+                <button type="button" role="tab" id="demo-tab-cryo" data-demo-mode="cryo" aria-controls="demo-panel" aria-selected="false" tabindex="-1">冻存库位</button>
               </div>
             </div>
 
-            <div class="demo-presets" id="demo-presets" role="group" aria-label="切换常见规格预览"></div>
-
-            <div class="demo-stage" id="demo-stage" role="group" aria-label="交互式预览区域"></div>
-
-            <noscript><p>启用 JavaScript 可切换预览 6/24/96 孔板、培养瓶、培养皿及 5×5/9×9/10×10 冻存盒。下方提供工作台截图、版本演进与程序下载。</p></noscript>
-
-            <div class="legend" id="demo-legend">
-              <span><i></i>空位</span>
-              <span><i class="picked"></i>当前选中</span>
-            </div>
-            <p class="demo-compat" id="demo-compat">支持 20 种内置容器：6 / 12 / 24 / 48 / 96 孔板（含白底/黑底/低吸附 U 底）、Transwell 6 / 12 / 24 孔板、T25 / T75 / T175 培养瓶、35–150mm 培养皿，瓶/皿支持 1–100 个同组管理。</p>
-
-            <div class="record" aria-live="polite">
-              <div class="coordinate" id="coord">—</div>
-              <div>
-                <strong id="sample">尚未选位</strong>
-                <p id="summary">上方可自由切换常见规格；点选任意单元即可预览坐标定位与记录入口。</p>
+            <div id="demo-panel" role="tabpanel" aria-labelledby="demo-tab-culture">
+              <div class="demo-presets" id="demo-presets" role="group" aria-label="切换常见规格预览"></div>
+              <div class="demo-stage" id="demo-stage" role="group" aria-label="交互式预览区域"></div>
+              <noscript><p>启用 JavaScript 可切换预览孔板、培养瓶、培养皿及冻存盒。下方提供工作台截图和程序下载。</p></noscript>
+              <div class="legend" id="demo-legend">
+                <span><i></i>空位</span>
+                <span><i class="picked"></i>当前选中</span>
+              </div>
+              <p class="demo-compat" id="demo-compat">支持 20 种内置容器：6 / 12 / 24 / 48 / 96 孔板（含白底/黑底/低吸附 U 底）、Transwell 6 / 12 / 24 孔板、T25 / T75 / T175 培养瓶、35–150mm 培养皿，瓶/皿支持 1–100 个同组管理。</p>
+              <div class="record" aria-live="polite">
+                <div class="coordinate" id="coord">—</div>
+                <div>
+                  <strong id="sample">尚未选位</strong>
+                  <p id="summary">上方可自由切换常见规格；点选任意单元即可预览坐标定位与记录入口。</p>
+                </div>
               </div>
             </div>
           </div>
         </div>
 
-        <section class="version-choice" aria-labelledby="version-choice-title" data-enter>
+        <section class="version-choice" id="versions" aria-labelledby="version-choice-title" data-enter>
           <div class="version-choice-head">
-            <h2 id="version-choice-title">下载 Lab Note，或连接已有工作台</h2>
-            <p class="version-choice-sub">首次使用请选择桌面安装版或便携版。已打开工作台，可用通用技能包接入 AI 助手。</p>
+            <h2 id="version-choice-title">所有版本与技能包</h2>
           </div>
           <div class="version-choice-grid">
-            <article class="version-option version-option-beta" aria-labelledby="beta-choice-title">
+            <article class="version-option version-option-beta is-recommended" aria-labelledby="beta-choice-title">
               <div class="version-heading">
                 <h3 id="beta-choice-title">桌面安装版</h3>
-                <strong class="channel-badge beta-badge">BETA 测试版</strong>
+                <strong class="channel-badge beta-badge"><span data-recommend-label>推荐 · </span>Beta 测试版</strong>
               </div>
-              <p class="version-description">原生窗口与系统托盘，内置 Python。支持本机 MCP 接入、完整备份导入及自动留档与更新检测。</p>
-              <p class="version-caution"><strong>适合尝鲜与反馈。</strong>尚未完成开发者签名与 Apple 公证，首次打开可能出现系统拦截提示。</p>
+              <ul class="version-points">
+                <li>独立窗口和系统托盘，内置 Python</li>
+                <li id="beta-platform-note">适用 Apple silicon Mac 和 Windows x64</li>
+                <li>尚未完成开发者签名，首次打开可能需放行</li>
+              </ul>
               <div class="hero-actions">
-                <a class="button" id="hero-mac-dl" href="https://github.com/LumyQAQ/Lab-Note/releases/download/v1.8.2-beta.1/Lab-Note-v1.8.2-beta.1-macOS-arm64.dmg" aria-describedby="beta-platform-note">
-                  <span>macOS DMG <small id="hero-mac-ver">v1.8.2-beta.1</small></span>
+                <a class="button primary" id="hero-mac-dl" href="https://github.com/LumyQAQ/Lab-Note/releases/download/v1.8.2-beta.1/Lab-Note-v1.8.2-beta.1-macOS-arm64.dmg" aria-describedby="beta-platform-note">
+                  <span>Mac ARM64 DMG <small id="hero-mac-ver">v1.8.2-beta.1</small></span>
                   <span class="arrow" aria-hidden="true">↓</span>
                 </a>
                 <a class="button secondary-download" id="hero-win-dl" href="https://github.com/LumyQAQ/Lab-Note/releases/download/v1.8.2-beta.1/Lab-Note-v1.8.2-beta.1-Windows-x64-Setup.exe" aria-describedby="beta-platform-note">
-                  <span>Windows EXE <small id="hero-win-ver">v1.8.2-beta.1</small></span>
+                  <span>Windows x64 EXE <small id="hero-win-ver">v1.8.2-beta.1</small></span>
                   <span class="arrow" aria-hidden="true">↓</span>
                 </a>
               </div>
-              <p class="version-footnote" id="beta-platform-note">macOS Apple silicon · Windows x64 · <a href="#desktop-beta">安装说明</a></p>
+              <p class="version-footnote"><a href="#install-macos">macOS 安装说明</a> · <a href="#install-windows">Windows 安装说明</a></p>
             </article>
 
             <article class="version-option" aria-labelledby="portable-choice-title">
               <div class="version-heading">
                 <h3 id="portable-choice-title">便携版</h3>
-                <strong class="channel-badge stable-badge">macOS 正式版</strong>
+                <strong class="channel-badge stable-badge"><span data-recommend-label hidden>推荐 · </span>macOS 正式版</strong>
               </div>
-              <p class="version-description">解压后在浏览器打开工作台，完整支持备份导入、本机 MCP 接口、自动留档与更新检测。macOS 需 Python 3.9+，Windows 已内置运行环境。</p>
+              <ul class="version-points">
+                <li>解压后在浏览器打开，可导入完整备份</li>
+                <li>macOS 正式版需 Python 3.9 或更高版本</li>
+                <li>Windows x64 预览版已内置 Python</li>
+              </ul>
               <div class="hero-actions">
-                <a class="button" id="portable-mac-dl" href="downloads/lab-note-v1.7.3.zip" download>
+                <a class="button secondary-download" id="portable-mac-dl" href="downloads/lab-note-v1.7.3.zip" download>
                   <span>macOS ZIP <small id="portable-mac-ver">v1.7.3</small></span>
                   <span class="arrow" aria-hidden="true">↓</span>
                 </a>
                 <a class="button secondary-download" id="portable-win-dl" href="https://github.com/LumyQAQ/Lab-Note/releases/download/v1.7.3-preview.1/Lab-Note-1.7.3-preview.1-Windows-x64.zip">
-                  <span>Windows ZIP <small id="portable-win-ver">v1.7.3-preview.1</small></span>
+                  <span>Windows x64 ZIP <small id="portable-win-ver">v1.7.3-preview.1</small></span>
                   <span class="arrow" aria-hidden="true">↓</span>
                 </a>
               </div>
-              <p class="version-footnote">macOS 首次打开若被拦截，见<a href="#macos-portable">放行指引</a> · Windows 便携包为预览版 · <a href="#install-latest-summary">安装与升级说明</a></p>
+              <p class="version-footnote"><a href="#macos-portable">macOS 首次放行</a> · <a href="#install-latest-summary">升级与数据迁移</a></p>
             </article>
 
             <article class="version-option version-option-skill" id="workbuddy-skill" aria-labelledby="skill-choice-title">
@@ -141,9 +154,13 @@
                 <h3 id="skill-choice-title">Agent 通用技能包</h3>
                 <strong class="channel-badge skill-badge">需本机工作台</strong>
               </div>
-              <p class="version-description">用 WorkBuddy、Meta Muse Code、Codex、Antigravity、Claude、豆包或千问的本机 Agent 查库存、记操作、导出 Word。</p>
+              <ul class="version-points">
+                <li>连接同一台电脑上已打开的工作台</li>
+                <li>供 WorkBuddy、Codex、Claude 等助手使用</li>
+                <li>查询库存、登记操作、导出 Word</li>
+              </ul>
               <div class="hero-actions skill-actions">
-                <a class="button" id="hero-skill-dl" href="downloads/lab-note-agent-skill.zip" download>
+                <a class="button secondary-download" id="hero-skill-dl" href="downloads/lab-note-agent-skill.zip" download>
                   <span>下载通用 ZIP <small>含连接脚本</small></span>
                   <span class="arrow" aria-hidden="true">↓</span>
                 </a>
@@ -160,7 +177,7 @@
             <b aria-hidden="true">·</b>
             <a href="#agent-guide">Agent 接入说明</a>
             <b aria-hidden="true">·</b>
-            <a href="#install">便携包安装与升级</a>
+            <a href="#install-latest-summary">便携包升级</a>
             <b aria-hidden="true">·</b>
             <a href="#changelog">历代更新记录</a>
             <b aria-hidden="true">·</b>
@@ -183,6 +200,12 @@
         </div>
         <figure class="workbench-frame">
           <img id="workbench-img" data-light-src="assets/workbench.png?v=1.7.1" data-dark-src="assets/workbench-dark.png?v=1.7.1" src="assets/workbench.png?v=1.7.1" alt="Lab Note 合成演示数据工作台：极简卡片布局、单行今日核对进度条、Transwell 24孔板、类器官共培养板与常规培养容器" width="2560" height="1600" loading="lazy">
+        </figure>
+        <figure class="workflow-figure">
+          <picture>
+            <source media="(max-width: 767px)" srcset="assets/workflow.svg#mobile" width="320" height="404">
+            <img class="workflow-diagram" src="assets/workflow.svg" width="960" height="296" loading="lazy" alt="登记容器与孔板，按来源孔追踪传代铺板，再关联冻存库位和实验记录。可用 Word 模板导出，通过本机 MCP 接入助手，或在配对手机上读写同一份记录。">
+          </picture>
         </figure>
         <div class="features">
           <article>
@@ -261,112 +284,128 @@
       <div class="wrap install-inner">
         <div class="install-intro">
           <p class="kicker">本机运行</p>
-          <h2>选择你的操作系统。</h2>
-          <p class="install-lead">首次启动是空白工作台。培养记录、冻存库位、实验日记和备份始终保存在你自己的电脑上。</p>
+          <h2>安装与接入</h2>
+          <p class="install-lead">首次启动会打开空白工作台。记录和备份保存在你的电脑上，手机和平板可配对访问。</p>
           <div class="install-links">
             <a class="install-link" href="verification.html">校验下载包与作者签名 ↗</a>
             <a class="install-link" href="https://github.com/LumyQAQ/Lab-Note/releases" target="_blank" rel="noopener">历史版本与发布校验文件 ↗</a>
           </div>
         </div>
 
-        <div class="platform-guides">
-          <details open id="desktop-beta" class="desktop-beta">
-            <summary>桌面安装版（Beta）<span>v1.8.2-beta.1</span></summary>
-            <p>原生窗口和系统托盘，内附 Python 运行环境。macOS 适用于 Apple silicon，Windows 适用于 x64。可在「数据与备份」复制本机 MCP 配置，供支持本地工具的 AI 助手使用。</p>
-            <div class="install-links">
-              <a id="beta-mac-dl" class="install-link" href="https://github.com/LumyQAQ/Lab-Note/releases/download/v1.8.2-beta.1/Lab-Note-v1.8.2-beta.1-macOS-arm64.dmg">下载 macOS Apple silicon DMG ↓</a>
-              <a id="beta-win-dl" class="install-link" href="https://github.com/LumyQAQ/Lab-Note/releases/download/v1.8.2-beta.1/Lab-Note-v1.8.2-beta.1-Windows-x64-Setup.exe">下载 Windows x64 安装器 ↓</a>
-              <a class="install-link" href="https://github.com/LumyQAQ/Lab-Note/releases/tag/v1.8.2-beta.1">Beta 说明与 SHA-256 校验 ↗</a>
-            </div>
-            <p>自动留档和自动更新检测分别开关，默认均开启，每日执行时间默认北京时间 22:00，可按 HH:MM 修改。更新检测在启动及每日设定时间执行，独立于留档开关；最新版保持静默，新版本可选择「查看下载」「稍后提醒」或「以后不再提醒」。关闭自动检测后仍可手动检查，桌面 Beta 对应 DMG / EXE 通道。</p>
-            <p><strong>迁入旧版数据：</strong>先在旧版「数据与备份」下载完整 ZIP，再在桌面版同一页面选择「导入旧版完整备份」。核对摘要并确认后，程序自动备份当前数据并导入。此操作会替换现有记录，不会合并或持续同步。</p>
-            <p>macOS 将 Lab Note 拖入「应用程序」，Windows 运行安装器。退出时用托盘的「退出 Lab Note」结束应用及其后端；已有便携版服务运行时请先停止该服务。</p>
-            <p>本次 Beta 尚未经过开发者证书签名和 Apple 公证。首次打开被拦截时，macOS 可在「系统设置 → 隐私与安全性」选择「仍要打开」；Windows SmartScreen 可选择「更多信息 → 仍要运行」。<a href="https://support.apple.com/102445" target="_blank" rel="noopener">macOS 首次打开说明</a></p>
-            <p>新安装在 macOS 使用 <code>~/Library/Application Support/Lab Note</code>，Windows 使用 <code>%LOCALAPPDATA%\Lab Note</code>。若已有 macOS 便携版记录且标准目录为空，会继续使用原 <code>Culture Notes Share</code> 目录。</p>
-          </details>
+        <div class="platform-guides" id="desktop-beta">
+          <nav class="install-tabs" aria-label="选择安装或接入指南">
+            <a class="install-tab" id="install-tab-mac" data-guide="mac" href="#install-macos">macOS</a>
+            <a class="install-tab" id="install-tab-win" data-guide="win" href="#install-windows">Windows</a>
+            <a class="install-tab" id="install-tab-agent" data-guide="agent" href="#agent-guide">AI Agent</a>
+            <a class="install-tab" id="install-tab-mobile" data-guide="mobile" href="#install-mobile">手机/平板</a>
+          </nav>
 
-          <p class="upgrade-tip" id="install-latest-summary">
-            便携包版本 <strong id="install-latest-version">v1.7.3</strong>，同步内置 WorkBuddy 零配置技能挂包直连脚本（<code>lab_note_cli.py</code>）、WT 冲突保护、12 项本机 MCP 工具、完整 ZIP 备份导入与独立自动留档/更新检测设置。可在「数据与备份」检查更新，macOS 独立包也可用自带的升级脚本验证签名并更新。升级前请先在旧版下载完整备份并停止旧服务。
-          </p>
+          <section class="install-panel" id="install-macos" aria-labelledby="install-mac-title">
+            <h3 id="install-mac-title">在 Mac 上打开工作台</h3>
+            <ol class="install-steps">
+              <li><strong>选择下载包。</strong>Apple silicon Mac 可用<a id="beta-mac-dl" href="https://github.com/LumyQAQ/Lab-Note/releases/download/v1.8.2-beta.1/Lab-Note-v1.8.2-beta.1-macOS-arm64.dmg">桌面 Beta（DMG）</a>。Intel 和 Apple silicon 也可用<a id="guide-mac-dl" href="downloads/lab-note-v1.7.3.zip" download>正式便携 ZIP <span id="guide-mac-ver">v1.7.3</span></a>，需 Python 3.9 或更高版本。</li>
+              <li><strong>校验后安装。</strong>DMG 对照<a id="beta-mac-rel" href="https://github.com/LumyQAQ/Lab-Note/releases/tag/v1.8.2-beta.1">发布页的 SHA-256</a>，打开后将 Lab Note 拖入「应用程序」。便携 ZIP 按<a href="verification.html">验签说明</a>核验原包后解压。</li>
+              <li><strong>启动 Lab Note。</strong>在「应用程序」打开桌面版，或在解压目录双击 <code>启动实验日记.command</code> 打开便携版。首次打开被系统拦截时，查看<a href="#macos-portable">放行说明</a>。</li>
+            </ol>
+          </section>
 
-          <details open>
-            <summary>macOS 便携包（正式版）<span id="guide-mac-ver">v1.7.3</span></summary>
-            <p>需要 Python 3.9 或更新版本。程序沿用本机原有数据目录，升级不会覆盖既有实验记录。</p>
-            <ol>
-              <li>下载 <a id="guide-mac-dl" href="downloads/lab-note-v1.7.3.zip" download>macOS 正式版 ZIP</a>，按<a href="verification.html">官方验签说明</a>核验原始 ZIP 后解压。</li>
-              <li>双击目录中的 <code>启动实验日记.command</code>，浏览器会自动打开工作台；后续版本可双击 <code>更新培养工作台.command</code> 自动校验签名并升级。</li>
+          <section class="install-panel" id="install-windows" aria-labelledby="install-win-title">
+            <h3 id="install-win-title">在 Windows 上打开工作台</h3>
+            <ol class="install-steps">
+              <li><strong>确认系统类型。</strong>在「设置 → 系统 → 系统信息」查看处理器。安装包适用于 Windows 10/11 的 Intel 或 AMD x64 电脑。</li>
+              <li><strong>下载并校验。</strong>选择<a id="beta-win-dl" href="https://github.com/LumyQAQ/Lab-Note/releases/download/v1.8.2-beta.1/Lab-Note-v1.8.2-beta.1-Windows-x64-Setup.exe">桌面 Beta（EXE）</a>并核对<a id="beta-win-rel" href="https://github.com/LumyQAQ/Lab-Note/releases/tag/v1.8.2-beta.1">发布页 SHA-256</a>，或<a id="guide-win-dl" href="https://github.com/LumyQAQ/Lab-Note/releases/download/v1.7.3-preview.1/Lab-Note-1.7.3-preview.1-Windows-x64.zip">下载便携 ZIP <span id="guide-win-ver">v1.7.3-preview.1</span></a>后<a href="verification.html">核验签名</a>。</li>
+              <li><strong>打开工作台。</strong>桌面版运行安装器。便携版选择「全部解压」，双击 <code>Start-Lab-Note.cmd</code>，用默认浏览器开始记录。</li>
             </ol>
-            <p id="macos-portable"><strong>macOS 首次打开时的 Gatekeeper 提示</strong></p>
-            <p>便携版提供作者的 Ed25519 发布签名，未使用 Apple Developer ID 签名，也未经 Apple 公证。浏览器下载的文件可能带有隔离标记。若双击 <code>.command</code> 脚本时提示「无法验证开发者」或「无法检查是否包含恶意软件」，请先<a href="verification.html">核验原始 ZIP</a>。若系统明确报告文件有害或已损坏，请停止打开并重新获取官方包。</p>
-            <ol>
-              <li><strong>在系统设置中放行。</strong>点「完成」关闭提示，再进入「系统设置 → 隐私与安全性」。在「安全性」中找到刚才尝试打开的脚本，点「仍要打开」，按提示验证身份，再点「打开」。<a href="https://support.apple.com/102445" target="_blank" rel="noopener">Apple 官方说明 ↗</a></li>
-              <li><strong>在终端清除隔离标记。</strong>将引号内的路径换成本次验签后解压得到的 <code>Lab-Note</code> 文件夹的完整路径。命令会递归处理这个文件夹，完成后再双击启动脚本。
-                <pre><code>xattr -dr com.apple.quarantine "/实际解压路径/Lab-Note"</code></pre>
-              </li>
-              <li><strong>从终端获取便携包。</strong>用 <code>git clone</code> 克隆<a href="https://github.com/LumyQAQ/Lab-Note">官方仓库</a>，从 <code>docs/downloads/</code> 取对应版本的 ZIP 和签名。终端直接获取的文件通常没有浏览器附加的隔离标记。下面的 <code>curl</code> 命令也可下载 v1.7.3 的正式包。
-                <pre><code>curl -fLO https://github.com/LumyQAQ/Lab-Note/releases/download/v1.7.3/lab-note-v1.7.3.zip</code></pre>
-              </li>
-            </ol>
-            <p>验签并解压后，也可在包含 <code>app/</code> 的目录打开终端，用下面的命令启动工作台。</p>
-            <pre><code>python3 app/launch.py</code></pre>
-            <p>启动器默认优先使用 8875 端口，被占用时会自动选择空闲端口。</p>
-            <a class="install-link" id="guide-mac-rel" href="https://github.com/LumyQAQ/Lab-Note/releases/tag/v1.7.3" target="_blank" rel="noopener">查看 macOS 版本说明 ↗</a>
-          </details>
+          </section>
 
-          <details>
-            <summary>Windows x64 便携包（预览版）<span id="guide-win-ver">v1.7.3-preview.1</span></summary>
-            <p>适用于 Windows 10 / 11 的 Intel、AMD 64 位电脑，压缩包内已自带 Python 运行环境，<strong>全程无需配置命令行</strong>。</p>
-            <ol>
-              <li>下载 <a id="guide-win-dl" href="https://github.com/LumyQAQ/Lab-Note/releases/download/v1.7.3-preview.1/Lab-Note-1.7.3-preview.1-Windows-x64.zip">Windows 预览版 ZIP</a>，右键选择「全部解压」。</li>
-              <li>进入解压后的 <code>Lab-Note</code> 文件夹，直接双击 <code>Start-Lab-Note.cmd</code>，默认浏览器会自动打开工作台；关闭服务双击 <code>Stop-Lab-Note.cmd</code>。</li>
+          <section class="install-panel" id="agent-guide" aria-labelledby="workbuddy-guide">
+            <h3 id="workbuddy-guide">连接本机 AI 助手</h3>
+            <ol class="install-steps">
+              <li><strong>打开工作台。</strong>在运行 AI 助手的电脑上启动 Lab Note 桌面版或便携版。</li>
+              <li><strong>接入客户端。</strong><a id="guide-skill-dl" href="downloads/lab-note-agent-skill.zip" download>下载通用技能包</a>。WorkBuddy 可直接导入 ZIP。其他客户端可按<a href="#agent-client-guide">各客户端说明</a>安装技能或连接本机 MCP。</li>
+              <li><strong>检查连接。</strong>在本地会话中说「用 Lab Note 检查连接，只告诉我是否在线和版本」。收到版本后，就可以查库存或登记操作。</li>
             </ol>
-            <p>数据与日志默认保存在 <code>%LOCALAPPDATA%\Lab Note</code>；升级不会覆盖已有记录。</p>
-            <details class="advanced-cli" style="margin:10px 0 14px">
-              <summary style="font-size:13px">高级命令行用法（普通用户无需操作）</summary>
-              <p style="margin-top:8px">默认优先使用 8875 端口，占用时自动选择空闲端口。如需自定义端口或状态检查，可在解压目录终端执行：</p>
-              <pre><code>.\Start-Lab-Note.cmd --status
-.\Start-Lab-Note.cmd --port 8890
-.\Stop-Lab-Note.cmd</code></pre>
-              <p>双击 <code>Check-Lab-Note.cmd</code> 可用临时库自检。</p>
-            </details>
-            <a class="install-link" id="guide-win-rel" href="https://github.com/LumyQAQ/Lab-Note/releases/tag/v1.7.3-preview.1" target="_blank" rel="noopener">查看 Windows 版本说明 ↗</a>
-          </details>
-          <details id="agent-guide">
-            <summary id="workbuddy-guide">连接你的 AI 助手 <span>Agent 通用技能包</span></summary>
-            <p>先在这台电脑上打开 Lab Note 桌面版或便携版，再<a id="guide-skill-dl" href="downloads/lab-note-agent-skill.zip" download>下载通用 ZIP</a>。按所用客户端选择下面一种方法。</p>
-            <dl class="agent-clients">
-              <div>
-                <dt>WorkBuddy</dt>
-                <dd>在「技能 → 导入技能包」直接选择 ZIP，启用 <code>lab-note</code>。</dd>
-              </div>
-              <div>
-                <dt>Codex、Meta Muse Code、Antigravity</dt>
-                <dd>在本机项目中新建 <code>.agents/skills/lab-note/</code>，将 ZIP 内容解压到这里，让 <code>SKILL.md</code> 直接位于该目录。重新打开本地会话，选择 Lab Note 技能。</dd>
-              </div>
-              <div>
-                <dt>Claude Code 与 Claude Desktop</dt>
-                <dd>Claude Code 解压到项目的 <code>.claude/skills/lab-note/</code>。Claude Desktop 使用下方的本机 MCP 配置。</dd>
-              </div>
-              <div>
-                <dt>豆包电脑版与 TRAE</dt>
-                <dd>豆包选择能运行本机终端的任务模式，授权解压后的 <code>lab-note</code> 目录，按下方步骤检查连接。使用 TRAE 时，在「设置 → MCP」选择本地环境，添加工作台的配置。</dd>
-              </div>
-              <div>
-                <dt>千问办公与 Qwen Code</dt>
-                <dd>千问办公桌面端在「扩展 → 技能 → 安装技能」导入 <code>SKILL.md</code> 和随包脚本，使用有本机执行权限的任务。Qwen Code 可在 <code>.qwen/settings.json</code> 中添加工作台的 MCP 条目，用 <code>/mcp</code> 查看连接。</dd>
-              </div>
-            </dl>
-            <p><strong>试一下：</strong>使用技能包时，对助手说「用 Lab Note 技能检查连接，只告诉我是否在线和版本」。脚本需要本机 Python 3；从技能目录执行 <code>python3 scripts/lab_note_cli.py health</code>（Windows 可用 <code>py -3</code>）应返回 <code>ok: true</code>。找不到 Python 时，可使用工作台 MCP 配置中 <code>command</code> 指定的解释器。</p>
-            <details class="advanced-cli">
-              <summary>使用 12 项原生 MCP 工具</summary>
-              <p>在 Lab Note「数据与备份 → AI 助手 / WorkBuddy 接入」点击「一键复制 MCP 配置 JSON」。托盘菜单中的「复制 WorkBuddy MCP 配置」提供相同内容。将 <code>lab-note</code> 加入客户端现有的本地 stdio 服务列表；Codex 按其配置格式填写 <code>command</code>、<code>args</code> 和 <code>env</code>。连接后可问「今天有几项待核对？」。</p>
-            </details>
-            <p class="muted-install">连接脚本和 Lab Note 需在同一台电脑运行；纯网页对话或云端任务的回环地址属于各自的运行环境。工具返回的内容会进入所用 Agent 的对话。</p>
-            <p class="muted-install"><a id="agent-skill-source" href="downloads/lab-note-agent-skill.md" target="_blank" rel="noopener">查看技能说明</a> · <a id="agent-skill-manifest" href="downloads/agent-skill.json" target="_blank" rel="noopener">查看 ZIP 的 SHA-256</a><span id="skill-pack-meta"></span></p>
-          </details>
-          <details>
-            <summary>手机与平板 <span>配对访问</span></summary>
-            <p>先在电脑工作台的「设备」页面选择局域网或 Tailscale 地址并开启共享。按提示在自己的移动设备上信任该工作台的公开 CA 证书，再打开 HTTPS 地址并输入配对码。可添加到主屏幕使用；电脑需保持运行。</p>
+          </section>
+
+          <section class="install-panel" id="install-mobile" aria-labelledby="install-mobile-title">
+            <h3 id="install-mobile-title">配对手机或平板</h3>
+            <ol class="install-steps">
+              <li><strong>在电脑开启共享。</strong>打开工作台「设备」，选同一局域网或 Tailscale 的地址，再选「开启多端共享」。</li>
+              <li><strong>在移动设备信任证书。</strong>从电脑「设备」页取得公开 CA 证书，核对该页显示的 SHA-256 指纹，再按提示安装并信任。</li>
+              <li><strong>扫码配对。</strong>用移动设备扫描二维码，或在浏览器打开电脑显示的 HTTPS 地址。输入 8 位配对码，即可查看和编辑记录。</li>
+            </ol>
+          </section>
+
+          <details class="install-advanced">
+            <summary>进阶与数据目录说明</summary>
+            <section data-guide-extra="mac" aria-labelledby="macos-portable">
+              <h4 id="macos-portable">macOS 首次放行与命令行启动</h4>
+              <p>桌面 Beta 未使用 Apple Developer ID 签名，也未经 Apple 公证。便携版提供作者的 Ed25519 发布签名。若提示「无法验证开发者」，先<a href="verification.html">核验下载包</a>。若系统明确报告文件有害或已损坏，请停止打开并重新获取官方包。</p>
+              <p>关闭提示后，进入「系统设置 → 隐私与安全性」。在「安全性」找到刚打开的 Lab Note 或脚本，选择「仍要打开」，验证身份后再打开。<a href="https://support.apple.com/102445" target="_blank" rel="noopener">Apple 官方说明 ↗</a></p>
+              <p>已验签的便携包也可在终端处理隔离标记。将下面引号内的路径换成刚解压的 <code>Lab-Note</code> 文件夹完整路径，命令只应递归处理这个文件夹。</p>
+              <pre tabindex="0" data-copy-label="macOS 便携包隔离标记命令"><code>xattr -dr com.apple.quarantine "/实际解压路径/Lab-Note"</code></pre>
+              <p>从终端获取便携包，可用 <code>git clone</code> 克隆<a href="https://github.com/LumyQAQ/Lab-Note">官方仓库</a>，在 <code>docs/downloads/</code> 取 ZIP 和签名，或从官方 Release 下载 ZIP。</p>
+              <pre tabindex="0" data-copy-label="macOS 便携包下载命令"><code id="guide-mac-fetch">curl -fLO https://github.com/LumyQAQ/Lab-Note/releases/download/v1.7.3/lab-note-v1.7.3.zip</code></pre>
+              <p>验签并解压后，也可在含 <code>app/</code> 的目录启动工作台。启动器优先使用 8875 端口，被占用时改用空闲端口。</p>
+              <pre tabindex="0" data-copy-label="macOS 便携版启动命令"><code>python3 app/launch.py</code></pre>
+              <p>新装桌面版的数据保存在 <code>~/Library/Application Support/Lab Note</code>。便携版使用 <code>~/Library/Application Support/Culture Notes Share</code>。若标准目录为空且检测到旧便携库，桌面版会沿用原目录。</p>
+              <a class="install-link" id="guide-mac-rel" href="https://github.com/LumyQAQ/Lab-Note/releases/tag/v1.7.3" target="_blank" rel="noopener">查看 macOS 便携版说明 ↗</a>
+            </section>
+
+            <section data-guide-extra="win" aria-labelledby="windows-advanced">
+              <h4 id="windows-advanced">Windows 首次运行与服务管理</h4>
+              <p>桌面 Beta 尚未完成开发者证书签名。校验安装器后若出现 SmartScreen 提示，选择「更多信息 → 仍要运行」。桌面版和便携版都内置 Python，数据与日志默认保存在 <code>%LOCALAPPDATA%\Lab Note</code>。</p>
+              <p>便携版可双击 <code>Stop-Lab-Note.cmd</code> 停止服务，双击 <code>Check-Lab-Note.cmd</code> 用临时库自检。默认优先使用 8875 端口，占用时自动选择空闲端口。在解压目录可以查看状态。</p>
+              <pre tabindex="0" data-copy-label="Windows 服务状态命令"><code>.\Start-Lab-Note.cmd --status</code></pre>
+              <p>需要另选端口时先停止服务，再指定端口启动。</p>
+              <pre tabindex="0" data-copy-label="Windows 停止服务命令"><code>.\Stop-Lab-Note.cmd</code></pre>
+              <pre tabindex="0" data-copy-label="Windows 指定端口启动命令"><code>.\Start-Lab-Note.cmd --port 8890</code></pre>
+              <a class="install-link" id="guide-win-rel" href="https://github.com/LumyQAQ/Lab-Note/releases/tag/v1.7.3-preview.1" target="_blank" rel="noopener">查看 Windows 便携版说明 ↗</a>
+            </section>
+
+            <section data-guide-extra="mac win" aria-labelledby="install-latest-summary">
+              <h4 id="install-latest-summary">备份、迁移与更新</h4>
+              <p>便携包最新发布为 <strong id="install-latest-version">v1.7.3</strong> 系列。可在「数据与备份」检查本通道更新。macOS 便携版也可双击 <code>更新培养工作台.command</code> 自动验签并升级。</p>
+              <p>迁入旧记录时，先在旧版「数据与备份」下载完整 ZIP，停止旧服务，再在新版选择「导入旧版完整备份」。核对摘要并确认后，程序会先备份当前数据，再用导入内容替换现有记录。两个工作台各自保存后续更改。</p>
+              <p>自动留档和更新检测初始均开启，可分别设置。每日时间默认北京时间 22:00，可调整。更新检查在启动和设定时间执行。发现新版本时可查看下载、稍后提醒或关闭自动提醒，关闭后仍可手动检查。退出桌面版时，选择托盘的「退出 Lab Note」一并停止后端。</p>
+            </section>
+
+            <section data-guide-extra="agent" aria-labelledby="agent-client-guide">
+              <h4 id="agent-client-guide">按客户端安装技能或设置 MCP</h4>
+              <dl class="agent-clients">
+                <div>
+                  <dt>WorkBuddy</dt>
+                  <dd>在「技能 → 导入技能包」选择 ZIP，启用 <code>lab-note</code>。</dd>
+                </div>
+                <div>
+                  <dt>Codex、Meta Muse Code、Antigravity</dt>
+                  <dd>将 ZIP 解压到项目的 <code>.agents/skills/lab-note/</code>，让 <code>SKILL.md</code> 直接位于该目录。重新打开本地会话，选择 Lab Note 技能。</dd>
+                </div>
+                <div>
+                  <dt>Claude Code 与 Claude Desktop</dt>
+                  <dd>Claude Code 将 ZIP 解压到项目的 <code>.claude/skills/lab-note/</code>。Claude Desktop 使用工作台生成的本机 MCP 配置。</dd>
+                </div>
+                <div>
+                  <dt>豆包电脑版与 TRAE</dt>
+                  <dd>豆包使用能运行本机终端的任务模式，授权访问解压后的 <code>lab-note</code> 目录。TRAE 可在「设置 → MCP」选择本地环境并添加工作台配置。</dd>
+                </div>
+                <div>
+                  <dt>千问办公与 Qwen Code</dt>
+                  <dd>千问办公桌面端在「扩展 → 技能 → 安装技能」导入 <code>SKILL.md</code> 和随包脚本。Qwen Code 在 <code>.qwen/settings.json</code> 加入工作台的 MCP 条目，用 <code>/mcp</code> 查看连接。</dd>
+                </div>
+              </dl>
+              <p>检查随包脚本时，在解压后的技能目录运行下面的命令。Windows 可用 <code>py -3</code>，找不到 Python 3 时可用工作台 MCP 配置中 <code>command</code> 指定的解释器。连接成功会返回 <code>ok: true</code>。</p>
+              <pre tabindex="0" data-copy-label="AI 助手连接检查命令"><code>python3 scripts/lab_note_cli.py health</code></pre>
+              <p>使用 12 项原生 MCP 工具，可在「数据与备份 → AI 助手 / WorkBuddy 接入」选择「一键复制 MCP 配置 JSON」。桌面版托盘也有此入口。将 <code>lab-note</code> 加入客户端已有的本地 stdio 服务列表。Codex 按客户端格式填写 <code>command</code>、<code>args</code> 和 <code>env</code>。</p>
+              <p>连接脚本与工作台需在同一台电脑运行。网页或云端任务的回环地址指向其自身环境。工具返回的内容会进入所用助手的对话。</p>
+              <p><a id="agent-skill-source" href="downloads/lab-note-agent-skill.md" target="_blank" rel="noopener">查看技能说明原文</a> · <a id="agent-skill-manifest" href="downloads/agent-skill.json" target="_blank" rel="noopener">查看技能包 SHA-256</a><span id="skill-pack-meta"></span></p>
+            </section>
+
+            <section data-guide-extra="mobile" aria-labelledby="mobile-advanced">
+              <h4 id="mobile-advanced">从主屏幕访问工作台</h4>
+              <p>iPhone 或 iPad 用 Safari，安卓用 Chrome 或 Edge。配对后可将工作台添加到主屏幕。电脑需保持开机并运行共享服务，记录仍存于电脑。</p>
+              <p>跨网访问时，将电脑和移动设备接入同一 Tailscale 网络，在电脑「设备」页刷新地址，再选择 Tailscale 地址开启共享。关闭共享后，移动设备会停止访问。</p>
+            </section>
           </details>
         </div>
       </div>
