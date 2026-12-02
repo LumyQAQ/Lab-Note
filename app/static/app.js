@@ -106,11 +106,14 @@ function applyBoot(result) {
   if (boot.automation) receiveAutomationStatus(boot.automation);
   document.querySelectorAll('[data-host-only]').forEach(item => { item.hidden = !!boot.mobile_client; });
   if (boot.mobile_client) {
-    $('.workspace-tag').textContent = '个人实验室 / 已配对';
     $('#storage-location').textContent = '记录保存在工作台电脑';
-    $('#workspace-client').textContent = 'Lab Note · 已配对设备';
+    $('#workspace-client').textContent = '已配对设备';
   }
-  $('#today-date').innerHTML = `${esc(boot.today.replaceAll('-',' / '))}<small>北京时间 · Asia/Shanghai</small>`;
+  const date = $('#today-date');
+  date.dateTime = boot.today;
+  date.textContent = boot.today.replaceAll('-', '/');
+  date.title = '北京时间（Asia/Shanghai）';
+  date.setAttribute('aria-label', '北京时间 ' + boot.today);
   $('#connection').hidden = true;
 }
 function canLeave() { return !dirty || confirm('编辑内容还未保存。放弃这些修改并继续？'); }
@@ -168,13 +171,20 @@ async function switchView(next) {
   } catch (error) { toast(error.message, true); }
 }
 function render() {
-  document.querySelectorAll('.nav').forEach(b => b.classList.toggle('active', b.dataset.view === view));
-  document.querySelectorAll('[data-mobile-view]').forEach(button => {
-    button.classList.toggle('active', button.dataset.mobileView === view);
-    if (button.dataset.mobileView === view) button.setAttribute('aria-current', 'page');
+  document.querySelectorAll('[data-view], [data-mobile-view]').forEach(button => {
+    const active = (button.dataset.view || button.dataset.mobileView) === view;
+    button.classList.toggle('active', active);
+    if (active) button.setAttribute('aria-current', 'page');
     else button.removeAttribute('aria-current');
   });
-  $('#mobile-more-btn').classList.toggle('active', !!document.querySelector('#mobile-more-sheet .active'));
+  const title = $('#view-title');
+  const label = $('.sidebar .nav.active').textContent.trim();
+  const viewChanged = title.textContent !== label;
+  title.textContent = label;
+  document.title = label + ' · Lab Note';
+  const moreActive = !!$('#mobile-more-sheet [aria-current="page"]');
+  moreButton.classList.toggle('active', moreActive);
+  moreButton.setAttribute('aria-label', moreActive ? '更多功能，当前页面为' + label : '更多功能');
   renderUndoControl();
   if(view==='home')renderHome();
   else if(view==='cryo')renderCryoWorkspace();
@@ -185,6 +195,10 @@ function render() {
   else if (view === 'history') renderHistory();
   else if (view === 'events') renderEvents();
   else renderBackup();
+  if (viewChanged && !modalOpen()) {
+    $('#main').focus({preventScroll: true});
+    window.scrollTo(0, 0);
+  }
   maybeShowUpdatePrompt();
 }
 function openHomeTarget(id,keys){
@@ -873,8 +887,9 @@ function renderUpdateBanner() {
   const indicator=$('#update-indicator');
   indicator.hidden=!available;
   if (available) {
-    indicator.textContent='有新版本 · v'+updateInfo.latest_version;
-    indicator.onclick=()=>{dismissedUpdate='';promptedUpdate='';try{localStorage.removeItem(dismissedUpdateKey);}catch{}renderUpdateBanner();banner.scrollIntoView({behavior:'smooth',block:'nearest'});};
+    indicator.title='有新版本 · v'+updateInfo.latest_version;
+    indicator.setAttribute('aria-label', indicator.title);
+    indicator.onclick=()=>{dismissedUpdate='';promptedUpdate='';try{localStorage.removeItem(dismissedUpdateKey);}catch{}renderUpdateBanner();banner.scrollIntoView({block:'nearest'});};
   }
   banner.hidden = !available || updateNoticeKey() === dismissedUpdate;
   if (!available && $('#update-prompt').open && !savingUpdatePreference) $('#update-prompt').close();
@@ -1234,22 +1249,45 @@ function renderBackup() {
 }
 const moreButton = $('#mobile-more-btn');
 const moreSheet = $('#mobile-more-sheet');
-function setMoreOpen(open, restoreFocus = true) {
-  const wasOpen = !moreSheet.hidden;
-  moreSheet.hidden = !open;
-  $('#mobile-more-backdrop').hidden = !open;
-  moreButton.setAttribute('aria-expanded', String(open));
-  if (open) $('#mobile-more-close').focus();
-  else if (wasOpen && restoreFocus) moreButton.focus();
+function syncMoreClosed() {
+  if (moreSheet.open) return;
+  moreSheet.hidden = true;
+  moreButton.setAttribute('aria-expanded', 'false');
 }
-moreButton.onclick = () => setMoreOpen(moreSheet.hidden);
-$('#mobile-more-close').onclick = $('#mobile-more-backdrop').onclick = () => setMoreOpen(false);
-document.addEventListener('keydown', event => {
-  if (event.key === 'Escape' && !moreSheet.hidden) setMoreOpen(false);
+function closeMore() {
+  if (!moreSheet.open) return;
+  moreSheet.close();
+  syncMoreClosed();
+}
+moreButton.onclick = () => {
+  moreButton.focus({preventScroll: true});
+  moreSheet.hidden = false;
+  moreSheet.showModal();
+  moreButton.setAttribute('aria-expanded', 'true');
+};
+moreSheet.addEventListener('close', syncMoreClosed);
+moreSheet.addEventListener('keydown', event => {
+  if (event.key !== 'Tab') return;
+  const controls = [...moreSheet.querySelectorAll('button:not([disabled]), a[href]')]
+    .filter(control => control.getClientRects().length);
+  const from = event.shiftKey ? controls[0] : controls.at(-1);
+  if (document.activeElement === from) {
+    event.preventDefault();
+    (event.shiftKey ? controls.at(-1) : controls[0]).focus();
+  }
 });
-matchMedia('(max-width: 680px)').addEventListener('change', () => setMoreOpen(false, false));
+$('#mobile-more-close').onclick = $('#mobile-more-backdrop').onclick = closeMore;
+const narrowScreen = window.matchMedia?.('(max-width: 680px)');
+function syncMobileNavigation(event) {
+  if (!event.matches && moreSheet.open) {
+    closeMore();
+    $('.sidebar .nav.active').focus();
+  }
+}
+if (narrowScreen?.addEventListener) narrowScreen.addEventListener('change', syncMobileNavigation);
+else narrowScreen?.addListener?.(syncMobileNavigation);
 document.querySelectorAll('[data-view], [data-mobile-view]').forEach(button => {
-  button.onclick = () => { setMoreOpen(false); switchView(button.dataset.view || button.dataset.mobileView); };
+  button.onclick = () => { closeMore(); switchView(button.dataset.view || button.dataset.mobileView); };
 });
 if ('serviceWorker' in navigator && window.isSecureContext) {
   navigator.serviceWorker.register('/sw.js', {scope: '/'}).catch(() => {});

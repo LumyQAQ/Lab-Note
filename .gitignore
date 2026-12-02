@@ -151,6 +151,7 @@
 !/tests/test_mobile_access.py
 !/tests/test_mobile_tls.py
 !/tests/test_mobile_ui.cjs
+!/tests/test_interface_polish.cjs
 !/app/templates/
 !/app/word_export.py
 !/app/word_templates.py

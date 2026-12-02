@@ -1,68 +1,128 @@
 <!doctype html>
 <html lang="zh-CN">
-<head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover"><meta name="apple-mobile-web-app-capable" content="yes"><meta name="mobile-web-app-capable" content="yes"><meta name="apple-mobile-web-app-status-bar-style" content="black-translucent"><meta name="apple-mobile-web-app-title" content="Lab Note"><link rel="manifest" href="/notebook.webmanifest"><link rel="apple-touch-icon" href="/notebook-256.png"><meta name="theme-color" content="#285b46"><meta name="author" content="LumyQAQ"><script src="/theme.js"></script><title>Lab Note · 细胞培养工作台</title><link rel="stylesheet" href="/style.css"><link rel="stylesheet" href="/relocation.css"><link rel="stylesheet" href="/cryo-storage.css"><link rel="stylesheet" href="/backup-import.css">
-<link rel="stylesheet" href="/automation.css">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+  <meta name="apple-mobile-web-app-title" content="Lab Note">
+  <meta name="theme-color" content="#285b46">
+  <meta name="author" content="LumyQAQ">
+  <script src="/theme.js"></script>
+  <title>首页 · Lab Note</title>
+  <link rel="manifest" href="/notebook.webmanifest">
+  <link rel="apple-touch-icon" href="/notebook-256.png">
+  <link rel="stylesheet" href="/style.css">
+  <link rel="stylesheet" href="/relocation.css">
+  <link rel="stylesheet" href="/cryo-storage.css">
+  <link rel="stylesheet" href="/backup-import.css">
+  <link rel="stylesheet" href="/automation.css">
+  <link rel="stylesheet" href="/manual-groups.css">
+  <link rel="stylesheet" href="/well-groups.css">
+  <link rel="stylesheet" href="/source-picker.css">
+  <link rel="stylesheet" href="/replate.css">
+  <link rel="stylesheet" href="/occupied-targets.css">
+  <link rel="stylesheet" href="/medium.css">
+  <link rel="stylesheet" href="/count.css">
+  <link rel="stylesheet" href="/quick-medium.css">
+  <link rel="stylesheet" href="/workday.css">
+  <link rel="stylesheet" href="/home.css">
+  <link rel="stylesheet" href="/experiments.css">
+  <link rel="stylesheet" href="/archived-cultures.css">
+  <link rel="stylesheet" href="/theme-dark.css">
 </head>
 <body>
+<a class="skip skip-link" href="#main">跳到主要内容</a>
+<svg class="shell-symbols" xmlns="http://www.w3.org/2000/svg" width="0" height="0" aria-hidden="true" focusable="false">
+  <symbol id="icon-home" viewBox="0 0 18 18"><path d="m2 8 7-6 7 6M4 7v8.5h3.5v-5h3v5H14V7"/></symbol>
+  <symbol id="icon-work" viewBox="0 0 18 18"><path d="M6.5 3.5H4A1.5 1.5 0 0 0 2.5 5v9A1.5 1.5 0 0 0 4 15.5h10a1.5 1.5 0 0 0 1.5-1.5V5A1.5 1.5 0 0 0 14 3.5h-2.5"/><rect x="6.5" y="2" width="5" height="3" rx="1"/><path d="m5.8 10 2.1 2.1 4.3-4.3"/></symbol>
+  <symbol id="icon-culture" viewBox="0 0 18 18"><ellipse cx="9" cy="7" rx="7" ry="3.6"/><path d="M2 7v4c0 2 3.1 3.6 7 3.6s7-1.6 7-3.6V7M5.9 6.5h.6m3.2 1.3h.6"/></symbol>
+  <symbol id="icon-records" viewBox="0 0 18 18"><rect x="4" y="2" width="11" height="14" rx="1.4"/><path d="M2 5h4m-4 4h4m-4 4h4m2.8-6.6h3.4m-3.4 3.3h3.4"/></symbol>
+  <symbol id="icon-cryo" viewBox="0 0 18 18"><path d="M9 1.5v15M2.5 5.25l13 7.5m-13 0 13-7.5M7 2.8l2 2 2-2m-4 12.4 2-2 2 2M2.6 7.6l2.7-.7L4.6 4.2m8.8 9.6-.7-2.7 2.7-.7m-12.8 0 2.7.7-.7 2.7m8.8-9.6-.7 2.7 2.7.7"/></symbol>
+  <symbol id="icon-drugs" viewBox="0 0 18 18"><path d="M6.2 2h5.6m-4.7.2v4.4l-4.4 7.2a1.3 1.3 0 0 0 1.1 2h10.4a1.3 1.3 0 0 0 1.1-2l-4.4-7.2V2.2M5.4 10.6h7.2"/></symbol>
+  <symbol id="icon-history" viewBox="0 0 18 18"><rect x="2" y="3.6" width="14" height="12.4" rx="1.6"/><path d="M5.7 1.8v3.4m6.6-3.4v3.4M2 7.4h14m-10.5 3h1m3 0h1m-5 2.9h1"/></symbol>
+  <symbol id="icon-events" viewBox="0 0 18 18"><path d="M6.5 4h9m-9 5h9m-9 5h9M2.5 4h.6m-.6 5h.6m-.6 5h.6"/></symbol>
+  <symbol id="icon-backup" viewBox="0 0 18 18"><path d="M9 2v8.5m-3.4-3.3L9 10.6l3.4-3.4M2.5 11.4v3.2A1.4 1.4 0 0 0 3.9 16h10.2a1.4 1.4 0 0 0 1.4-1.4v-3.2"/></symbol>
+  <symbol id="icon-devices" viewBox="0 0 18 18"><path d="M8.3 12.2H3.1a1.4 1.4 0 0 1-1.4-1.4V4a1.4 1.4 0 0 1 1.4-1.4h9.8a1.4 1.4 0 0 1 1.4 1.4v1.3M6.7 12.2v2.7m-2.9 0h5"/><rect x="10.1" y="7" width="6.2" height="9" rx="1.2"/><path d="M12.7 13.8h1"/></symbol>
+  <symbol id="icon-moon" viewBox="0 0 18 18"><path d="M15.7 10.2A6.8 6.8 0 0 1 7.8 2.3a6.8 6.8 0 1 0 7.9 7.9Z"/></symbol>
+  <symbol id="icon-sun" viewBox="0 0 18 18"><circle cx="9" cy="9" r="3.2"/><path d="M9 1v2m0 12v2M1 9h2m12 0h2M3.3 3.3l1.4 1.4m8.6 8.6 1.4 1.4m0-11.4-1.4 1.4m-8.6 8.6-1.4 1.4"/></symbol>
+  <symbol id="icon-undo" viewBox="0 0 18 18"><path d="m6.2 2.9-4 4 4 4M2.6 6.9h7.6a4.7 4.7 0 0 1 0 9.4H7"/></symbol>
+  <symbol id="icon-update" viewBox="0 0 18 18"><circle cx="9" cy="9" r="7"/><path d="M9 12.6V5.4m-3 3 3-3 3 3"/></symbol>
+  <symbol id="icon-more" viewBox="0 0 18 18"><circle cx="3" cy="9" r=".9"/><circle cx="9" cy="9" r=".9"/><circle cx="15" cy="9" r=".9"/></symbol>
+  <symbol id="icon-close" viewBox="0 0 18 18"><path d="m4 4 10 10M14 4 4 14"/></symbol>
+</svg>
 <aside class="sidebar">
-  <a class="brand" href="/"><span class="brand-mark">c<span>·</span></span><span>LAB<br><strong>NOTE</strong></span></a>
-  <div class="workspace-tag">个人实验室 / LOCAL</div>
-  <nav aria-label="主导航"><button data-view="home" class="nav active"><span>⌂</span> 首页</button><button data-view="work" class="nav"><span>✓</span> 今日工作</button><button data-view="today" class="nav"><span>◉</span> 当前培养</button><button data-view="labs" class="nav"><span>▤</span> 实验记录</button><button data-view="cryo" class="nav"><span>❄</span> 冻存库存</button><button data-view="drugs" class="nav"><span>◫</span> 药物配制 / 存储</button><button data-view="history" class="nav"><span>▦</span> 历史日记</button><button data-view="events" class="nav"><span>≡</span> 操作记录</button><button data-view="backup" data-host-only hidden class="nav"><span>↓</span> 数据与备份</button><a href="/devices" class="nav device-link" data-host-only hidden><span aria-hidden="true">⇄</span> 连接手机 / 平板</a></nav>
-  <div class="sidebar-bottom"><span class="status-dot"></span> <span id="storage-location">仅保存在本机</span><br><small id="workspace-client">Lab Note · 本机版</small></div>
+  <a class="brand" href="/" aria-label="Lab Note 首页"><span class="brand-mark" aria-hidden="true">c<span>·</span></span><span>LAB<br><strong>NOTE</strong></span></a>
+  <div class="workspace-tag">个人实验室</div>
+  <nav aria-label="主导航">
+    <button type="button" data-view="home" class="nav active" aria-current="page" title="首页"><svg class="shell-icon" aria-hidden="true" focusable="false"><use href="#icon-home"/></svg>首页</button>
+    <button type="button" data-view="work" class="nav" title="今日工作"><svg class="shell-icon" aria-hidden="true" focusable="false"><use href="#icon-work"/></svg>今日工作</button>
+    <button type="button" data-view="today" class="nav" title="当前培养"><svg class="shell-icon" aria-hidden="true" focusable="false"><use href="#icon-culture"/></svg>当前培养</button>
+    <button type="button" data-view="labs" class="nav" title="实验记录"><svg class="shell-icon" aria-hidden="true" focusable="false"><use href="#icon-records"/></svg>实验记录</button>
+    <button type="button" data-view="cryo" class="nav" title="冻存库存"><svg class="shell-icon" aria-hidden="true" focusable="false"><use href="#icon-cryo"/></svg>冻存库存</button>
+    <button type="button" data-view="drugs" class="nav" title="药物配制 / 存储"><svg class="shell-icon" aria-hidden="true" focusable="false"><use href="#icon-drugs"/></svg>药物配制 / 存储</button>
+    <button type="button" data-view="history" class="nav" title="历史日记"><svg class="shell-icon" aria-hidden="true" focusable="false"><use href="#icon-history"/></svg>历史日记</button>
+    <button type="button" data-view="events" class="nav" title="操作记录"><svg class="shell-icon" aria-hidden="true" focusable="false"><use href="#icon-events"/></svg>操作记录</button>
+    <button type="button" data-view="backup" data-host-only hidden class="nav" title="数据与备份"><svg class="shell-icon" aria-hidden="true" focusable="false"><use href="#icon-backup"/></svg>数据与备份</button>
+    <a href="/devices" class="nav device-link" data-host-only hidden title="连接手机 / 平板"><svg class="shell-icon" aria-hidden="true" focusable="false"><use href="#icon-devices"/></svg>连接手机 / 平板</a>
+  </nav>
+  <div class="sidebar-bottom">
+    <span class="status-dot" aria-hidden="true"></span> <span id="storage-location">仅保存在本机</span>
+    <br><small id="workspace-client">本机工作台</small>
+    <small class="product-credit">软件作者 <a rel="author noopener" href="https://github.com/LumyQAQ" target="_blank">LumyQAQ</a></small>
+  </div>
 </aside>
-<main>
-  <header class="topbar"><div><span class="eyebrow">LABORATORY NOTEBOOK</span><h1>Lab Note 实验笔记</h1><small class="product-credit">软件作者 <a rel="author noopener" href="https://github.com/LumyQAQ" target="_blank">LumyQAQ</a></small></div><div class="header-utilities"><button type="button" class="button secondary" id="update-indicator" hidden>有新版本</button><button type="button" class="button secondary theme-toggle" id="theme-toggle" aria-label="深色模式" aria-pressed="false" title="切换到深色模式">🌙 深色</button><div class="today-date" id="today-date"></div><button type="button" class="button secondary" id="undo-last" disabled>↶ 撤销上一步</button></div></header>
+<main id="main" tabindex="-1" aria-labelledby="view-title">
+  <header class="topbar">
+    <h1 id="view-title">首页</h1>
+    <div class="header-utilities">
+      <time class="today-date" id="today-date"></time>
+      <button type="button" class="button secondary" id="update-indicator" aria-label="有新版本" hidden><svg class="shell-icon" aria-hidden="true" focusable="false"><use href="#icon-update"/></svg><span class="utility-label">有新版本</span></button>
+      <button type="button" class="button secondary theme-toggle" id="theme-toggle" aria-label="切换到深色模式" title="切换到深色模式"><svg class="shell-icon" aria-hidden="true" focusable="false"><use href="#icon-moon"/></svg><span class="utility-label">深色</span></button>
+      <button type="button" class="button secondary" id="undo-last" aria-label="撤销上一步" disabled><svg class="shell-icon" aria-hidden="true" focusable="false"><use href="#icon-undo"/></svg><span class="utility-label">撤销上一步</span></button>
+    </div>
+  </header>
   <div role="status" id="connection" class="connection" hidden></div>
   <div id="update-banner" class="update-banner" role="status" hidden></div>
-  <div id="content" aria-live="polite"></div>
+  <div id="content"></div>
 </main>
 <dialog id="update-prompt" aria-labelledby="update-prompt-title" aria-describedby="update-prompt-description"></dialog>
 <dialog id="cryo-dialog" class="transfer-dialog" aria-label="冻存库存操作"></dialog>
-<dialog id="create-dialog"><form id="create-form"><div class="dialog-head"><div><span class="eyebrow">NEW CULTURE</span><h2>添加培养容器</h2></div><button type="button" class="icon-button" id="close-create" aria-label="关闭">×</button></div><label>容器名称<input name="name" required maxlength="120" placeholder="例如：PBMC 第 1 批扩增"></label><div class="two"><label>培养容器<select name="type" id="container-type"></select></label><label>存放位置<input name="location" placeholder="例如：培养箱 1 · 上层"></label></div><label class="group-quantity-field">瓶 / 皿数量<input name="quantity" id="container-quantity" type="number" min="1" max="100" step="1" value="1" required disabled><small class="muted" id="create-quantity-help">孔板按一块记录。</small></label><label class="recipe-picker">基础培养基<select id="create-recipe-base"></select></label><label class="recipe-picker">完全培养基配方<select id="create-recipe"></select><small class="muted">新填写的孔、瓶或皿将带入所选配方。</small></label><details id="create-recipe-details" hidden><summary>查看或修改配方</summary><div id="create-recipe-fields"></div></details><p class="muted">创建后，点击孔位填写细胞和 Day 0。同一块孔板可以记录不同细胞和处理。</p><div class="dialog-actions"><button type="button" class="button secondary" id="cancel-create">取消</button><button class="button primary" type="submit">创建容器</button></div></form></dialog>
+<dialog id="create-dialog" aria-label="添加培养容器"><form id="create-form"><div class="dialog-head"><div><span class="eyebrow">NEW CULTURE</span><h2>添加培养容器</h2></div><button type="button" class="icon-button" id="close-create" aria-label="关闭">×</button></div><label>容器名称<input name="name" required maxlength="120" placeholder="例如：PBMC 第 1 批扩增"></label><div class="two"><label>培养容器<select name="type" id="container-type"></select></label><label>存放位置<input name="location" placeholder="例如：培养箱 1 · 上层"></label></div><label class="group-quantity-field">瓶 / 皿数量<input name="quantity" id="container-quantity" type="number" min="1" max="100" step="1" value="1" required disabled><small class="muted" id="create-quantity-help">孔板按一块记录。</small></label><label class="recipe-picker">基础培养基<select id="create-recipe-base"></select></label><label class="recipe-picker">完全培养基配方<select id="create-recipe"></select><small class="muted">新填写的孔、瓶或皿将带入所选配方。</small></label><details id="create-recipe-details" hidden><summary>查看或修改配方</summary><div id="create-recipe-fields"></div></details><p class="muted">创建后，点击孔位填写细胞和 Day 0。同一块孔板可以记录不同细胞和处理。</p><div class="dialog-actions"><button type="button" class="button secondary" id="cancel-create">取消</button><button class="button primary" type="submit">创建容器</button></div></form></dialog>
 <div id="toast" class="toast" role="status" hidden></div>
-<dialog id="transfer-dialog" class="transfer-dialog"></dialog>
-<dialog id="archive-culture-dialog" class="transfer-dialog"></dialog>
-<dialog id="occupied-target-dialog" class="transfer-dialog"></dialog>
-<dialog id="transfer-review-dialog" class="transfer-dialog"></dialog>
-<dialog id="transfer-system-dialog" class="transfer-dialog"></dialog>
-<dialog id="lineage-dialog" class="transfer-dialog"></dialog>
-<dialog id="edit-container-dialog"></dialog>
-<dialog id="manual-group-dialog"></dialog>
-<dialog id="well-group-dialog" class="wide-dialog"></dialog>
-<dialog id="relocation-dialog" class="transfer-dialog"></dialog>
-<dialog id="quick-medium-dialog"></dialog>
-<dialog id="activity-dialog"></dialog>
-<dialog id="journal-dialog"></dialog>
-<dialog id="undo-dialog"></dialog>
-<dialog id="lab-record-dialog"></dialog>
+<dialog id="transfer-dialog" aria-label="培养转移与实验安排" class="transfer-dialog"></dialog>
+<dialog id="archive-culture-dialog" aria-label="历史培养记录" class="transfer-dialog"></dialog>
+<dialog id="occupied-target-dialog" aria-label="确认目标孔位" class="transfer-dialog"></dialog>
+<dialog id="transfer-review-dialog" aria-label="核对本次操作" class="transfer-dialog"></dialog>
+<dialog id="transfer-system-dialog" aria-label="编辑培养体系" class="transfer-dialog"></dialog>
+<dialog id="lineage-dialog" aria-label="来源与去向记录" class="transfer-dialog"></dialog>
+<dialog id="edit-container-dialog" aria-label="编辑容器信息"></dialog>
+<dialog id="manual-group-dialog" aria-label="手动合并培养组"></dialog>
+<dialog id="well-group-dialog" aria-label="培养组" class="wide-dialog"></dialog>
+<dialog id="relocation-dialog" aria-label="复制或移动所选孔位" class="transfer-dialog"></dialog>
+<dialog id="quick-medium-dialog" aria-label="记录换液或补液"></dialog>
+<dialog id="activity-dialog" aria-label="记录操作"></dialog>
+<dialog id="journal-dialog" aria-label="操作日志"></dialog>
+<dialog id="undo-dialog" aria-label="撤销上次修改"></dialog>
+<dialog id="lab-record-dialog" aria-label="实验记录"></dialog>
 <script src="/groups.js"></script>
-<link rel="stylesheet" href="/manual-groups.css">
 <script src="/manual-groups.js"></script>
-<link rel="stylesheet" href="/well-groups.css">
 <script src="/well-groups.js"></script>
 <script src="/selection.js"></script>
-<link rel="stylesheet" href="/source-picker.css">
 <script src="/source-picker.js"></script>
-<link rel="stylesheet" href="/replate.css">
 <script src="/replate.js"></script>
 <script src="/transfer-cards.js"></script>
-<link rel="stylesheet" href="/occupied-targets.css">
 <script src="/occupied-targets.js"></script>
 <script src="/assay-groups.js"></script>
 <script src="/transfer.js"></script>
 <script src="/relocation.js"></script>
 <script src="/autocomplete.js"></script>
-<link rel="stylesheet" href="/medium.css">
-<link rel="stylesheet" href="/count.css">
 <script src="/medium.js"></script>
-<link rel="stylesheet" href="/quick-medium.css">
 <script src="/quick-medium.js"></script>
 <script src="/count.js"></script>
-<link rel="stylesheet" href="/workday.css">
-<link rel="stylesheet" href="/home.css">
 <script src="/workday.js"></script>
 <script src="/home.js"></script>
-<link rel="stylesheet" href="/experiments.css">
 <dialog id="result-paste-dialog" class="transfer-dialog" aria-label="结果粘贴预览"></dialog>
 <script src="/result-paste.js"></script>
 <script src="/experiments.js"></script>
@@ -71,30 +131,31 @@
 <dialog id="word-format-dialog" aria-label="Word 栏目设置"></dialog>
 <dialog id="plate-today-dialog" aria-labelledby="plate-today-title"></dialog>
 <script src="/lineage-links.js"></script>
-<link rel="stylesheet" href="/archived-cultures.css">
 <script src="/archived-cultures.js"></script>
 <script src="/cryo-storage.js"></script>
-<link rel="stylesheet" href="/theme-dark.css">
 
 <nav class="mobile-tabbar" id="mobile-tabbar" aria-label="移动端主导航">
-  <button type="button" class="m-tab" data-mobile-view="home"><span aria-hidden="true">⌂</span>首页</button>
-  <button type="button" class="m-tab" data-mobile-view="work"><span aria-hidden="true">✓</span>今日</button>
-  <button type="button" class="m-tab" data-mobile-view="today"><span aria-hidden="true">◉</span>培养</button>
-  <button type="button" class="m-tab" data-mobile-view="cryo"><span aria-hidden="true">❄</span>冻存</button>
-  <button type="button" class="m-tab" id="mobile-more-btn" aria-controls="mobile-more-sheet" aria-expanded="false"><span aria-hidden="true">⋯</span>更多</button>
+  <button type="button" class="m-tab active" data-mobile-view="home" aria-current="page"><svg class="shell-icon" aria-hidden="true" focusable="false"><use href="#icon-home"/></svg>首页</button>
+  <button type="button" class="m-tab" data-mobile-view="work" aria-label="今日工作"><svg class="shell-icon" aria-hidden="true" focusable="false"><use href="#icon-work"/></svg>今日</button>
+  <button type="button" class="m-tab" data-mobile-view="today" aria-label="当前培养"><svg class="shell-icon" aria-hidden="true" focusable="false"><use href="#icon-culture"/></svg>培养</button>
+  <button type="button" class="m-tab" data-mobile-view="cryo" aria-label="冻存库存"><svg class="shell-icon" aria-hidden="true" focusable="false"><use href="#icon-cryo"/></svg>冻存</button>
+  <button type="button" class="m-tab" id="mobile-more-btn" aria-label="更多功能" aria-haspopup="dialog" aria-controls="mobile-more-sheet" aria-expanded="false"><svg class="shell-icon" aria-hidden="true" focusable="false"><use href="#icon-more"/></svg>更多</button>
 </nav>
-<div class="mobile-more-backdrop" id="mobile-more-backdrop" hidden></div>
-<div class="mobile-more-sheet" id="mobile-more-sheet" role="dialog" aria-label="更多功能" hidden>
-  <div class="mobile-more-head"><strong>更多功能</strong><button type="button" class="icon-button" id="mobile-more-close" aria-label="关闭更多功能">×</button></div>
-  <div class="mobile-more-grid">
-    <button type="button" class="m-sheet-item" data-mobile-view="labs">实验记录</button>
-    <button type="button" class="m-sheet-item" data-mobile-view="drugs">药物配制</button>
-    <button type="button" class="m-sheet-item" data-mobile-view="history">历史日记</button>
-    <button type="button" class="m-sheet-item" data-mobile-view="events">操作记录</button>
-    <button type="button" class="m-sheet-item" data-mobile-view="backup" data-host-only hidden>数据与备份</button>
-    <a class="m-sheet-item" href="/devices" data-host-only hidden>连接手机 / 平板</a>
+<dialog class="mobile-more-sheet" id="mobile-more-sheet" aria-labelledby="mobile-more-title" hidden>
+  <div class="mobile-more-backdrop" id="mobile-more-backdrop" aria-hidden="true"></div>
+  <div class="mobile-more-panel">
+    <div class="mobile-more-head"><h2 id="mobile-more-title">更多功能</h2><button type="button" class="icon-button" id="mobile-more-close" aria-label="关闭更多功能" autofocus><svg class="shell-icon" aria-hidden="true" focusable="false"><use href="#icon-close"/></svg></button></div>
+    <div class="mobile-more-grid">
+      <button type="button" class="m-sheet-item" data-mobile-view="labs"><svg class="shell-icon" aria-hidden="true" focusable="false"><use href="#icon-records"/></svg>实验记录</button>
+      <button type="button" class="m-sheet-item" data-mobile-view="drugs" aria-label="药物配制 / 存储"><svg class="shell-icon" aria-hidden="true" focusable="false"><use href="#icon-drugs"/></svg>药物配制</button>
+      <button type="button" class="m-sheet-item" data-mobile-view="history"><svg class="shell-icon" aria-hidden="true" focusable="false"><use href="#icon-history"/></svg>历史日记</button>
+      <button type="button" class="m-sheet-item" data-mobile-view="events"><svg class="shell-icon" aria-hidden="true" focusable="false"><use href="#icon-events"/></svg>操作记录</button>
+      <button type="button" class="m-sheet-item" data-mobile-view="backup" data-host-only hidden><svg class="shell-icon" aria-hidden="true" focusable="false"><use href="#icon-backup"/></svg>数据与备份</button>
+      <a class="m-sheet-item" href="/devices" data-host-only hidden><svg class="shell-icon" aria-hidden="true" focusable="false"><use href="#icon-devices"/></svg>连接手机 / 平板</a>
+    </div>
+    <small class="product-credit">软件作者 <a rel="author noopener" href="https://github.com/LumyQAQ" target="_blank">LumyQAQ</a></small>
   </div>
-</div>
+</dialog>
 <script src="/backup-import.js"></script>
 <script src="/automation.js"></script>
 <script src="/app.js"></script>
