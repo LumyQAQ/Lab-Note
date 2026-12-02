@@ -22,6 +22,8 @@ Windows 与 macOS 共用主分支的应用源码。Windows 预览包由 `packagi
 
 ## 每次发版同步更新 Pages 时间线
 
+程序版本简介包括时间线的标题和要点，以及 GitHub Release 的「本次更新」。这里仅记录随该版本交付的功能、修复和兼容性变化。官网排版、截图、下载入口和发版工具的改动记在相应的 Git 提交或 PR 中。安装、升级和验签指引另列一节。
+
 1. 在发布改动中同步编辑 `docs/releases.json`，按基础版本号从新到旧排序。每代只有一条记录，包括 `version`、发行日期 `date`、标题 `title` 和逐项列出公开版新增与修复的 `highlights`。后续同代的 Windows 预览包更新在原条目中。
 2. 已发布的平台分别填写 `mac` 和 `win` 的 `tag`、`release_url`、`download_url`。说明链接指向该标签的 Release，下载链接指向已签名的 ZIP。尚未发布的平台填 `null`。核对附件大小和 SHA-256，并从下载入口打开对应签名和摘要。
 3. 更新 `docs/index.html` 中两个平台的静态版本号和下载入口，并核对 `docs/verification.html` 的版本、文件名、签名和验签命令。保留此前各代的记录和下载链接。
