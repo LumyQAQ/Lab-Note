@@ -8,12 +8,12 @@ if _APP_DIR not in _sys.path:
 from copy import deepcopy
 from datetime import datetime
 import unittest
-from zoneinfo import ZoneInfo
 
 from lab_records import apply_lab_record
+from platform_config import TZ
 
 
-NOW = datetime(2026, 12, 1, 10, tzinfo=ZoneInfo('Asia/Shanghai'))
+NOW = datetime(2026, 12, 1, 10, tzinfo=TZ)
 
 
 def slot(number, role='sample', **fields):

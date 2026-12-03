@@ -1,10 +1,10 @@
 'use strict';
 
-const cacheName = 'lab-note-shell-v1.7.4';
+const cacheName = 'lab-note-shell-v1.8.0';
 // Only public files in the distributed application. Navigations (including / and /pair)
 // and data requests always reach the server and its authentication checks.
 const shell = new Set([
-  '/app.js', '/theme.js', '/style.css', '/theme-dark.css', '/groups.js', '/selection.js',
+  '/app.js', '/theme.js', '/style.css', '/theme-dark.css', '/theme-palettes.css', '/groups.js', '/selection.js',
   '/manual-groups.js', '/manual-groups.css', '/well-groups.js', '/well-groups.css',
   '/source-picker.js', '/source-picker.css', '/replate.js', '/replate.css',
   '/transfer-cards.js', '/occupied-targets.js', '/occupied-targets.css', '/assay-groups.js',

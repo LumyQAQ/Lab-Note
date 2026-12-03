@@ -13,15 +13,15 @@ import tempfile
 import unittest
 from xml.etree import ElementTree
 from zipfile import ZipFile
-from zoneinfo import ZoneInfo
 
 from lab_exports import record_html
 from lab_records import apply_lab_record, load_schema
+from platform_config import TZ
 from store import Conflict, Store
 from word_export import make_word
 
 
-NOW = datetime(2025, 3, 1, 12, tzinfo=ZoneInfo('Asia/Shanghai'))
+NOW = datetime(2025, 3, 1, 12, tzinfo=TZ)
 DAY = NOW.date().isoformat()
 
 

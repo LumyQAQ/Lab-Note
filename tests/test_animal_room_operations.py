@@ -8,15 +8,15 @@ if _APP_DIR not in _sys.path:
 from copy import deepcopy
 from datetime import datetime
 from tempfile import TemporaryDirectory
-from zoneinfo import ZoneInfo
 import unittest
 
 from lab_records import apply_lab_record
 from animal_room import apply_room_command, preview_command, room_view
+from platform_config import TZ
 from store import Store
 
 
-NOW = datetime(2025, 6, 15, 15, tzinfo=ZoneInfo('Asia/Shanghai'))
+NOW = datetime(2025, 6, 15, 15, tzinfo=TZ)
 DAY = '2025-06-15'
 
 

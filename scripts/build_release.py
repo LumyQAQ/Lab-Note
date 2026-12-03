@@ -144,6 +144,7 @@ app/templates/类器官培养与共培养_初始实验记录模版_V1.0_六栏�
 app/state_codec.py
 app/static/theme.js
 app/static/theme-dark.css
+app/static/theme-palettes.css
 app/static/cryo-print.js
 app/transfer.py
 app/transfer_cultivation.py

@@ -5,11 +5,10 @@ from datetime import date, datetime
 from decimal import Decimal, DecimalException
 from hashlib import sha256
 from math import isfinite
-from zoneinfo import ZoneInfo
 
 from animal_records import _identifier
+from platform_config import TZ
 
-TZ = ZoneInfo('Asia/Shanghai')
 DEFAULT_THRESHOLDS = {'volume_yellow': 1500, 'volume_red': 2000, 'diameter_red': 20,
                       'loss_yellow': 15, 'loss_red': 20}
 STAGES = ('acclimation', 'model', 'treatment', 'followup', 'archived')

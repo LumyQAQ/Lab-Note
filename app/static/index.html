@@ -38,6 +38,7 @@
   <link rel="stylesheet" href="/gel-images.css">
   <link rel="stylesheet" href="/archived-cultures.css">
   <link rel="stylesheet" href="/theme-dark.css">
+  <link rel="stylesheet" href="/theme-palettes.css">
 </head>
 <body>
 <a class="skip skip-link" href="#main">跳到主要内容</a>
@@ -88,7 +89,15 @@
     <div class="header-utilities">
       <time class="today-date" id="today-date"></time>
       <button type="button" class="button secondary" id="update-indicator" aria-label="有新版本" hidden><svg class="shell-icon" aria-hidden="true" focusable="false"><use href="#icon-update"/></svg><span class="utility-label">有新版本</span></button>
-      <button type="button" class="button secondary theme-toggle" id="theme-toggle" aria-label="切换到深色模式" title="切换到深色模式"><svg class="shell-icon" aria-hidden="true" focusable="false"><use href="#icon-moon"/></svg><span class="utility-label">深色</span></button>
+      <div class="theme-controls">
+        <div class="theme-palette-picker" id="theme-palette-picker" role="radiogroup" aria-label="选择主题配色">
+          <button type="button" class="theme-swatch" data-palette="sage" role="radio" aria-checked="true" title="植物鼠尾草" aria-label="植物鼠尾草配色"></button>
+          <button type="button" class="theme-swatch" data-palette="sea-glass" role="radio" aria-checked="false" title="海盐蓝瓷" aria-label="海盐蓝瓷配色"></button>
+          <button type="button" class="theme-swatch" data-palette="rose-gold" role="radio" aria-checked="false" title="玫瑰印墨" aria-label="玫瑰印墨配色"></button>
+          <button type="button" class="theme-swatch" data-palette="desert-sand" role="radio" aria-checked="false" title="暖铜沙丘" aria-label="暖铜沙丘配色"></button>
+        </div>
+        <button type="button" class="button secondary theme-toggle" id="theme-toggle" aria-label="切换到深色模式" title="切换到深色模式"><svg class="shell-icon" aria-hidden="true" focusable="false"><use href="#icon-moon"/></svg><span class="utility-label">深色</span></button>
+      </div>
       <button type="button" class="button secondary" id="undo-last" aria-label="撤销上一步" disabled><svg class="shell-icon" aria-hidden="true" focusable="false"><use href="#icon-undo"/></svg><span class="utility-label">撤销上一步</span></button>
     </div>
   </header>

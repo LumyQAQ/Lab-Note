@@ -8,12 +8,12 @@ if _APP_DIR not in _sys.path:
 from copy import deepcopy
 from datetime import datetime
 import unittest
-from zoneinfo import ZoneInfo
 
 from animal_room import apply_room_command, preview_command, room_view
+from platform_config import TZ
 
 DAY = '2026-02-10'
-NOW = datetime.fromisoformat(DAY + 'T12:00:00').replace(tzinfo=ZoneInfo('Asia/Shanghai'))
+NOW = datetime.fromisoformat(DAY + 'T12:00:00').replace(tzinfo=TZ)
 
 
 def roster(key, animal_id, cage='1', **fields):

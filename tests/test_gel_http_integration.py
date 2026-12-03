@@ -86,3 +86,7 @@ class GelHTTPTests(unittest.TestCase):
             record=json.load(reply)['state']['lab_records'][0]
         self.assertEqual(len(record['gel_workbench']['gels']),32)
         self.assertTrue(all(len(g['lanes'])==192 for g in record['gel_workbench']['gels']))
+
+
+if __name__ == '__main__':
+    unittest.main()

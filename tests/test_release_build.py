@@ -135,11 +135,15 @@ class WindowsBuildTests(unittest.TestCase):
                 archive.writestr('LICENSE.txt', b'synthetic license')
             with patch.object(windows, 'RUNTIME_SHA256', hashlib.sha256(runtime.read_bytes()).hexdigest()):
                 windows.build(runtime, root / 'out')
-            target = root / 'out/Lab-Note-1.7.3-preview.1-Windows-x64.zip'
+            target = root / 'out' / windows.NAME
             self.assertTrue(target.is_file())
+            expected_version = windows.NAME.removeprefix('Lab-Note-').removesuffix('-Windows-x64.zip')
             with zipfile.ZipFile(target) as archive:
-                self.assertEqual(archive.read('Lab-Note/VERSION'), b'1.7.3-preview.1\n')
-                for name in ('tests/test_backup_import.py', 'tests/test_automation.py', 'app/mcp/lab_note_mcp.py'):
+                self.assertEqual(archive.read('Lab-Note/VERSION'), (expected_version + '\n').encode('ascii'))
+                for name in ('tests/test_backup_import.py', 'tests/test_automation.py',
+                             'tests/test_animal_records.py', 'tests/test_animal_room_integration.py',
+                             'tests/test_gel_http_integration.py', 'app/mcp/lab_note_mcp.py',
+                             'app/static/theme-palettes.css'):
                     self.assertIn('Lab-Note/' + name, archive.namelist())
                 self.assertEqual(archive.read('Lab-Note/runtime/python.exe'), b'synthetic runtime')
                 self.assertEqual(len([n for n in archive.namelist() if n.endswith('.docx')]), 3)

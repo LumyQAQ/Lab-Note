@@ -309,3 +309,7 @@
 !/tests/test_animal_gel_workbench_browser.cjs
 !/docs/downloads/lab-note-v1.7.4.zip
 !/docs/downloads/lab-note-v1.7.4.zip.sig
+!/app/static/theme-palettes.css
+!/tests/test_theme_palettes_browser.cjs
+!/docs/downloads/lab-note-v1.8.0.zip
+!/docs/downloads/lab-note-v1.8.0.zip.sig

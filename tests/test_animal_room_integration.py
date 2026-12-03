@@ -114,3 +114,7 @@ class RoomIntegrationTests(unittest.TestCase):
                 server.shutdown()
                 worker.join()
                 server.server_close()
+
+
+if __name__ == '__main__':
+    unittest.main()
