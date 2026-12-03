@@ -27,6 +27,25 @@
     }
   },
   {
+    "version": "1.8.3",
+    "date": "2026-12-03",
+    "title": "升级或移动便携目录后正确切换后台服务",
+    "highlights": [
+      "便携版启动时核对后台服务的安装目录和样式文件。移动或删除旧目录后，启动新版会切换到当前目录，修复首页能打开但样式、脚本或数据接口返回 500 的问题。",
+      "旧目录失效且数据接口返回服务器错误时，启动器可按已识别的数据目录和进程编号停止旧服务，使停止和重启操作能够完成。"
+    ],
+    "mac": {
+      "tag": "v1.8.3",
+      "release_url": "https://github.com/LumyQAQ/Lab-Note/releases/tag/v1.8.3",
+      "download_url": "downloads/lab-note-v1.8.3.zip"
+    },
+    "win": {
+      "tag": "v1.8.3-preview.1",
+      "release_url": "https://github.com/LumyQAQ/Lab-Note/releases/tag/v1.8.3-preview.1",
+      "download_url": "https://github.com/LumyQAQ/Lab-Note/releases/download/v1.8.3-preview.1/Lab-Note-1.8.3-preview.1-Windows-x64.zip"
+    }
+  },
+  {
     "version": "1.8.2",
     "date": "2026-12-03",
     "title": "工作台读写提速与流式分选来源追踪",

@@ -325,3 +325,5 @@
 !/tests/test_record_evidence.py
 !/tests/test_frontend_performance.cjs
 !/scripts/benchmark_performance.py
+!/docs/downloads/lab-note-v1.8.3.zip
+!/docs/downloads/lab-note-v1.8.3.zip.sig

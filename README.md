@@ -14,8 +14,8 @@
 
 | 版本 | 下载 | 启动 |
 | --- | --- | --- |
-| macOS 便携正式版 1.8.2 | [macOS ZIP](docs/downloads/lab-note-v1.8.2.zip) | 安装 Python 3.9+，解压后双击「启动实验日记.command」 |
-| Windows 便携预览版 1.8.2-preview.1 | [Windows 10 / 11 x64 ZIP](https://github.com/LumyQAQ/Lab-Note/releases/download/v1.8.2-preview.1/Lab-Note-1.8.2-preview.1-Windows-x64.zip) | 全部解压后双击 `Start-Lab-Note.cmd`，已附 Python |
+| macOS 便携正式版 1.8.3 | [macOS ZIP](docs/downloads/lab-note-v1.8.3.zip) | 安装 Python 3.9+，解压后双击「启动实验日记.command」 |
+| Windows 便携预览版 1.8.3-preview.1 | [Windows 10 / 11 x64 ZIP](https://github.com/LumyQAQ/Lab-Note/releases/download/v1.8.3-preview.1/Lab-Note-1.8.3-preview.1-Windows-x64.zip) | 全部解压后双击 `Start-Lab-Note.cmd`，已附 Python |
 | 桌面安装版 1.8.2-beta.1 | [macOS Apple silicon DMG](https://github.com/LumyQAQ/Lab-Note/releases/download/v1.8.2-beta.1/Lab-Note-v1.8.2-beta.1-macOS-arm64.dmg) · [Windows x64 安装器](https://github.com/LumyQAQ/Lab-Note/releases/download/v1.8.2-beta.1/Lab-Note-v1.8.2-beta.1-Windows-x64-Setup.exe) | 安装后打开 Lab Note，已附 Python |
 
 ## 桌面安装版 Beta
@@ -29,6 +29,11 @@
 此 Beta 未提供开发者证书签名和 Apple 公证。macOS 首次打开被拦截时，可到系统设置的隐私与安全性页面选择仍要打开；Windows SmartScreen 可选择更多信息后仍要运行。
 
 ## 近期更新
+
+### 便携版 1.8.3
+
+修复移动或删除旧安装目录后再次启动仍连接旧服务的问题。启动器会切换到当前目录，恢复样式、脚本和数据接口。[1.8.3 发行说明](https://github.com/LumyQAQ/Lab-Note/releases/tag/v1.8.3)
+
 
 ### 便携版 1.8.2
 
@@ -64,7 +69,7 @@
 
 默认优先使用 8875，端口冲突时自动改用空闲端口。要切换运行中服务的端口，先执行 `Stop-Lab-Note.cmd`。记录和日志位于 `%LOCALAPPDATA%\Lab Note`。可双击 `Check-Lab-Note.cmd` 用临时库自检。
 
-主分支包含两平台的共用源码。[Windows 预览版 1.8.2-preview.1 发行说明与附件](https://github.com/LumyQAQ/Lab-Note/releases/tag/v1.8.2-preview.1)
+主分支包含两平台的共用源码。[Windows 预览版 1.8.3-preview.1 发行说明与附件](https://github.com/LumyQAQ/Lab-Note/releases/tag/v1.8.3-preview.1)
 <!-- repository-only:end -->
 
 [软件署名及发布校验](AUTHORS.md)
@@ -93,10 +98,10 @@
    xattr -dr com.apple.quarantine "/实际解压路径/Lab-Note"
    ```
 
-3. **从终端获取便携包。** 用 `git clone https://github.com/LumyQAQ/Lab-Note.git` 克隆官方仓库后，可从 `docs/downloads/` 取对应版本的 ZIP 和签名。也可用下面的 `curl` 命令从官方 Release 下载 v1.8.2 的 ZIP。
+3. **从终端获取便携包。** 用 `git clone https://github.com/LumyQAQ/Lab-Note.git` 克隆官方仓库后，可从 `docs/downloads/` 取对应版本的 ZIP 和签名。也可用下面的 `curl` 命令从官方 Release 下载 v1.8.3 的 ZIP。
 
    ```sh
-   curl -fLO https://github.com/LumyQAQ/Lab-Note/releases/download/v1.8.2/lab-note-v1.8.2.zip
+   curl -fLO https://github.com/LumyQAQ/Lab-Note/releases/download/v1.8.3/lab-note-v1.8.3.zip
    ```
 
    终端直接获取的文件通常没有浏览器附加的隔离标记。验签并解压后，在包含 `app/` 的目录运行 `python3 app/launch.py`。
