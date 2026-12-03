@@ -136,3 +136,44 @@ class CrossPlatformTests(unittest.TestCase):
                 self.assertIn(':'+str(meta['port']),status)
             finally:
                 self.run_launcher(command+['--stop'],check=True,capture_output=True,timeout=15)
+
+    def test_launcher_replaces_stale_or_deleted_install_directory(self):
+        import shutil
+        with tempfile.TemporaryDirectory() as folder:
+            base = Path(folder)
+            data = base / 'data'
+            copy_a = base / 'install-a'
+            copy_b = base / 'install-b'
+            for dst in (copy_a, copy_b):
+                shutil.copytree(ROOT / 'app', dst / 'app')
+                shutil.copy2(ROOT / 'VERSION', dst / 'VERSION')
+            with socket.socket() as sock:
+                sock.bind(('127.0.0.1', 0))
+                port = sock.getsockname()[1]
+            http = build_opener(ProxyHandler({}))
+            cmd_a = [sys.executable, '-X', 'utf8', str(copy_a / 'app' / 'launch.py'),
+                     '--no-open', '--data-dir', str(data), '--port', str(port)]
+            cmd_b = [sys.executable, '-X', 'utf8', str(copy_b / 'app' / 'launch.py'),
+                     '--no-open', '--data-dir', str(data), '--port', str(port)]
+            try:
+                self.run_launcher(cmd_a, cwd=copy_a, timeout=25)
+                meta_a = json.loads((data / 'server.json').read_text(encoding='ascii'))
+                # Simulate user deleting the old portable folder while its background server stays alive.
+                shutil.rmtree(copy_a)
+                out_b = self.run_launcher(cmd_b, cwd=copy_b, timeout=25)
+                self.assertIn('切换为当前目录版本', out_b.stdout)
+                meta_b = json.loads((data / 'server.json').read_text(encoding='ascii'))
+                self.assertNotEqual(meta_a['pid'], meta_b['pid'])
+                self.assertEqual(meta_b['port'], port)
+                with http.open(f'http://127.0.0.1:{port}/api/health', timeout=5) as resp:
+                    health = json.load(resp)
+                self.assertEqual(Path(health['install_dir']).resolve(), copy_b.resolve())
+                with http.open(f'http://127.0.0.1:{port}/style.css', timeout=5) as resp:
+                    self.assertEqual(resp.status, 200)
+                    self.assertIn(b':root', resp.read())
+                with http.open(f'http://127.0.0.1:{port}/api/state', timeout=5) as resp:
+                    self.assertEqual(resp.status, 200)
+            finally:
+                if (data / 'server.pid').exists():
+                    self.run_launcher([sys.executable, '-X', 'utf8', str(copy_b / 'app' / 'launch.py'),
+                                       '--stop', '--data-dir', str(data)], cwd=copy_b, timeout=20)

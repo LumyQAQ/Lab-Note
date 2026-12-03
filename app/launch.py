@@ -5,6 +5,7 @@ from contextlib import contextmanager
 import json
 import os
 from pathlib import Path
+import signal
 import subprocess
 import sys
 import tempfile
@@ -134,19 +135,55 @@ def start(data,port):
             raise
 
 
+def same_install(info):
+    running_dir = info.get('install_dir')
+    if not running_dir:
+        return False
+    try:
+        resolved = Path(running_dir).resolve()
+    except OSError:
+        return False
+    return resolved == ROOT.parent.resolve() and (resolved / 'app' / 'static' / 'style.css').is_file()
+
+
+def _terminate_pid(pid):
+    if os.name == 'nt':
+        subprocess.run(['taskkill', '/PID', str(pid), '/T', '/F'],
+                       stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, check=False)
+    else:
+        try:
+            os.kill(pid, signal.SIGTERM)
+        except ProcessLookupError:
+            pass
+
+
 def stop(port,info,data):
-    if not info.get('pid'):
+    pid = info.get('pid')
+    if not isinstance(pid, int) or pid <= 0:
         raise SystemExit('此服务来自较早的版本，请先关闭旧服务。')
     url=endpoint(port)
-    with HTTP.open(url+'/api/state',timeout=10) as response:state=json.load(response)
-    if Path(state['data_dir']).resolve()!=data:raise SystemExit('数据目录已变化，请重新检查状态。')
-    request=Request(url+'/api/stop',data=b'{}',headers={'Content-Type':'application/json','X-Lab-Token':state['token']})
-    with HTTP.open(request,timeout=5) as response:json.load(response)
+    stopped_via_http = False
+    try:
+        with HTTP.open(url+'/api/state',timeout=10) as response:state=json.load(response)
+        if Path(state['data_dir']).resolve()!=data:raise SystemExit('数据目录已变化，请重新检查状态。')
+        request=Request(url+'/api/stop',data=b'{}',headers={'Content-Type':'application/json','X-Lab-Token':state['token']})
+        with HTTP.open(request,timeout=5) as response:json.load(response)
+        stopped_via_http = True
+    except HTTPError as error:
+        error.close()
+        # A running server whose install directory was moved or deleted returns 500 on /api/state.
+        if error.code < 500 or same_install(info):
+            raise
+        _terminate_pid(pid)
     for _ in range(70):
         current=running_server(port,data)
-        if not current or current.get('pid')!=info['pid']:break
+        if not current or current.get('pid')!=pid:break
         time.sleep(.1)
-    else:raise SystemExit('已请求停止，但服务仍在运行。')
+    else:
+        if stopped_via_http:
+            raise SystemExit('已请求停止，但服务仍在运行。')
+        _terminate_pid(pid)
+        raise SystemExit('已请求停止旧目录服务，但进程仍在运行。')
     print('本机工作台已停止。')
 
 
@@ -189,6 +226,11 @@ def main():
             if port:stop(port,info,data)
             else:print('此数据目录没有运行中的工作台。')
             return
+        if port and not same_install(info):
+            old_dir = info.get('install_dir') or '旧版本目录'
+            print(f'检测到其他目录的后台服务（{old_dir}），正在切换为当前目录版本…')
+            stop(port, info, data)
+            port = None
         if port and args.port and port!=args.port:
             raise SystemExit(f'此数据目录已在 {endpoint(port)} 运行。要改用 {args.port}，请先执行 --stop。')
         if not port:port=start(data,args.port)
