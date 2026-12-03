@@ -1,4 +1,5 @@
 """Verify a clean installation using a private temporary directory."""
+import gzip
 import json
 from http.client import HTTPSConnection
 from ipaddress import ip_network
@@ -51,6 +52,7 @@ class PublicNotebookTests(unittest.TestCase):
         self.addCleanup(server.server_close)
         threading.Thread(target=server.serve_forever,daemon=True).start()
         self.addCleanup(server.shutdown)
+        self.server = server
         self.url=f'http://127.0.0.1:{server.server_port}'
         self.http=build_opener(ProxyHandler({}))
         self.boot=self.get('/api/state')
@@ -66,6 +68,41 @@ class PublicNotebookTests(unittest.TestCase):
         page=self.get('/').decode()
         for asset in re.findall(r'(?:src|href)="(/[^"?#]+\.(?:js|css|png|webmanifest)(?:\?v=[a-f0-9]+)?)"',page):
             with self.subTest(asset=asset):self.assertTrue(self.get(asset))
+
+    def test_negotiated_compression_and_single_state_read(self):
+        from contextlib import contextmanager
+        store = self.server.store
+        state = store.mutate('create', {'type':'96孔板','name':'Synthetic plate'}, 0)
+        queries = []
+        connect = store.connect
+        @contextmanager
+        def traced():
+            with connect() as conn:
+                conn.set_trace_callback(queries.append)
+                yield conn
+        route = self.url + '/api/state'
+        with patch.object(store, 'connect', traced), self.http.open(Request(route, headers={'Accept-Encoding':'gzip'})) as response:
+            self.assertEqual(response.headers.get('Content-Encoding'), 'gzip')
+            self.assertIn('Accept-Encoding', response.headers['Vary'])
+            full = json.loads(gzip.decompress(response.read()))
+        self.assertEqual(full['state'], state)
+        self.assertEqual(sum('SELECT body FROM current_state' in q for q in queries), 1, queries)
+        with self.http.open(Request(route, headers={'Accept-Encoding':'gzip;q=0, *;q=1'})) as response:
+            self.assertIsNone(response.headers.get('Content-Encoding'))
+            self.assertEqual(json.load(response), full)
+        slim = self.get('/api/state?include_meta=0')
+        self.assertEqual(set(full) - set(slim), {'types','layouts','lab_schema','word_format'})
+        pulse = self.get('/api/pulse')
+        self.assertEqual(pulse['revision'], 1)
+        self.assertTrue(pulse['history_ready'])
+        for name in ('boot_id','snapshot_marker','backup_marker'):
+            self.assertEqual(pulse[name], slim[name])
+        for n in range(2):
+            store.snapshot()
+        first = self.get('/api/snapshots?paged=1&limit=1')
+        second = self.get('/api/snapshots?paged=1&limit=1&before_id='+str(first['next_before_id']))
+        self.assertEqual(first['items'] + second['items'], self.get('/api/snapshots'))
+        self.assertFalse(second['has_more'])
 
     def test_no_prior_history(self):
         self.assertEqual(self.state['revision'],0)

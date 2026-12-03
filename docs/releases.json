@@ -27,6 +27,26 @@
     }
   },
   {
+    "version": "1.8.2",
+    "date": "2026-12-03",
+    "title": "工作台读写提速与流式分选来源追踪",
+    "highlights": [
+      "后台预热历史索引，读取工作台或保存记录时复用内存状态。界面定时检查轻量状态，有变化时才加载新内容。",
+      "实验记录引用和来源信息会合并重复证据，旧快照仍可读取和导出。编辑时保留未保存的草稿。",
+      "流式记录区分分析与分选，可按来源分开登记或记录合并分选。回收样本可登记实际回铺的容器与孔位，并从来源记录追踪去向。"
+    ],
+    "mac": {
+      "tag": "v1.8.2",
+      "release_url": "https://github.com/LumyQAQ/Lab-Note/releases/tag/v1.8.2",
+      "download_url": "downloads/lab-note-v1.8.2.zip"
+    },
+    "win": {
+      "tag": "v1.8.2-preview.1",
+      "release_url": "https://github.com/LumyQAQ/Lab-Note/releases/tag/v1.8.2-preview.1",
+      "download_url": "https://github.com/LumyQAQ/Lab-Note/releases/download/v1.8.2-preview.1/Lab-Note-1.8.2-preview.1-Windows-x64.zip"
+    }
+  },
+  {
     "version": "1.8.1",
     "date": "2026-12-03",
     "title": "操作记录全历史检索、按日时间轴与分组导航",

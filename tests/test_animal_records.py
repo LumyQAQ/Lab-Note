@@ -14,6 +14,7 @@ import unittest
 from xml.etree import ElementTree
 from zipfile import ZipFile
 
+from record_evidence import all_cell_sources, reference_rows
 from lab_exports import record_html
 from lab_records import apply_lab_record, load_schema
 from platform_config import TZ
@@ -133,7 +134,7 @@ class AnimalRecordTests(unittest.TestCase):
                     table = 'lanes' if stage == 'blot' else 'samples'
                     saved = self.save({**form, 'type': kind, 'variant': stage, 'tables': {table: [sample]}})
                     self.assertEqual(saved['tables'][table][0]['source'], sample['source'])
-                    self.assertEqual(saved['all_cell_sources'], [])
+                    self.assertEqual(all_cell_sources(saved), [])
                     self.assertEqual(saved['cell_sources'], [])
         for col in ('source', 'destination'):
             self.reject({**form, 'type': 'infection', 'variant': 'lentiviral',
@@ -160,8 +161,8 @@ class AnimalRecordTests(unittest.TestCase):
         form['tables']['samples'].append(assay_form(second)['tables']['samples'][0])
         form['tables']['samples'].append({'sample': '培养样本', 'source': 'C-demo|A1|'})
         child = self.save(form)
-        self.assertEqual(len(child['all_cell_sources']), 1)
-        self.assertEqual(child['all_cell_sources'][0]['well'], 'A1')
+        self.assertEqual(len(all_cell_sources(child)), 1)
+        self.assertEqual(all_cell_sources(child)[0]['well'], 'A1')
         self.assertEqual(len(child['animal_source_labels']), 2)
         for study in (first, second):
             self.assertIn(study['title'], child['animal_source_labels'][f"ANIMAL|{study['id']}|fixed-row"])
@@ -182,7 +183,10 @@ class AnimalRecordTests(unittest.TestCase):
         form = assay_form(study)
         key = form['tables']['samples'][0]['source']
         derived = self.save(form)
-        self.assertEqual(derived['record_refs'][0]['snapshot']['tables'], study['tables'])
+        capture = derived['record_refs'][0]['snapshot']
+        self.assertNotIn('tables', capture)
+        self.assertEqual([r['row_id'] for r in reference_rows(capture, 'specimens')],
+                         [r['row_id'] for r in study['tables']['specimens']])
         label = derived['animal_source_labels'][key]
         for part in ('M-01', 'S-01', '甲组', '材料甲', study['title'], study['id'], 'v1'):
             self.assertIn(part, label)

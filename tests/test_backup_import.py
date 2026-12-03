@@ -56,6 +56,22 @@ class BackupImportTests(unittest.TestCase):
         self.assertTrue(self.target.resolve_backup_file(result['recovery_backup']).is_file())
         with self.assertRaises(ValueError): manager.commit(preview['import_id'], 0, True)
 
+    def test_legacy_editor_defaults_do_not_release_import_lock(self):
+        from store import encode
+        state = self.source.mutate('create', {'type':'6孔板', 'name':'Legacy plate'}, 0)
+        plate = state['containers'][0]
+        del plate['well_defaults'], plate['medium_defaults']
+        with self.source.connect() as conn:
+            conn.execute('UPDATE current_state SET body=? WHERE id=1', (encode(state),))
+        manager = self.manager()
+        preview = manager.preview(bundle(self.source))
+        with patch.object(self.target._history_condition, 'wait',
+                          side_effect=AssertionError('must not release lock before journal removal')):
+            result = manager.commit(preview['import_id'], 0, True)
+        self.assertTrue(result['imported'])
+        self.assertEqual(self.target.state()['containers'][0]['well_defaults'], {})
+        self.target.stop_history_warmup()
+
     def test_stale_and_unconfirmed_do_not_replace(self):
         manager = self.manager()
         preview = manager.preview(bundle(self.source))

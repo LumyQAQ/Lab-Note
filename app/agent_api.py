@@ -2,6 +2,7 @@
 import json
 import os
 from pathlib import Path
+from tempfile import NamedTemporaryFile
 import re
 import sys
 import tempfile
@@ -378,7 +379,7 @@ def _lot_summary(state, lot, *, risks, m80_alerts, group_rem, storage, include_c
 
 
 def v1_health(store):
-    state = store.state()
+    state = store.state(wait=False)
     today_iso = current_time().date().isoformat()
     storage = ensure_cryo_storage(state)
     active = [c for c in state.get('containers', []) if c.get('status') == 'active']
@@ -407,7 +408,7 @@ def v1_health(store):
 
 
 def v1_today(store):
-    state = store.state()
+    state = store.state(wait=False)
     today_iso = current_time().date().isoformat()
     active = [c for c in state.get('containers', []) if c.get('status') == 'active']
     pending, checked, layout_only = [], [], []
@@ -419,7 +420,7 @@ def v1_today(store):
             checked.append(summary)
         else:
             pending.append(summary)
-    activities = store.activities(day=today_iso)[:20]
+    activities = store.activities(day=today_iso, max_revision=state['revision'], state=state, limit=20, wait=False)
     open_records = [
         {'id': r['id'], 'title': r.get('title', ''), 'type': r.get('type', ''), 'variant': r.get('variant', ''),
          'status': r.get('status', ''), 'record_date': r.get('record_date', '')}
@@ -454,7 +455,7 @@ def v1_today(store):
 
 
 def v1_containers(store, *, status='active', query='', limit=50):
-    state = store.state()
+    state = store.state(wait=False)
     today_iso = current_time().date().isoformat()
     q = (query or '').strip().casefold()
     limit = max(1, min(int(limit or 50), 200))
@@ -478,7 +479,7 @@ def v1_containers(store, *, status='active', query='', limit=50):
 
 
 def v1_cryo_summary(store):
-    state = store.state()
+    state = store.state(wait=False)
     today_iso = current_time().date().isoformat()
     storage = ensure_cryo_storage(state)
     risks = contamination_risk_map(state)
@@ -541,7 +542,7 @@ def v1_cryo_summary(store):
 
 def v1_cryo_search(store, *, query='', category='', cell='', treatment='', resistance='',
                    low_stock=False, m80_alert=False, risk_only=False, include_empty=False, limit=50):
-    state = store.state()
+    state = store.state(wait=False)
     today_iso = current_time().date().isoformat()
     storage = ensure_cryo_storage(state)
     risks = contamination_risk_map(state)
@@ -602,7 +603,7 @@ def v1_cryo_search(store, *, query='', category='', cell='', treatment='', resis
 
 
 def v1_records(store, *, record_type='', status='', query='', limit=20):
-    state = store.state()
+    state = store.state(wait=False)
     q = (query or '').strip().casefold()
     limit = max(1, min(int(limit or 20), 100))
     items = []
@@ -637,10 +638,10 @@ def v1_record_detail(store, record_id):
     return {'record': rec, 'templates': word_templates.list_templates(store.directory)}
 
 
-def _resolve_revision(store, payload):
+def _resolve_revision(store, payload, *, state=None):
     rev = payload.get('revision')
     if rev is None:
-        return store.state()['revision']
+        return store.revision() if state is None else state['revision']
     if type(rev) is not int:
         raise ValueError('revision 须为整数')
     return rev
@@ -651,16 +652,17 @@ def v1_action_culture_check(store, payload):
     if not cid:
         raise ValueError('请提供 container_id')
     mode = (payload.get('mode') or 'check').strip().lower()
-    rev = _resolve_revision(store, payload)
-    state = store.state()
+    prepared = store.prepare_command()
+    state = prepared.state
+    rev = _resolve_revision(store, payload, state=state)
     c = next((x for x in state['containers'] if x['id'] == cid), None)
     if not c or c.get('status') != 'active':
         raise ValueError('未找到在培养的目标容器')
 
     if mode in ('check', 'no_operation', 'experiment'):
         reason = 'experiment' if mode == 'experiment' else (payload.get('reason') or 'no_operation')
-        after = store.mutate('check', {'id': cid, 'reason': reason}, rev)
-        return {'ok': True, 'action': 'check', 'container_id': cid, 'revision': after['revision'], 'undo': store.undo_info()}
+        after = store.mutate('check', {'id': cid, 'reason': reason}, rev, prepared=prepared)
+        return {'ok': True, 'action': 'check', 'container_id': cid, 'revision': after['revision'], 'undo': store.undo_info(wait=False)}
 
     active_wells = [k for k, w in (c.get('wells') or {}).items() if member_active(w)]
     wells = payload.get('wells') or active_wells
@@ -697,8 +699,8 @@ def v1_action_culture_check(store, payload):
     else:
         raise ValueError('mode 须为 check、topup、medium_full 或 medium_half')
 
-    after = store.mutate('activity', act_payload, rev)
-    return {'ok': True, 'action': mode, 'container_id': cid, 'wells': wells, 'revision': after['revision'], 'undo': store.undo_info()}
+    after = store.mutate('activity', act_payload, rev, prepared=prepared)
+    return {'ok': True, 'action': mode, 'container_id': cid, 'wells': wells, 'revision': after['revision'], 'undo': store.undo_info(wait=False)}
 
 
 def v1_action_cryo_store(store, payload):
@@ -718,16 +720,17 @@ def v1_action_cryo_store(store, payload):
         'resistance_tags': lot.get('resistance_tags', []),
         'location': lot.get('location', ''),
         'revision': after['revision'],
-        'undo': store.undo_info(),
+        'undo': store.undo_info(wait=False),
     }
 
 
 def v1_action_cryo_withdraw(store, payload):
-    rev = _resolve_revision(store, payload)
     lot_id = payload.get('lot_id')
     if not lot_id:
         raise ValueError('请提供 lot_id')
-    state = store.state()
+    prepared = store.prepare_command()
+    state = prepared.state
+    rev = _resolve_revision(store, payload, state=state)
     lot = next((b for b in state.get('frozen_batches', []) if b['id'] == lot_id), None)
     if not lot:
         raise ValueError('未找到指定的冻存批次')
@@ -743,7 +746,7 @@ def v1_action_cryo_withdraw(store, payload):
     if not clean.get('at'):
         clean['at'] = current_time().replace(tzinfo=None).isoformat(timespec='minutes')
     clean.setdefault('mode', 'take')
-    after = store.mutate('cryo_withdraw_vials', clean, rev)
+    after = store.mutate('cryo_withdraw_vials', clean, rev, prepared=prepared)
     w = after['frozen_withdrawals'][-1]
     return {
         'ok': True,
@@ -753,7 +756,7 @@ def v1_action_cryo_withdraw(store, payload):
         'vials': w['vials'],
         'contamination_warning': risk if risk['level'] != 'none' else None,
         'revision': after['revision'],
-        'undo': store.undo_info(),
+        'undo': store.undo_info(wait=False),
     }
 
 
@@ -775,7 +778,7 @@ def v1_action_record_save(store, payload):
         'status': saved.get('status', ''),
         'version': saved.get('version', 1),
         'revision': after['revision'],
-        'undo': store.undo_info(),
+        'undo': store.undo_info(wait=False),
     }
 
 
@@ -783,7 +786,10 @@ def v1_action_record_export_word(store, payload):
     rec_id = payload.get('record_id')
     if not rec_id:
         raise ValueError('请提供 record_id')
-    rec = store.get_lab_record(rec_id)
+    prepared = store.prepare_command()
+    rec = store.get_lab_record(rec_id, state=prepared.state)
+    record_edition = payload.get('record_edition', True)
+    rev = _resolve_revision(store, payload, state=prepared.state) if record_edition else None
     tpl = word_templates.resolve_active_template(store.directory, payload.get('template_id'))
     blob = make_word(rec, load_schema(), payload.get('format'), template=tpl)
     ed = edition_meta(rec, blob)
@@ -792,9 +798,16 @@ def v1_action_record_export_word(store, payload):
     safe_title = re.sub(r'[\\/:*?"<>|\s]+', '_', (rec.get('title') or rec['id']).strip()).strip('_')[:60] or rec['id']
     stamp = current_time().strftime('%Y%m%d-%H%M%S')
     out_file = exports_dir / f'{rec["id"]}_{safe_title}_{stamp}.docx'
-    out_file.write_bytes(blob)
-    if payload.get('record_edition', True):
-        store.mutate('word_issue', {'edition': ed}, _resolve_revision(store, payload))
+    with NamedTemporaryFile(dir=exports_dir, delete=False) as staging:
+        staged_path = Path(staging.name)
+        try:
+            staging.write(blob)
+            staging.close()
+            if record_edition:
+                store.mutate('word_issue', {'edition': ed}, rev, prepared=prepared)
+            staged_path.replace(out_file)
+        finally:
+            staged_path.unlink(missing_ok=True)
     return {
         'ok': True,
         'record_id': rec['id'],
@@ -807,7 +820,10 @@ def v1_action_record_export_word(store, payload):
 
 
 def v1_action_undo(store, payload):
-    info = store.undo_info()
+    from store import HistoryPreparing
+    if not store.pulse(desktop=False)['history_ready']:
+        raise HistoryPreparing()
+    info = store.undo_info(wait=False)
     if not info or not info.get('event_id'):
         raise ValueError('当前没有可撤销的操作')
     rev = _resolve_revision(store, payload)

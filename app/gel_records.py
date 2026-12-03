@@ -187,6 +187,7 @@ def extraction_animal_origins(tables, refs):
     """Freeze a verified study/specimen/roster join before trimming nested reference snapshots."""
     from collections import defaultdict
     from animal_records import _identifier
+    from record_evidence import reference_rows
     requested = {r['row_id']:r['source'] for r in tables.get('samples', [])
                  if r.get('row_id') and str(r.get('source', '')).startswith('ANIMAL|')}
     if not requested:
@@ -196,12 +197,11 @@ def extraction_animal_origins(tables, refs):
         study = ref.get('snapshot', {})
         if (study.get('type'),study.get('variant')) != ('animal','study'):
             continue
-        study_tables = study.get('tables', {})
         roster = defaultdict(list)
-        for animal in study_tables.get('animals', []):
+        for animal in reference_rows(study, 'animals'):
             if animal.get('animal_id'):
                 roster[_identifier(animal['animal_id'])].append(animal)
-        for specimen in study_tables.get('specimens', []):
+        for specimen in reference_rows(study, 'specimens'):
             if not specimen.get('row_id'):
                 continue
             name = f"ANIMAL|{ref['id']}|{specimen['row_id']}"
@@ -220,6 +220,13 @@ def retain_extraction_origins(ref, current):
     """Recover pre-feature captures only from the same extraction version and the same sample rows."""
     snap = ref['snapshot']
     if (snap.get('type'), snap.get('variant')) != ('pcr','extraction') or 'gel_animal_origins' in snap:
+        return
+    if snap.get('capture_schema') == 2:
+        from record_evidence import reference_rows
+        if current['version'] == ref['version']:
+            origins = extraction_animal_origins({'samples':reference_rows(snap, 'samples')}, current.get('record_refs', []))
+            if origins:
+                snap['gel_animal_origins'] = origins
         return
     nested = snap.get('record_refs')
     if nested is None and current['version'] == ref['version'] and current.get('tables') == snap.get('tables'):
@@ -245,7 +252,8 @@ def _source_label(lane, old, upstream, kind, room, state, today):
                     if kind == 'western' else {('pcr','extraction','samples'),('animal','study','animals'),('animal','study','specimens')})
         if not ref or ref['version'] != link['version'] or (ref['type'],ref['variant'], table) not in eligible:
             raise ValueError('泳道上游必须选择已关联的相应提取、定量或动物记录版本')
-        entry = next((r for r in ref['snapshot'].get('tables', {}).get(table, []) if r.get('row_id') == row_id), None)
+        from record_evidence import reference_rows
+        entry = next((r for r in reference_rows(ref['snapshot'], table) if r.get('row_id') == row_id), None)
         key = {'animals':'animal_id','specimens':'sample_id','samples':'sample'}[table]
         if not entry or not entry.get(key):
             raise ValueError('已关联版本中找不到此泳道使用的样本行')
@@ -255,7 +263,7 @@ def _source_label(lane, old, upstream, kind, room, state, today):
         if ref['type'] == 'animal' and has_identity:
             from animal_records import _identifier
             from animal_room_model_view import roster_id
-            roster = ref['snapshot']['tables'].get('animals', [])
+            roster = reference_rows(ref['snapshot'], 'animals')
             animal = entry if table == 'animals' else next((a for a in roster
                 if _identifier(a.get('animal_id')) == _identifier(entry.get('animal_id'))), None)
             if not animal:

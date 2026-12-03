@@ -254,8 +254,9 @@ def _stage_replate(state, payload, validate_well, now):
                 if any(group.get('collection_id') == collection_id and key != group_key
                        for key, (group, _) in collection_groups.items()):
                     raise ValueError('不同来源组不能共用同一收集关联编号')
+                from record_evidence import direct_source_groups
                 for lab in state.get('lab_records', []):
-                    for captured in lab.get('source_groups', []):
+                    for captured in direct_source_groups(lab):
                         if captured.get('collection_id') == collection_id and {
                             (source['container_id'], source['well']) for source in captured['sources']} != positions:
                             raise ValueError('收集来源与已保存实验样本的关联不一致')

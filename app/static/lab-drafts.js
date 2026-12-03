@@ -99,12 +99,18 @@
     }));
   }
   function snapshot(editor, session) {
-    const record = editor.record, selected = record.cell_sources.map(ref => editor.choices.get(labSourceKey(ref)) || ref);
+    const record = editor.record, captured = new Set((editor.original.cell_sources||[]).map(labSourceKey));
+    const retained = ['id','type','variant','title','record_date','status','version','updated_at',
+                      'cell_sources','source_groups','source_evidence','record_refs','colony_pcr','plate_context',
+                      'additional_plate_contexts','merged_record_ids','well_observations'];
+    const original = Object.fromEntries(retained.filter(key=>Object.hasOwn(editor.original,key)).map(key=>[key,editor.original[key]]));
+    const selected = record.cell_sources.filter(ref=>ref.snapshot_id&&!captured.has(labSourceKey(ref)))
+      .map(ref => editor.choices.get(labSourceKey(ref)) || ref);
     return {
       schema:1, draft_uuid:session.id, record_id:record.id || null, type:record.type, variant:record.variant, title:record.title || '',
       base_version:editor.original.version ?? null, base_revision:editor.baseRevision ?? editor.revision,
-      revision:editor.revision, updated_at:new Date().toISOString(), original:editor.original, baseline:editor.baseline,
-      baseEditable:editor.baseEditable, draft:{record, fixedStage:!!editor.fixedStage, refreshSources:!!editor.refreshSources, refreshRefs:!!editor.refreshRefs,
+      revision:editor.revision, updated_at:new Date().toISOString(), original, baseline:editor.baseline,
+      draft:{record, fixedStage:!!editor.fixedStage, refreshSources:!!editor.refreshSources, refreshRefs:!!editor.refreshRefs,
         ...(record.gel_workbench?{gel_editor:window.GelWorkbench?.draftState(editor)}:{}), selectedSources:selected, unitOverrides:[...editor.unitOverrides], variants:ordinaryVariantCache(editor.variants)}
     };
   }
@@ -288,34 +294,38 @@
     const key = slotKey(entry.record_id, entry.draft_uuid);
     checkToken(window.localStorage, key, entry.token);
     if (entry.submitting) throw Error(unknownMessage);
+    const latest = entry.record_id && labRecords().find(r => r.id === entry.record_id);
+    const [baseRecord,baseRefreshSources,baseRefreshRefs] = JSON.parse(entry.baseline);
+    const original = {...baseRecord, ...entry.original};
     if (editor) {
       if (editor !== current() || !eligible(editor) || editor.saving) return;
       labCollectEditor();
       if (labDraftFingerprint() !== editor.baseline) throw Error('请先保留或放弃当前表单的修改，再恢复另一份草稿。');
     } else {
       if (current() || frozen || busy) return;
-      const latest = entry.record_id && labRecords().find(r => r.id === entry.record_id);
       if (latest && !ordinary(latest)) throw Error('这条记录已转入专用表单，不能恢复为普通实验。');
-      if (!labBeginEditor(latest || entry.original)) return;
+      if (!labBeginEditor(latest || original)) return;
       editor = current();
       dialog().close();
     }
     detach(editor);
     const session = newSession(editor);
     Object.assign(session, {id:entry.draft_uuid, key, token:entry.token, savedAt:entry.updated_at});
-    editor.original = labClone(entry.original);
-    editor.baseline = entry.baseline;
-    editor.baseEditable = labClone(entry.baseEditable ?? JSON.parse(entry.baseline)[0]);
+    const sameVersion = latest && latest.version === entry.base_version && latest.updated_at === entry.original.updated_at;
+    editor.original = sameVersion ? latest : original;
+    editor.baseline = JSON.stringify([labEditableRecord(baseRecord),baseRefreshSources,baseRefreshRefs]);
     editor.baseRevision = entry.base_revision;
     editor.revision = entry.revision ?? entry.base_revision;
-    editor.record = labClone(entry.draft.record);
+    editor.record = labEditableRecord(entry.draft.record,false,editor.original);
     window.GelWorkbench?.restoreDraftState(editor,entry.draft.gel_editor);
     editor.fixedStage = !!entry.draft.fixedStage;
     editor.refreshSources = !!entry.draft.refreshSources;
     editor.refreshRefs = !!entry.draft.refreshRefs;
     editor.unitOverrides = new Set(entry.draft.unitOverrides);
     editor.variants = labClone(ordinaryVariantCache(entry.draft.variants));
-    for (const ref of entry.draft.selectedSources || []) editor.choices.set(labSourceKey(ref), labClone(ref));
+    const originalSources = labDirectSources(editor.original);
+    for (const ref of [...originalSources,...(entry.draft.selectedSources||[])])
+      editor.choices.set(labSourceKey(ref), ref);
     dirty = true;
     labDrawEditor();
     render(editor);

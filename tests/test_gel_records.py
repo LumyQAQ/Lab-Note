@@ -407,7 +407,8 @@ class GelRecordsTests(unittest.TestCase):
         ext=self.save(stage=('pcr','extraction'),record_refs=[study['id']],tables={'samples':[{
             'sample':'手写别名','row_id':'e','source':'ANIMAL|'+study['id']+'|sp'}]})
         ext.pop('gel_animal_origins',None)
-        broken=ext['record_refs'][0]['snapshot']['tables']['specimens']
+        from record_evidence import reference_rows
+        broken=reference_rows(ext['record_refs'][0]['snapshot'], 'specimens')
         broken.append(dict(broken[0],animal_id='B'))
         layout=board(slot(1,sample='A',animal_source={'key':study['id']+'|a'},
                           upstream={'record_id':ext['id'],'version':1,'table':'samples','row_id':'e'}))

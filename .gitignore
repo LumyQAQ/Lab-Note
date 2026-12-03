@@ -315,3 +315,13 @@
 !/docs/downloads/lab-note-v1.8.0.zip.sig
 !/docs/downloads/lab-note-v1.8.1.zip
 !/docs/downloads/lab-note-v1.8.1.zip.sig
+
+!/docs/downloads/lab-note-v1.8.2.zip
+!/docs/downloads/lab-note-v1.8.2.zip.sig
+!/app/flow_sort_destinations.py
+!/app/record_evidence.py
+!/tests/test_flow_sort_destinations.py
+!/tests/test_flow_sorting_browser.cjs
+!/tests/test_record_evidence.py
+!/tests/test_frontend_performance.cjs
+!/scripts/benchmark_performance.py

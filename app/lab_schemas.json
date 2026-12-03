@@ -546,7 +546,7 @@
       ],
       "variants": {
         "assay": {
-          "label": "流式实验",
+          "label": "流式分析",
           "fields": [
             {
               "key": "objective",
@@ -748,6 +748,191 @@
                 {
                   "key": "analysis_file",
                   "label": "分析文件",
+                  "type": "text"
+                },
+                {
+                  "key": "notes",
+                  "label": "备注",
+                  "type": "text"
+                }
+              ]
+            }
+          ],
+          "plate_today_kind": "flow/assay"
+        },
+        "sorting": {
+          "plate_today_kind": "flow/sorting",
+          "label": "流式分选",
+          "fields": [
+            {
+              "key": "objective",
+              "label": "分选目的",
+              "type": "textarea"
+            },
+            {
+              "key": "instrument",
+              "label": "分选仪 / 编号",
+              "type": "text"
+            },
+            {
+              "key": "operator",
+              "label": "操作者",
+              "type": "text"
+            },
+            {
+              "key": "acquired_at",
+              "label": "上机时间",
+              "type": "datetime"
+            },
+            {
+              "key": "software",
+              "label": "采集 / 分析软件版本",
+              "type": "text"
+            },
+            {
+              "key": "staining_protocol",
+              "label": "标记方式 / 染色面板",
+              "type": "text"
+            },
+            {
+              "key": "gating",
+              "label": "门控策略与对照",
+              "type": "textarea"
+            },
+            {
+              "key": "collection_medium",
+              "label": "收集液",
+              "type": "text"
+            },
+            {
+              "key": "result_notes",
+              "label": "分选后处理与复检说明",
+              "type": "textarea"
+            }
+          ],
+          "tables": [
+            {
+              "key": "samples",
+              "label": "流式分选样品与收集结果",
+              "columns": [
+                {
+                  "key": "sample",
+                  "label": "输入样品 / 管号",
+                  "type": "text",
+                  "required": true
+                },
+                {
+                  "key": "source",
+                  "label": "样本来源",
+                  "type": "source",
+                  "accepts_animal_specimens": true
+                },
+                {
+                  "key": "group",
+                  "label": "实验组 / 对照",
+                  "type": "text"
+                },
+                {
+                  "key": "population",
+                  "label": "目标分选门",
+                  "type": "text"
+                },
+                {
+                  "key": "gate_events",
+                  "label": "门内事件数",
+                  "type": "number",
+                  "min": 0,
+                  "integer": true
+                },
+                {
+                  "key": "parent_events",
+                  "label": "父门事件数",
+                  "type": "number",
+                  "min": 0,
+                  "integer": true
+                },
+                {
+                  "key": "gate_percent",
+                  "label": "目标门占比（%）",
+                  "type": "number",
+                  "min": 0,
+                  "max": 100
+                },
+                {
+                  "key": "collection",
+                  "label": "收集管 / 孔位",
+                  "type": "text"
+                },
+                {
+                  "key": "sorted_count",
+                  "label": "回收活细胞数（按原记录，可填约数）",
+                  "type": "text"
+                },
+                {
+                  "key": "purity",
+                  "label": "分选后实测纯度（%）",
+                  "type": "number",
+                  "min": 0,
+                  "max": 100
+                },
+                {
+                  "key": "viability",
+                  "label": "分选后实测活率（%）",
+                  "type": "number",
+                  "min": 0,
+                  "max": 100
+                },
+                {
+                  "key": "file",
+                  "label": "FCS 文件（每行一个）",
+                  "type": "textarea",
+                  "placeholder": "同一管中断后继续采集时，将多个文件名分别填在此处"
+                },
+                {
+                  "key": "notes",
+                  "label": "去向 / 备注",
+                  "type": "text"
+                }
+              ]
+            },
+            {
+              "key": "panel",
+              "label": "抗体 / 染料面板",
+              "columns": [
+                {
+                  "key": "target",
+                  "label": "靶标 / 染料",
+                  "type": "text",
+                  "required": true
+                },
+                {
+                  "key": "fluor",
+                  "label": "荧光素 / 通道",
+                  "type": "text"
+                },
+                {
+                  "key": "clone",
+                  "label": "克隆号",
+                  "type": "text"
+                },
+                {
+                  "key": "supplier",
+                  "label": "厂家",
+                  "type": "text"
+                },
+                {
+                  "key": "catalog",
+                  "label": "货号",
+                  "type": "text"
+                },
+                {
+                  "key": "lot",
+                  "label": "批号",
+                  "type": "text"
+                },
+                {
+                  "key": "dilution",
+                  "label": "稀释倍数 / 使用量",
                   "type": "text"
                 },
                 {

@@ -239,12 +239,14 @@ let boot, state, view = 'home', currentId = null, selected = new Set(), statusFi
 let experimentFilter='';
 let backupImportInProgress = false;
 let automationSaving = false;
-let snapshots = [], historyDate = '';
+let snapshots = [], historyDate = '', snapshotsBefore = null;
+let snapshotsMarker = null, eventsRevision = null;
+let syncSequence = 0, syncPending = false;
 let plateInteraction={id:null,mode:'select'};
 const fieldSpecs = [
   ['cell','细胞名称','text','如：PBMC、Jurkat'], ['kind','细胞类型','select',['细胞系','原代细胞']],
   ['batch','批次 / 供者编号','text','用编号区分不同批次'], ['day0','Day 0 日期','date',''],
-  ['anchor','Day 0 依据','select',['传代','复苏','激活扩增']], ['treatment','特殊处理','textarea','如实记录已完成的处理'],
+  ['anchor','Day 0 依据','select',['传代','复苏','激活扩增','分选回铺']], ['treatment','特殊处理','textarea','如实记录已完成的处理'],
   ['concentration','浓度 / 剂量','text','填写数值和单位'], ['treated_at','处理时间（北京时间）','datetime-local',''],
   ['notes','观察 / 备注','textarea','状态、换液、计划等'], ['experiment','关联实验编号','text','如：EXP-20261115-01']
 ];
@@ -324,6 +326,7 @@ async function api(path, body) {
   const result = path === '/api/command' ? await submitCommand(body) : await requestJson(path, body);
   if(path==='/api/command'&&boot){
     if(result.state)boot.state=result.state;
+    if ('history_ready' in result) boot.history_ready=result.history_ready;
     if(Object.prototype.hasOwnProperty.call(result,'undo'))boot.undo=result.undo;
     if(result.workday)boot.workday=result.workday;
     if(result.medium_recipes)boot.medium_recipes=result.medium_recipes;
@@ -331,10 +334,28 @@ async function api(path, body) {
   }
   return result;
 }
+async function readListPage(path, filters = {}, beforeId = null) {
+  const params = Object.entries({paged:1, ...filters});
+  if (beforeId != null) params.push(['before_id', beforeId]);
+  const query = params.map(([key,value]) => `${encodeURIComponent(key)}=${encodeURIComponent(value)}`).join('&');
+  const result = await api(`${path}?${query}`);
+  return Array.isArray(result) ? {items:result, next_before_id:null} : result;
+}
+async function readBoot(cached, stillNeeded = () => true) {
+  if (!cached?.boot_id) return api('/api/state');
+  const fresh = await api('/api/state?include_meta=0');
+  // The listener may have restarted between the pulse and this response.
+  if (fresh.boot_id !== cached.boot_id) return stillNeeded() ? api('/api/state') : null;
+  const {layouts, types, lab_schema, word_format} = cached;
+  return {...fresh, layouts, types, lab_schema, word_format};
+}
 async function load() {
-  applyBoot(await api('/api/state'));
+  applyBoot(await readBoot(boot));
 }
 function applyBoot(result) {
+  if (boot?.boot_id !== result.boot_id) {
+    snapshots = []; snapshotsBefore = null; eventPage = null; snapshotsMarker = null; eventsRevision = null;
+  }
   boot = result; state = boot.state;
   if (boot.automation) receiveAutomationStatus(boot.automation);
   document.querySelectorAll('[data-host-only]').forEach(item => { item.hidden = !!boot.mobile_client; });
@@ -391,19 +412,17 @@ async function switchView(next) {
   if (automationSaving) { toast('正在保存自动任务设置，请稍候。'); return; }
   if (backupImportInProgress) { toast('正在校验或导入备份，请稍候。'); return; }
   if ((next === 'backup' && boot?.mobile_client) || !canLeave()) return;
-  dirty = false; frozen = null; selected.clear(); experimentFilter='';view = next;
+  dirty = false;
+  await syncView(next, true);
+}
+function enterView(next) {
+  frozen = null; selected.clear(); experimentFilter=''; view = next;
   if(['home','today','work'].includes(next)){statusFilter='active';homeStatus='active';}
   if(next==='labs'){labModuleFilter='all';labStatusFilter='unfinished';labSearch='';}
-  try {
-    await load();
-    if(view==='today'){const c=displayContainers().find(c=>c.id===currentId);if(groupType(c?.type))selected=new Set(groupDefaultSelection(c));}
-    if (view === 'history') snapshots = await api('/api/snapshots');
-    if (view === 'events') acceptEventPage(await readEventPage());
-    render();
-    if (next === 'backup' && view === next) loadStorageStats();
-  } catch (error) { toast(error.message, true); }
+  if(next==='today'){const c=displayContainers().find(c=>c.id===currentId);if(groupType(c?.type))selected=new Set(groupDefaultSelection(c));}
 }
 function render() {
+  window.LabRecovery?.refreshTop();
   document.querySelectorAll('[data-view], [data-mobile-view]').forEach(button => {
     const active = (button.dataset.view || button.dataset.mobileView) === view;
     button.classList.toggle('active', active);
@@ -1025,14 +1044,49 @@ function openArchivedCulture(id,keys){
 function renderHistory() {
   if(frozen){
     $('#content').innerHTML=`<div class="section-head"><div><h2>${esc(frozen.date)} · 培养日记</h2><span class="muted">${shortTime(frozen.at)} 保存 · ${frozen.source==='auto'?'自动任务':'手动保存'}</span></div><div class="actions"><button id="back-history" class="button secondary">← 全部日记</button><a class="button secondary" href="/api/diary.html?snapshot=${frozen.id}">导出日记</a><a class="button secondary" href="/api/export.csv?snapshot=${frozen.id}">导出 CSV</a></div></div><div class="history-banner">历史快照 · ${frozen.verified?'当日已核对':'未核对，仅反映保存时已录入的状态'}。培养天数和处理记录已冻结，不能在此修改；后续撤销请查看操作记录。</div><div id="cultures"></div>`;
-    $('#back-history').onclick=()=>{frozen=null;selected.clear();renderHistory();};renderCultures();const records=frozen.state.lab_records||[];if(records.length){$('#content').insertAdjacentHTML('beforeend',`<section class="panel"><h3>本快照中的实验记录</h3>${records.map(labRecordButton).join('')}</section>`);bindLabRecordLinks($('#content'));}return;
+    $('#back-history').onclick=()=>{++syncSequence;syncPending=false;frozen=null;selected.clear();renderHistory();};renderCultures();const records=frozen.state.lab_records||[];if(records.length){$('#content').insertAdjacentHTML('beforeend',`<section class="panel"><h3>本快照中的实验记录</h3>${records.map(labRecordButton).join('')}</section>`);bindLabRecordLinks($('#content'));}return;
   }
   const list=snapshots.filter(s=>!historyDate||s.date===historyDate);
-  $('#content').innerHTML=`<div class="section-head"><div><h2>历史日记</h2><span class="muted">每个日期可以保留多个版本，旧记录始终可查。</span></div><div class="actions"><input id="history-date" class="history-date" type="date" aria-label="按日期筛选快照" value="${historyDate}"><button id="all-dates" class="button secondary">全部日期</button></div></div><div class="notice">快照保存的是当时已录入的状态。没有快照的日期不会被推断为“无变化”；未核对记录请结合原始实验记录使用。</div>${list.length?`<div class="table-wrap"><table><thead><tr><th>记录日期</th><th>保存时间</th><th>来源</th><th>核对状态</th><th></th></tr></thead><tbody>${list.map(s=>`<tr><td><strong>${s.date}</strong></td><td>${shortTime(s.at).slice(11)}<small>北京时间</small></td><td>${s.source==='auto'?'自动留档':'手动保存'}</td><td><span class="pill ${s.verified?'green is-info':'amber is-pending'}">${s.verified?'已核对':'未核对'}</span></td><td><button class="button secondary" data-snapshot="${s.id}">打开日记 ↗</button></td></tr>`).join('')}</tbody></table></div>`:`<div class="empty-state">${emptyGraphic()}<h2>${snapshots.length?'这一天没有快照':'第一篇日记，等你写下'}</h2><p>在当前培养页保存快照，或完成今日核对。${esc(archiveScheduleLabel())}；自动任务需保持程序运行。</p></div>`}`;
-  $('#history-date').onchange=e=>{historyDate=e.target.value;renderHistory();};$('#all-dates').onclick=()=>{historyDate='';renderHistory();};
-  document.querySelectorAll('[data-snapshot]').forEach(b=>b.onclick=async()=>{try{frozen=await api('/api/snapshots/'+b.dataset.snapshot);currentId=null;selected.clear();statusFilter='all';search='';renderHistory();}catch(error){toast(error.message,true);}});
+  $('#content').innerHTML=`<div class="section-head"><div><h2>历史日记</h2><span class="muted">每个日期可以保留多个版本，旧记录始终可查。</span></div><div class="actions"><input id="history-date" class="history-date" type="date" aria-label="按日期筛选快照" value="${historyDate}"><button id="all-dates" class="button secondary">全部日期</button></div></div><div class="notice">快照保存的是当时已录入的状态。没有快照的日期不会被推断为“无变化”；未核对记录请结合原始实验记录使用。</div>${list.length?`<div class="table-wrap"><table><thead><tr><th>记录日期</th><th>保存时间</th><th>来源</th><th>核对状态</th><th></th></tr></thead><tbody>${list.map(s=>`<tr><td><strong>${s.date}</strong></td><td>${shortTime(s.at).slice(11)}<small>北京时间</small></td><td>${s.source==='auto'?'自动留档':'手动保存'}</td><td><span class="pill ${s.verified?'green is-info':'amber is-pending'}">${s.verified?'已核对':'未核对'}</span></td><td><button class="button secondary" data-snapshot="${s.id}">打开日记 ↗</button></td></tr>`).join('')}</tbody></table></div>`:`<div class="empty-state">${emptyGraphic()}<h2>${historyDate?'这一天没有快照':'第一篇日记，等你写下'}</h2><p>在当前培养页保存快照，或完成今日核对。${esc(archiveScheduleLabel())}；自动任务需保持程序运行。</p></div>`}`;
+  $('#history-date').onchange=e=>updateSnapshotList(e.target.value);$('#all-dates').onclick=()=>updateSnapshotList('');
+  document.querySelectorAll('[data-snapshot]').forEach(b=>b.onclick=()=>openHistorySnapshot(b.dataset.snapshot));
+  if(snapshotsBefore!=null){
+    $('#content').insertAdjacentHTML('beforeend','<div class="actions"><button type="button" class="button secondary" id="history-more">加载更早的快照</button></div>');
+    $('#history-more').onclick=()=>updateSnapshotList(historyDate,true);
+  }
   $('#content').insertAdjacentHTML('beforeend',archivedCulturesMarkup());
   bindArchivedCultureLinks($('#content'));
+}
+async function updateSnapshotList(day, append = false) {
+  const request = ++syncSequence, oldView = view;
+  syncPending = true;
+  try {
+    const page = await readListPage('/api/snapshots', day ? {date:day} : {}, append ? snapshotsBefore : null);
+    if (request !== syncSequence || view !== oldView || frozen) return;
+    historyDate = day;
+    snapshots = append ? [...snapshots, ...page.items] : page.items;
+    snapshotsBefore = page.next_before_id;
+    renderHistory();
+  } catch(error) {
+    if (request === syncSequence) { if ($('#history-date')) $('#history-date').value = historyDate; toast(error.message,true); }
+  } finally {
+    if (request === syncSequence) syncPending = false;
+  }
+}
+async function openHistorySnapshot(id) {
+  if (view !== 'history' || editingOrBusy()) return;
+  const request = ++syncSequence;
+  syncPending = true;
+  try {
+    const snapshot = await api('/api/snapshots/'+encodeURIComponent(id));
+    if (request !== syncSequence || view !== 'history' || editingOrBusy()) return;
+    frozen = snapshot; currentId = null; selected.clear(); statusFilter = 'all'; search = '';
+    renderHistory();
+  } catch (error) {
+    if (request === syncSequence) toast(error.message, true);
+  } finally {
+    if (request === syncSequence) syncPending = false;
+  }
 }
 // Event history is paged by event ID. Filters and disclosure state belong to this view.
 const eventDomains = {all:'全部',culture:'细胞培养',labs:'实验记录',animals:'动物实验',cryo:'冻存库存',system:'系统与撤回'};
@@ -1543,7 +1597,7 @@ function renderBackup() {
       setBusy(value) { backupImportInProgress = value; busy = value; },
       async onImported(result) {
         lastBackupImportResult = result; uncertainCommands.clear();
-        currentId = null; selected.clear(); snapshots = []; eventPage = null; frozen = null;
+        currentId = null; selected.clear(); snapshots = []; snapshotsBefore = null; snapshotsMarker = null; eventsRevision = null; eventPage = null; frozen = null;
         await load();
         if (view === 'backup') { renderBackup(); loadStorageStats(); }
         else render();
@@ -1838,31 +1892,64 @@ function editingOrBusy() {
     || Boolean(document.activeElement?.closest('form'))
     || (view === 'cryo' && typeof cryoFormEditing === 'function' && cryoFormEditing());
 }
-let refreshPending = false;
-async function refreshCurrentView() {
-  if (refreshPending || editingOrBusy() || frozen) return;
-  refreshPending = true;
-  const oldBoot=boot, oldRevision=state?.revision, oldDate=boot?.today, oldView=view, oldId=currentId;
-  const stillCurrent = () => !editingOrBusy() && !frozen && boot===oldBoot
-    && state?.revision===oldRevision && view===oldView && currentId===oldId;
+async function syncView(target, navigating = false) {
+  if (busy || backupImportInProgress || (!navigating && (editingOrBusy() || syncPending || frozen))) return;
+  const request = ++syncSequence;
+  syncPending = true;
+  const oldBoot = boot, oldRevision = state?.revision, oldView = view, oldId = currentId, oldFrozen = frozen;
+  const hadDialog = modalOpen();
+  const currentRequest = () => request === syncSequence && !(navigating ? dirty || busy || backupImportInProgress || (!hadDialog && modalOpen()) : editingOrBusy()) &&
+    boot === oldBoot && state?.revision === oldRevision && view === oldView && currentId === oldId && frozen === oldFrozen;
   try {
-    const result=await api('/api/state');
-    if (!stillCurrent()) return;
-    const nextSnapshots=oldView==='history'?await api('/api/snapshots'):null;
-    const nextEvents=oldView==='events' && oldRevision!==result.state.revision ? await readEventPage() : null;
-    if (!stillCurrent()) return;
-    const backupChanged=oldView==='backup' && oldBoot?.last_backup!==result.last_backup;
-    applyBoot(result);
-    if(nextSnapshots)snapshots=nextSnapshots;
-    if(nextEvents)acceptEventPage(nextEvents);
-    if(oldRevision!==state.revision||oldDate!==boot.today||nextSnapshots||nextEvents||backupChanged||oldView==='home'||oldView==='work')render();
-    if (oldView==='backup' && (backupChanged || oldRevision!==state.revision)) loadStorageStats();
+    const pulse = await api('/api/pulse');
+    if (!currentRequest()) return;
+    let fresh;
+    if (!boot || pulse.boot_id !== boot.boot_id) fresh = await readBoot(null);
+    else if (pulse.revision !== boot.state?.revision || pulse.today !== boot.today || (boot.history_ready === false && pulse.history_ready === true)) fresh = await readBoot(boot, currentRequest);
+    if (!currentRequest()) return;
+
+    const stamp = fresh || pulse;
+    const restarted = stamp.boot_id !== boot?.boot_id;
+    const revision = fresh ? fresh.state.revision : pulse.revision;
+    // Each list remembers what *it* has fetched. Other views may observe its
+    // marker first, and a manual snapshot can also change the backup marker.
+    let list, backup, work;
+    if (target === 'history' && (restarted || snapshotsMarker !== stamp.snapshot_marker)) {
+      list = await readListPage('/api/snapshots', historyDate ? {date:historyDate} : {});
+    } else if (target === 'events' && (restarted || eventsRevision !== revision || eventPage?.query !== eventQuery())) {
+      if (stamp.history_ready === false) { eventPage = null; eventError = '历史记录正在整理，完成后将自动显示。'; }
+      else list = await readEventPage();
+    } else if (target === 'backup' && !fresh && boot.backup_marker !== stamp.backup_marker) {
+      backup = await api('/api/backup-status');
+    } else if (target === 'work' && !fresh && boot.snapshot_marker !== stamp.snapshot_marker) {
+      work = await api('/api/workday');
+    }
+    if (!currentRequest()) return;
+
+    if (fresh) applyBoot(fresh);
+    if (list && target === 'history') { snapshots = list.items; snapshotsBefore = list.next_before_id; snapshotsMarker = stamp.snapshot_marker; }
+    if (list && target === 'events' && acceptEventPage(list)) eventsRevision = revision;
+    if (backup) Object.assign(boot, backup);
+    if (work) { boot.workday = work; boot.snapshot_marker = stamp.snapshot_marker; }
+    if (!$('#connection').hidden) $('#connection').hidden = true;
+    if (navigating) { enterView(target); render(); }
+    else if (fresh) render();
+    else if (list) target === 'history' ? renderHistory() : renderEvents();
+    else if (backup) renderBackup();
+    else if (work) renderWorkday();
+    if (view === 'backup' && (navigating || backup || fresh)) loadStorageStats();
   } catch (error) {
-    if (!stillCurrent()) return;
-    $('#connection').hidden=false;
-    $('#connection').textContent='与工作台的连接已中断。请检查网络和工作台，尚未保存的编辑仍在本页。';
+    if (!currentRequest()) return;
+    if (navigating && target === 'faq' && view !== target && boot) {
+      enterView(target); render();
+    }
+    $('#connection').hidden = false;
+    $('#connection').textContent = error.status === 401
+      ? '设备授权已失效，请在新标签页打开工作台首页重新配对。当前编辑仍在本页。'
+      : '与工作台的连接已中断。请检查网络和工作台，尚未保存的编辑仍在本页。';
   } finally {
-    refreshPending = false;
+    if (request === syncSequence) syncPending = false;
   }
 }
+function refreshCurrentView() { return syncView(view); }
 setInterval(refreshCurrentView, 30000);

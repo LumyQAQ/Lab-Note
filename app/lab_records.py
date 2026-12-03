@@ -9,6 +9,8 @@ import json
 import re
 import uuid
 
+from record_evidence import (RecordEvidence, all_cell_sources, all_source_groups, compact_record_sources,
+                             direct_cell_sources, direct_source_groups, source_containers)
 from animal_records import protect_room_evidence, specimen_source_labels, validate_animal_tables
 from gel_records import (extraction_animal_origins, new_room_dependencies, prepare_workbench,
                          retain_extraction_origins, room_animal_captures)
@@ -84,6 +86,8 @@ def _fields(values, descriptors, required, source_keys, status, now, extra_keys=
                 raise ValueError(f'{label}须为有限数字')
             if 'min' in descriptor and numeric < Decimal(str(descriptor['min'])):
                 raise ValueError(f'{label}不能小于{descriptor["min"]}')
+            if 'max' in descriptor and numeric > Decimal(str(descriptor['max'])):
+                raise ValueError(f'{label}不能大于{descriptor["max"]}')
             if descriptor.get('integer') and numeric != numeric.to_integral_value():
                 raise ValueError(f'{label}须为整数')
             unit_key = descriptor.get('unit_key')
@@ -167,7 +171,7 @@ def _capture_sources(state, inputs, existing, refresh, snapshot_loader, now):
     return sources
 
 
-def _capture_refs(records, record_id, inputs, existing, refresh, now, *, gel_sources=False):
+def _capture_refs(records, record_id, inputs, prior, refresh, now, evidence, revision, *, gel_sources=False):
     ids = [_text(item, '关联记录编号', 200) for item in _list(inputs, '关联记录', 100)]
     if len(set(ids)) != len(ids):
         raise ValueError('关联记录不能重复添加')
@@ -185,32 +189,18 @@ def _capture_refs(records, record_id, inputs, existing, refresh, now, *, gel_sou
             continue
         visited.add(item)
         pending.extend(ref['id'] for ref in by_id.get(item, {}).get('record_refs', []))
-    previous = {item['id']: item for item in existing}
+    previous = {item['id']: item for item in prior.get('record_refs', [])}
     refs = []
     for item in ids:
         upstream = by_id[item]
         retained = item in previous and not refresh
         if retained:
-            refs.append(deepcopy(previous[item]))
+            refs.append(evidence.retain(prior, previous[item]))
         else:
-            refs.append({**{key: upstream[key] for key in ('id', 'title', 'type', 'variant', 'status', 'version')},
-                         'captured_at': now.isoformat(),
-                         'snapshot': deepcopy({key: value for key, value in upstream.items() if key != 'record_refs'})})
+            refs.append(evidence.capture(upstream, now.isoformat(), revision))
         if not retained or gel_sources:
             retain_extraction_origins(refs[-1], upstream)
     return refs
-
-
-def _all_sources(sources, refs):
-    result, seen = [], set()
-    inherited = [source for ref in refs for source in ref['snapshot'].get(
-        'all_cell_sources', ref['snapshot'].get('cell_sources', []))]
-    for source,inherited_flag in [(s,False) for s in sources]+[(s,True) for s in inherited]:
-        item=deepcopy(source)
-        item['table_key']='OBS|'+source['key']+'|'+source['observed_at'] if inherited_flag else source['key']
-        if item['table_key'] not in seen:
-            result.append(item);seen.add(item['table_key'])
-    return result
 
 
 SOURCE_GROUP_FIELDS = {'id', 'name', 'members', 'notes', 'binding_id', 'collection_id'}
@@ -249,12 +239,12 @@ def _capture_source_groups(inputs, existing, all_sources, refresh, now):
                 metadata[key] = _text(item[key], '收集组备注' if key == 'notes' else '收集组关联编号',
                                       5000 if key == 'notes' else 200)
         if prior and not refresh:
-            group = {**deepcopy(prior), **metadata}
+            group = {**prior, **metadata}
         else:
             if any(member not in available for member in members):
                 raise ValueError('收集组成员须选择本记录关联的独立观察版本；刷新时须重新选择全部成员')
             group = {**metadata, 'members': members,
-                     'sources': [deepcopy(available[member]) for member in members],
+                     'sources': [available[member] for member in members],
                      'captured_at': now.isoformat()}
         # A direct source and an inherited OBS key can refer to the same capture.
         observations = [(source['key'], source['observed_at']) for source in group['sources']]
@@ -263,19 +253,6 @@ def _capture_source_groups(inputs, existing, all_sources, refresh, now):
         seen_observations.update(observations)
         groups.append(group)
     return groups
-
-
-def _all_source_groups(groups, refs):
-    result = [{**deepcopy(group), 'table_key': group['key']} for group in groups]
-    for ref in refs:
-        for group in ref['snapshot'].get('all_source_groups', ref['snapshot'].get('source_groups', [])):
-            # Carry a transitive path when necessary: a captured record can itself
-            # contain two versions of the same original group ID.
-            inherited_key = group.get('table_key', group['key'])
-            suffix = inherited_key if inherited_key.startswith('OBS_GROUP|') else group['id']
-            result.append({**deepcopy(group),
-                           'table_key': f"OBS_GROUP|{ref['id']}|{ref['version']}|{suffix}"})
-    return result
 
 
 def apply_lab_record(state, payload, snapshot_loader, *, saved_at=None, colony_origin=None):
@@ -312,27 +289,33 @@ def apply_lab_record(state, payload, snapshot_loader, *, saved_at=None, colony_o
     record_id = requested_id or module['prefix'] + '-' + uuid.uuid4().hex[:16].upper()
     prior = existing or {}
     has_gel = 'gel_workbench' in prior or 'gel_workbench' in payload
-    previous_sources = prior.get('cell_sources', [])
+    previous_sources = direct_cell_sources(prior)
     source_inputs = payload.get('cell_sources', previous_sources if has_gel else [])
     sources = _capture_sources(state, source_inputs, previous_sources,
                                payload.get('refresh_sources', False), snapshot_loader, now)
     default_refs = [r['id'] for r in prior.get('record_refs', [])] if has_gel else []
-    refs = _capture_refs(records, record_id, payload.get('record_refs', default_refs), prior.get('record_refs', []),
-                         payload.get('refresh_refs', False), now, gel_sources=has_gel)
+    evidence = RecordEvidence(sources)
+    refs = _capture_refs(records, record_id, payload.get('record_refs', default_refs), prior,
+                         payload.get('refresh_refs', False), now, evidence, state['revision'], gel_sources=has_gel)
+    provenance = {'cell_sources': sources, 'source_evidence': evidence.extra, 'record_refs': refs}
     animal_labels = specimen_source_labels(refs)
-    all_sources = _all_sources(sources, refs)
+    all_sources = all_cell_sources(provenance)
     group_inputs = payload.get('source_groups', [
         {key: value for key, value in group.items() if key in SOURCE_GROUP_FIELDS}
         for group in prior.get('source_groups', [])])
-    groups = _capture_source_groups(group_inputs, prior.get('source_groups', []), all_sources,
+    groups = _capture_source_groups(group_inputs, direct_source_groups(prior), all_sources,
                                     payload.get('refresh_sources', False), now)
-    all_groups = _all_source_groups(groups, refs)
+    if 'source_groups' in payload or 'source_groups' in prior or groups:
+        provenance['source_groups'] = evidence.pack_groups(groups)
+    all_groups = all_source_groups(provenance)
     source_keys = {source['table_key']:source['table_key'] for source in all_sources}
     # Legacy logical keys remain accepted only when they resolve unambiguously.
-    for logical in {source['key'] for source in all_sources}:
-        choices=[s for s in all_sources if s['key']==logical]
-        if logical not in source_keys and len({s['observed_at'] for s in choices})==1:
-            source_keys[logical]=choices[0]['table_key']
+    aliases = {}
+    for source in all_sources:
+        logical = source['key']
+        if logical not in source_keys:
+            aliases[logical] = None if logical in aliases else source['table_key']
+    source_keys.update({logical: key for logical, key in aliases.items() if key is not None})
     source_keys.update({group['table_key']: group['table_key'] for group in all_groups})
     required = status not in {'draft', 'planned'}
     data = _fields(payload.get('data', {}), descriptor['fields'], required, source_keys, status, now)
@@ -395,8 +378,7 @@ def apply_lab_record(state, payload, snapshot_loader, *, saved_at=None, colony_o
               'record_date': record_date, 'status': status,
               'experiment': _text(payload.get('experiment', ''), '实验编号'),
               'notes': _text(payload.get('notes', ''), '记录备注'),
-              'data': data, 'tables': tables, 'files': files, 'cell_sources': sources,
-              'all_cell_sources': all_sources, 'record_refs': refs,
+              'data': data, 'tables': tables, 'files': files, **provenance,
               'version': prior.get('version', 0) + 1,
               'created_at': prior.get('created_at', now.isoformat()), 'updated_at': now.isoformat()}
     if gel is not None:
@@ -414,9 +396,15 @@ def apply_lab_record(state, payload, snapshot_loader, *, saved_at=None, colony_o
                 record['gel_animal_origins'] = origins
     if prior.get('plate_context'):
         record['plate_context'] = deepcopy(prior['plate_context'])
-    if 'source_groups' in payload or 'source_groups' in prior or all_groups:
-        record['source_groups'] = groups
-        record['all_source_groups'] = all_groups
+    record['source_containers'] = source_containers(record)
+    if 'sorting_destinations' in payload and payload['sorting_destinations'] != prior.get('sorting_destinations', []):
+        raise ValueError('请从分选回收样本去向入口登记回铺')
+    if prior.get('sorting_destinations'):
+        sample_ids = {row['row_id'] for row in tables['samples']}
+        if any(item['row_id'] not in sample_ids for item in prior['sorting_destinations']):
+            raise ValueError('已登记回铺去向的样本行须保留，不能删除或换成新的样本行编号')
+        record['sorting_destinations'] = prior['sorting_destinations']
+    compact_record_sources(record)
     replacement = list(records)
     if existing:
         replacement[records.index(existing)] = record

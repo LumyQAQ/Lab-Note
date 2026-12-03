@@ -11,8 +11,9 @@ def record_plate_ids(record):
     ids = {(record.get('plate_context') or {}).get('container_id')}
     if record.get('merged_record_ids'):
         ids.update(x['container_id'] for x in record.get('well_observations',[]) if x.get('binding',{}).get('snapshot'))
-    sources = list(record.get('cell_sources', []))
-    for group in record.get('source_groups', []):
+    from record_evidence import direct_cell_sources, direct_source_groups
+    sources = list(direct_cell_sources(record))
+    for group in direct_source_groups(record):
         members = set(group.get('members', []))
         sources.extend(s for s in group.get('sources', []) if s.get('key') in members
                        and s.get('table_key', s.get('key')) == s.get('key'))

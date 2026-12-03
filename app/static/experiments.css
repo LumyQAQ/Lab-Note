@@ -13,3 +13,27 @@
 #result-paste-dialog{width:min(1050px,96vw);max-height:92vh;overflow:auto}
 .paste-preview{max-height:42vh;overflow:auto}.paste-preview td{white-space:normal;overflow-wrap:anywhere}
 .paste-filters{display:flex;gap:6px}.paste-filters [aria-pressed="true"]{font-weight:bold}
+
+#flow-sort-destination-dialog{width:min(720px,94vw);max-height:90vh;overflow:auto}
+#flow-sort-destination-dialog [hidden]{display:none}
+.flow-sort-destination-list{margin:.5rem 0;padding-inline-start:1.2rem}
+.flow-sort-destination-list li{margin:.4rem 0;overflow-wrap:anywhere}
+.flow-sort-destination-list small{display:block}
+.flow-sort-wells{display:grid;grid-template-columns:repeat(var(--flow-sort-columns,3),minmax(4.5rem,1fr));gap:.35rem;min-width:max-content;padding:3px}
+.flow-sort-well-scroll{overflow:auto;max-height:17rem}
+.flow-sort-wells button{min-height:2.75rem;background:var(--panel);color:var(--ink);border:1px solid var(--line);border-radius:6px;padding:.3rem}
+.flow-sort-wells small{display:block;max-width:7rem;margin:auto;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.flow-sort-wells [aria-pressed=true]{outline:2px solid var(--green);outline-offset:-2px;background:var(--light)}
+
+[data-lab-sorting-group-preview] {
+  margin-block: .6rem;
+  padding-inline-start: 1.4rem;
+}
+[data-lab-sorting-group-preview] li + li { margin-top: .4rem; }
+[data-lab-sorting-group-preview] small {
+  display: block;
+  margin: 0;
+  color: var(--muted);
+  overflow-wrap: anywhere;
+}
+.lab-table-scroll textarea[data-lab-column="file"] { width: 240px; min-height: 3.5rem; }

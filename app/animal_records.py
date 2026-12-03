@@ -41,15 +41,15 @@ def validate_animal_tables(tables, status):
 
 def specimen_source_labels(refs):
     """Index eligible specimens from the selected study versions; never consult live records."""
+    from record_evidence import reference_rows
     labels = {}
     for ref in refs:
         study = ref['snapshot']
         if (study.get('type'), study.get('variant')) != ('animal', 'study'):
             continue
-        tables = study.get('tables', {})
-        animals = {key: row for row in tables.get('animals', []) if (key := _identifier(row.get('animal_id')))}
+        animals = {key: row for row in reference_rows(study, 'animals') if (key := _identifier(row.get('animal_id')))}
         origin = f"{ref['title']}（{ref['id']} · v{ref['version']}）"
-        for row in tables.get('specimens', []):
+        for row in reference_rows(study, 'specimens'):
             row_id, sample_id = row.get('row_id'), row.get('sample_id')
             animal = animals.get(_identifier(row.get('animal_id', '')))
             if not _identifier(row_id) or row_id != row_id.strip() or '|' in row_id:

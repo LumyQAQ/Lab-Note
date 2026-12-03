@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 """Desktop loopback notebook with optional paired HTTPS access."""
+import gzip
 import argparse
 import base64
 import binascii
@@ -29,7 +30,7 @@ from urllib.parse import urlparse, parse_qs, quote
 ROOT = Path(__file__).resolve().parent
 if str(ROOT) not in sys.path:
     sys.path.insert(0,str(ROOT))
-from store import Store, Conflict, current_time, day_number, TYPES, LAYOUTS
+from store import Store, Conflict, HistoryPreparing, current_time, day_number, TYPES, LAYOUTS
 from medium import medium_summary
 from cell_count import count_summary,estimate_total,seeding_summary
 from lab_records import load_schema
@@ -190,6 +191,35 @@ def backend_directory_lock(data_dir):
         stream.close()
 
 
+def accepts_gzip(header):
+    """An explicit gzip quality overrides '*'; malformed qualities do not opt in."""
+    accepted = {}
+    for item in header.lower().split(','):
+        name, *params = [part.strip() for part in item.split(';')]
+        if name not in ('gzip', '*'):
+            continue
+        quality = 1.0
+        for parameter in params:
+            key, _, value = parameter.partition('=')
+            if key.strip() == 'q':
+                try:
+                    quality = float(value)
+                except ValueError:
+                    quality = 0
+        accepted[name] = 0 < quality <= 1
+    return accepted.get('gzip', accepted.get('*', False))
+
+
+def list_page_options(query):
+    paged = query.get('paged') == ['1']
+    limit = min(200, max(1, int(query.get('limit', [100 if paged else 200])[0])))
+    cursor = query.get('before_id', [None])[0]
+    if cursor is not None:
+        cursor = int(cursor)
+        if not 1 <= cursor < (1 << 63):
+            raise ValueError('无效的历史记录位置')
+    return {'limit': limit, 'before_id': cursor, 'paged': paged}
+
 def make_server(data_dir=DEFAULT_DATA, port=8875, *, mobile_port=8876):
     store = Store(data_dir)
     from backup_import import BackupImporter, ImportUnavailableError, MAX_ARCHIVE_BYTES
@@ -214,12 +244,18 @@ def make_server(data_dir=DEFAULT_DATA, port=8875, *, mobile_port=8876):
 
         def send(self, status, body, mime='application/json; charset=utf-8', filename=None, headers=None):
             if not isinstance(body, bytes):
-                body = json.dumps(body, ensure_ascii=False).encode() if mime.startswith('application/json') else body.encode()
+                body = json.dumps(body, ensure_ascii=False, separators=(',', ':')).encode() if mime.startswith('application/json') else body.encode()
             if getattr(self, '_defer_response', False):
                 # Freeze mutable payloads and headers while the caller still
                 # holds its consistency locks; socket I/O happens after release.
                 self._pending_response = (status, body, mime, filename, dict(headers or {}))
                 return
+            if len(body) >= 32768 and mime.startswith(('application/json', 'text/', 'application/javascript')):
+                headers = dict(headers or {})
+                headers['Vary'] = ', '.join(filter(None, (headers.get('Vary'), 'Accept-Encoding')))
+                if accepts_gzip(self.headers.get('Accept-Encoding', '')):
+                    body = gzip.compress(body, compresslevel=1, mtime=0)
+                    headers['Content-Encoding'] = 'gzip'
             self.send_response(status)
             self.send_header('Content-Type', mime)
             self.send_header('Content-Length', str(len(body)))
@@ -406,25 +442,32 @@ def make_server(data_dir=DEFAULT_DATA, port=8875, *, mobile_port=8876):
                     from cryo_storage import render_box_print_html
                     query = parse_qs(parsed.query)
                     box_id = query.get('box_id', [''])[0]
-                    output = render_box_print_html(store.state(), box_id)
+                    output = render_box_print_html(store.state(wait=False), box_id)
                     return self.send(200, output, 'text/html; charset=utf-8',
                                      'cryo-box.html' if query.get('download')==['1'] else None)
+                if path == '/api/pulse':
+                    return self.send(200, {**store.pulse(desktop=not self.mobile), 'boot_id':boot_id})
                 if path == '/api/state':
                     from update_check import configured_download_url, configured_repo, read_app_version
                     desktop = {}
                     if not self.mobile:
                         desktop = {'github_repo': configured_repo(), 'download_url': configured_download_url(),
                                    'data_dir': str(store.directory), 'automation': store.automation.status(), **store.backup_dir_info()}
-                    self.send(200, {'app':'lab-culture-v1', 'state':store.state(), 'token':csrf, 'boot_id':boot_id,
+                    state = store.state(wait=False)
+                    workday = store.workday(state=state, wait=False)
+                    meta = {} if parse_qs(parsed.query).get('include_meta') == ['0'] else {
+                        'types':TYPES, 'layouts':LAYOUTS, 'lab_schema':load_schema(), 'word_format':word_config()}
+                    self.send(200, {'app':'lab-culture-v1', 'state':state, 'token':csrf, 'boot_id':boot_id,
                                     'app_version':read_app_version(), 'mobile_client':self.mobile,
-                                    'today':current_time().date().isoformat(), 'types':TYPES, 'layouts':LAYOUTS,
-                                    'cell_names':store.cell_names(),
-                                    'treatments':store.treatments(),
-                                    'medium_history':store.medium_history(),
-                                    'medium_recipes':store.medium_recipes(),
-                                    'count_history':store.count_history(),
-                                    'undo':store.undo_info(),'workday':store.workday(),
-                                    'lab_schema':load_schema(), 'word_format':word_config(), 'plate_contents_version':2, **desktop})
+                                    **store.pulse(desktop=not self.mobile, revision=state['revision']),
+                                    'history_ready': workday['history_ready'] and not store.has_pending_defaults(state),
+                                    'cell_names':store.cell_names(state),
+                                    'treatments':store.treatments(state),
+                                    'medium_history':store.medium_history(state),
+                                    'medium_recipes':store.medium_recipes(state=state, wait=False),
+                                    'count_history':store.count_history(state),
+                                    'undo':store.undo_info(wait=False),'workday':workday,
+                                    'plate_contents_version':2, **meta, **desktop})
                 elif path == '/api/animal-room':
                     self.send(200, store.animal_room_view())
                 elif path.startswith('/api/lab-attachments/'):
@@ -439,7 +482,12 @@ def make_server(data_dir=DEFAULT_DATA, port=8875, *, mobile_port=8876):
                     request_id = parse_qs(parsed.query).get('request_id', [''])[0]
                     self.send(200, store.command_status(request_id))
                 elif path == '/api/snapshots':
-                    self.send(200, store.snapshots())
+                    qs = parse_qs(parsed.query)
+                    day = qs.get('date', [None])[0]
+                    if day is not None:
+                        day = date.fromisoformat(day).isoformat()
+                    options = list_page_options(qs) if any(k in qs for k in ('paged','limit','before_id')) else {}
+                    self.send(200, store.snapshots(day=day, **options))
                 elif path == '/api/lab/schema':
                     self.send(200,load_schema())
                 elif path == '/api/word-templates':
@@ -452,9 +500,15 @@ def make_server(data_dir=DEFAULT_DATA, port=8875, *, mobile_port=8876):
                     self.send(200, blob, 'application/vnd.openxmlformats-officedocument.wordprocessingml.document', fname)
                 elif path.startswith('/api/lab/records/'):
                     leaf=path.rsplit('/',1)[-1];record_id,ext=leaf.rsplit('.',1) if '.' in leaf else (leaf,'')
-                    snap_id=parse_qs(parsed.query).get('snapshot',[None])[0]
-                    record=store.get_lab_record(record_id,snap_id)
-                    if ext=='html':self.send(200,record_html(record,load_schema()),'text/html; charset=utf-8',record['id']+'.html')
+                    query = parse_qs(parsed.query)
+                    snap_id = query.get('snapshot',[None])[0]
+                    if 'captured_revision' in query:
+                        if snap_id or not query.get('version'):
+                            raise ValueError('请指定唯一的引用版本')
+                        record = store.captured_lab_record(record_id, query['captured_revision'][0], query['version'][0])
+                    else:
+                        record = store.get_lab_record(record_id,snap_id)
+                    if ext=='html':self.send(200,record_html(record,load_schema()),'text/html; charset=utf-8',None if 'captured_revision' in query else record['id']+'.html')
                     elif ext=='json':self.send(200,json.dumps(record,ensure_ascii=False,indent=2).encode(),'application/json; charset=utf-8',record['id']+'.json')
                     elif not ext:self.send(200,record)
                     else:self.send(404,{'error':'导出格式不存在'})
@@ -463,36 +517,39 @@ def make_server(data_dir=DEFAULT_DATA, port=8875, *, mobile_port=8876):
                 elif path == '/api/events':
                     qs = parse_qs(parsed.query)
                     container_id = qs.get('id', [None])[0]
-                    if qs.get('mode') == ['feed'] or qs.get('paged') == ['1']:
+                    if qs.get('mode') == ['feed'] or (qs.get('mode') != ['list'] and qs.get('paged') == ['1']):
                         self.send(200, store.event_feed(
                             container_id, q=qs.get('q', [''])[0], domain=qs.get('domain', [''])[0],
                             ops_only=qs.get('ops_only') == ['1'], undone_only=qs.get('undone_only') == ['1'],
                             date_from=qs.get('date_from', [''])[0], date_to=qs.get('date_to', [''])[0],
-                            before_id=qs.get('before_id', [None])[0], limit=qs.get('limit', [100])[0]))
+                            before_id=qs.get('before_id', [None])[0], limit=qs.get('limit', [100])[0], wait=False))
                     else:
-                        self.send(200, store.events(container_id))
+                        self.send(200, store.events(container_id, wait=False, **list_page_options(qs)))
                 elif path == '/api/workday':
-                    self.send(200,store.workday())
+                    self.send(200,store.workday(wait=False))
                 elif path == '/api/activities':
-                    self.send(200,store.activities(parse_qs(parsed.query).get('container',[None])[0]))
+                    qs = parse_qs(parsed.query)
+                    self.send(200, store.activities(qs.get('container',[None])[0], wait=False, **list_page_options(qs)))
                 elif path == '/api/activities.csv':
                     day=parse_qs(parsed.query).get('date',[current_time().date().isoformat()])[0]
                     date.fromisoformat(day)
                     rows=[['实际发生时间','录入时间','操作','容器','孔位','内容','状态','撤销时间']]
-                    for e in store.activities(day=day):
+                    for e in store.activities(day=day, wait=False):
                         rows.append([e['occurred_at'],e['recorded_at'],e['title'],'; '.join(c['name'] for c in e['containers']),', '.join(e['wells']),e['summary'],'已撤销' if e['undone'] else '有效',e['undone_at'] or ''])
                     buffer=io.StringIO();writer=csv.writer(buffer)
                     for row in rows:writer.writerow(["'"+v if v.lstrip().startswith(('=','+','-','@','\t','\r')) else v for v in row])
                     self.send(200,buffer.getvalue().encode('utf-8-sig'),'text/csv; charset=utf-8',f'culture-activities-{day}.csv')
                 elif path == '/api/transfers':
-                    self.send(200, store.transfers(parse_qs(parsed.query).get('container',[''])[0]))
+                    qs = parse_qs(parsed.query)
+                    options = list_page_options(qs) if any(k in qs for k in ('paged','limit','before_id')) else {}
+                    self.send(200, store.transfers(qs.get('container',[''])[0], **options))
                 elif path.startswith('/api/transfers/'):
                     self.send(200, store.get_transfer(path.rsplit('/',1)[-1]))
                 elif path in ['/api/export.csv', '/api/diary.html']:
                     query = parse_qs(parsed.query)
                     snapshot_id = query.get('snapshot',[None])[0]
                     snap = store.get_snapshot(snapshot_id) if snapshot_id else None
-                    state = snap['state'] if snap else store.state()
+                    state = snap['state'] if snap else store.state(wait=False)
                     day = snap['date'] if snap else current_time().date().isoformat()
                     rows = export_rows(state, day)
                     if path.endswith('.csv'):
@@ -505,7 +562,7 @@ def make_server(data_dir=DEFAULT_DATA, port=8875, *, mobile_port=8876):
                         table = ''.join('<tr>'+''.join(f'<{"th" if i==0 else "td"}>{html.escape(v)}</{"th" if i==0 else "td"}>' for v in row)+'</tr>' for i,row in enumerate(rows))
                         status = ('已核对' if snap['verified'] else '未核对') if snap else '当前状态导出（非冻结快照）'
                         output = f'<!doctype html><html lang="zh-CN"><meta charset="utf-8"><title>细胞培养日记 {day}</title><style>body{{font:14px system-ui;padding:36px;color:#223d36}}table{{border-collapse:collapse;width:100%;font-size:11px}}td,th{{border:1px solid #bbb;padding:8px;white-space:pre-wrap}}th{{background:#eef3ef}}@media print{{@page{{size:A3 landscape}}}}</style><h1>细胞培养日记 · {day}</h1><p>{status} · Asia/Shanghai · 容器编号与孔位用于实验追溯</p><table>{table}</table></html>'
-                        entries=store.activities(day=day,max_revision=state['revision'])
+                        entries=store.activities(day=day,max_revision=state['revision'],state=state,wait=False)
                         journal_rows=''.join('<tr>'+''.join('<td>'+html.escape(v)+'</td>' for v in [e['occurred_at'],e['recorded_at'],e['title'],'; '.join(c['name'] for c in e['containers']),', '.join(e['wells']),e['summary'],'已撤销' if e['undone'] else '有效'])+'</tr>' for e in entries)
                         journal='<h2>当日追加操作与核对</h2><p>截至本记录版本；原日志保留，撤销状态按该版本显示。</p><table><tr><th>发生时间</th><th>录入时间</th><th>类型</th><th>容器</th><th>孔位</th><th>说明</th><th>状态</th></tr>'+journal_rows+'</table>'
                         output=output.replace('</html>',journal+SOFTWARE_CREDIT+'</html>')
@@ -543,6 +600,8 @@ def make_server(data_dir=DEFAULT_DATA, port=8875, *, mobile_port=8876):
                     self.send(200, index if path in ('/','/index.html') else file.read_bytes(), STATIC_MIME[file.suffix] + '; charset=utf-8')
                 else:
                     self.send(404, {'error':'页面不存在'})
+            except HistoryPreparing as error:
+                self.send(503, {'error':str(error), 'history_ready':False}, headers={'Retry-After':'1'})
             except ValueError as error:
                 self.send(400, {'error':str(error)})
             except Exception:
@@ -658,6 +717,8 @@ def make_server(data_dir=DEFAULT_DATA, port=8875, *, mobile_port=8876):
                     if store._import_unavailable:
                         return self.send(503, {'error':'导入恢复尚未完成，已暂停读写；请检查磁盘后重启工作台'})
                     return self._do_POST_locked(data, picked)
+            except HistoryPreparing as error:
+                self.send(503, {'error':str(error), 'history_ready':False}, headers={'Retry-After':'1'})
             except Conflict as error:
                 self.send(409, {'error':str(error), 'conflict':error.conflict})
             except (ValueError, KeyError, TypeError) as error:
@@ -674,14 +735,15 @@ def make_server(data_dir=DEFAULT_DATA, port=8875, *, mobile_port=8876):
             if self.path == '/api/animal-room/preview':
                 return self.send(200, store.animal_room_view(preview=data))
             if self.path=='/api/lab/word':
-                rec=store.get_lab_record(data.get('record_id'),data.get('snapshot'))
+                prepared = None if data.get('snapshot') else store.prepare_command()
+                rec=store.get_lab_record(data.get('record_id'),data.get('snapshot'),state=prepared.state if prepared else None)
                 if rec['version']!=data.get('version') or rec['updated_at']!=data.get('record_updated_at'):raise Conflict('版本已变化，请重新打开记录')
                 if word_config().get('confirm_before_export') and data.get('format_confirmed') is not True:raise ValueError('请先确认文档格式')
                 tpl=word_templates.resolve_active_template(store.directory, data.get('template_id'))
                 blob=make_word(rec,load_schema(),data.get('format'),template=tpl,attachment_loader=store.word_attachment);ed=edition_meta(rec,blob)
                 result={'edition':ed,'document':base64.b64encode(blob).decode('ascii'),'template_id':tpl['id'],'template_name':tpl['name']}
                 if not data.get('snapshot'):
-                    result['state']=store.mutate('word_issue',{'edition':ed},data.get('revision'));result['undo']=store.undo_info()
+                    result['state']=store.mutate('word_issue',{'edition':ed},data.get('revision'),prepared=prepared);result['undo']=store.undo_info(wait=False)
                 return self.send(200,result)
             if self.path == '/api/word-templates/import':
                 raw_b64 = data.get('content_base64')
@@ -711,16 +773,18 @@ def make_server(data_dir=DEFAULT_DATA, port=8875, *, mobile_port=8876):
                     raise ValueError('请从 Word 导出入口生成文档')
                 state = store.mutate(data.get('action'), data.get('payload', {}), data.get('revision'),
                                      client_request_id=data.get('client_request_id'))
-                result={'state':state,'undo':store.undo_info(),'workday':store.workday(),
-                        'medium_recipes':store.medium_recipes()}
+                workday = store.workday(state=state, wait=False)
+                result={'state':state,'undo':store.undo_info(wait=False),'workday':workday,
+                        'history_ready':workday['history_ready'] and not store.has_pending_defaults(state),
+                        'medium_recipes':store.medium_recipes(state=state, wait=False)}
                 if data.get('action')=='undo':
-                    result['histories']={'cell_names':store.cell_names(),'treatments':store.treatments(),
-                                         'medium_history':store.medium_history(),'count_history':store.count_history()}
+                    result['histories']={'cell_names':store.cell_names(state),'treatments':store.treatments(state),
+                                         'medium_history':store.medium_history(state),'count_history':store.count_history(state)}
                 elif (data['action'] in ('transfer','relocate')
                       or (data['action']=='create' and 'medium' in data['payload'])
                       or (data['action']=='activity' and 'medium_patch' in data['payload'])
                       or (data['action']=='wells' and 'medium' in data['payload'].get('patch',{}))):
-                    result['histories']={'medium_history':store.medium_history()}
+                    result['histories']={'medium_history':store.medium_history(state)}
                 self.send(200,result)
             elif self.path == '/api/snapshot':
                 if not isinstance(data.get('revision'), int):
@@ -769,6 +833,7 @@ def make_server(data_dir=DEFAULT_DATA, port=8875, *, mobile_port=8876):
 
         def server_close(self):
             try:
+                store.stop_history_warmup()
                 automation_scheduler.stop()
                 sharing.shutdown()
             finally:
@@ -790,6 +855,7 @@ def make_server(data_dir=DEFAULT_DATA, port=8875, *, mobile_port=8876):
     server.automation_scheduler = automation_scheduler
     server.api_token = token
     server.runtime_info = agent_api.write_runtime_info(store.directory, port=server.server_port, token=token)
+    store.start_history_warmup()
     sharing.resume_autostart(Handler)
     return server
 

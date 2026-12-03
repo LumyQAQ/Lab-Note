@@ -7,6 +7,7 @@ import sqlite3
 import sys
 import tempfile
 import threading
+import time
 import unittest
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
@@ -79,6 +80,9 @@ class StorageTests(unittest.TestCase):
         snap = db.snapshot()
         state = db.state()
         events = db.events()
+        deadline = time.monotonic() + 5
+        while time.monotonic() < deadline and db.storage_stats()['compressed_events'] < 2:
+            time.sleep(0.02)
         self.assertEqual(db.storage_stats()['compressed_events'], 2)
         previous_timeline = reader.workday()['timeline']
         result = db.compact_storage(keep_recent=0)

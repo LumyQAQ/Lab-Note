@@ -15,7 +15,7 @@ function labRefreshSearchIndex(records) {
     liveIds.add(id);
     const cached = labSearchIndex.get(id);
     if (cached && (version != null || updated_at != null) && version === cached.version && updated_at === cached.updated_at) continue;
-    const cells = (record.all_cell_sources || record.cell_sources || []).map(s => [s.container_name, s.well, s.snapshot?.cell]);
+    const cells = labAllSources(record).map(s => [s.container_name, s.well, s.snapshot?.cell]);
     const searchable = [id, record.title, record.experiment, record.data, cells];
     if (record.type === 'animal') searchable.push(record.tables);
     labSearchIndex.set(id, {version, updated_at, text: JSON.stringify(searchable).toLowerCase()});
@@ -37,24 +37,105 @@ const labIsExperiment = record => !!record && record.type!=='drug' && !!labModul
 const labIsOpenExperiment = record => labIsExperiment(record) && ['draft','planned','running'].includes(record.status);
 const labSourceKey = source => `${source.container_id}|${source.well}|${source.snapshot_id || ''}`;
 const labTableSourceKey = source => source.table_key || labSourceKey(source);
+const labSourceInput = source => ({container_id:source.container_id,well:source.well,
+  ...(source.snapshot_id?{snapshot_id:source.snapshot_id}:{})});
+const labRefId = ref => typeof ref==='string'?ref:ref.id;
+const labCaptureRows = (record,key) => (record?.row_evidence||record?.tables)?.[key]||[];
+const labSourcePools = new WeakMap();
+function labPoolValue(pool,node){
+  if(!labSourcePools.has(pool))labSourcePools.set(pool,new Map());
+  const decoded=labSourcePools.get(pool);
+  function expand(id){
+    if(!decoded.has(id)){
+      let value=pool.values[id];
+      if(Array.isArray(value)){
+        if(value[0]===0){
+          const entries=[];
+          for(let i=1;i<value.length;i+=2)entries.push([expand(value[i]),expand(value[i+1])]);
+          value=Object.fromEntries(entries);
+        }else value=value.slice(1).map(expand);
+      }
+      decoded.set(id,value);
+    }
+    return decoded.get(id);
+  }
+  return expand(node);
+}
+function labDirectSources(record){
+  const direct=record?.cell_sources||[], pool=record?.source_evidence;
+  if(!pool?.direct?.length)return direct;
+  return direct.map((source,i)=>({...source,snapshot:labPoolValue(pool,pool.direct[i])}));
+}
+function labIndexedSource(record,item){
+  const index=Array.isArray(item)?item[0]:item, direct=record.cell_sources||[];
+  const pool=record.source_evidence;
+  let source;
+  if(index<direct.length){
+    source=direct[index];
+    if(pool?.direct?.length)source={...source,snapshot:labPoolValue(pool,pool.direct[index])};
+  }else if(Array.isArray(pool))source=pool[index-direct.length];
+  else if(pool)source=labPoolValue(pool,pool.entries[index-direct.length]);
+  return Array.isArray(item)&&source?{...source,captured_at:item[1]}:source;
+}
+function labResolveGroup(record,group){
+  if(!group.source_indices)return group;
+  return {...group,sources:group.source_indices.map((item,i)=>{
+    const source=labIndexedSource(record,item);
+    return source&&{...source,table_key:group.members[i]};
+  }).filter(Boolean)};
+}
+const labRefSources = (record,ref) => ref.snapshot?.capture_schema===2
+  ? (ref.snapshot.source_indices||[]).map(i=>labIndexedSource(record,i)).filter(Boolean)
+  : ref.snapshot?.all_cell_sources||ref.snapshot?.cell_sources||[];
+const labRefGroups = (record,ref) => ref.snapshot?.capture_schema===2
+  ? (ref.snapshot.groups||[]).map(g=>labResolveGroup(record,g))
+  : ref.snapshot?.all_source_groups||ref.snapshot?.source_groups||[];
+function labAllSources(record){
+  if(record.all_cell_sources)return record.all_cell_sources;
+  const sources=new Map(labDirectSources(record).map(s=>[labSourceKey(s),s]));
+  for(const ref of record.record_refs||[])for(const source of labRefSources(record,ref)){
+    const key=labInheritedSourceKey(source);
+    if(!sources.has(key))sources.set(key,{...source,table_key:key});
+  }
+  return [...sources.values()];
+}
+const labInheritedSourceKey=source=>source.observed_at?'OBS|'+labSourceKey(source)+'|'+source.observed_at:labTableSourceKey(source);
+function labInheritedGroup(ref,group){
+  const key=group.table_key||group.key||'GROUP|'+group.id, suffix=key.startsWith('OBS_GROUP|')?key:group.id;
+  return {...group,table_key:`OBS_GROUP|${ref.id}|${ref.version}|${suffix}`};
+}
+function labAllGroups(record){
+  return record.all_source_groups||[
+    ...(record.source_groups||[]).map(g=>labResolveGroup(record,g)),
+    ...(record.record_refs||[]).flatMap(ref=>labRefGroups(record,ref).map(g=>labInheritedGroup(ref,g)))
+  ];
+}
 function labSourceGroupInput(group){return Object.fromEntries(['id','name','members','notes','binding_id','collection_id'].filter(key=>Object.hasOwn(group,key)).map(key=>[key,labClone(group[key])]));}
 function labGroupChoice(group,individuals=[]){
   const sources=group.sources||group.members.map(key=>individuals.find(s=>labTableSourceKey(s)===key||labSourceKey(s)===key)).filter(Boolean);
   return {key:group.key||'GROUP|'+group.id,table_key:group.table_key||group.key||'GROUP|'+group.id,is_group:true,source_group:{...group,sources}};
 }
 function labSourceGroupsForEditor(individuals=[]){
-  const editor=labEditor,groups=(editor.record.source_groups||[]).map(g=>labGroupChoice(g,individuals));
+  const editor=labEditor, original=editor.original;
+  const frozenGroups=new Map((original.source_groups||[]).map(g=>[g.id,g]));
+  const groups=(editor.record.source_groups||[]).map(g=>{
+    const frozen=editor.refreshSources?null:frozenGroups.get(g.id);
+    const sources=frozen&&labResolveGroup(original,frozen).sources;
+    return labGroupChoice({...g,...(sources?{sources}:{})},individuals);
+  });
   for(const id of editor.record.record_refs){
-    const captured=(editor.original.record_refs||[]).find(ref=>ref.id===id),record=captured&&!editor.refreshRefs?(captured.snapshot||captured):labRecords().find(r=>r.id===id);
-    if(!record)continue;
-    for(const group of record.all_source_groups||record.source_groups||[]){const key=group.table_key||group.key||'GROUP|'+group.id,suffix=key.startsWith('OBS_GROUP|')?key:group.id;groups.push(labGroupChoice({...group,table_key:`OBS_GROUP|${id}|${record.version||captured?.version}|${suffix}`},individuals));}
+    const captured=!editor.refreshRefs&&(original.record_refs||[]).find(ref=>ref.id===id);
+    const upstream=captured||labRecords().find(r=>r.id===id);
+    if(!upstream)continue;
+    const inherited=captured?labRefGroups(original,captured):labAllGroups(upstream);
+    for(const group of inherited)groups.push(labGroupChoice(labInheritedGroup(upstream,group),individuals));
   }
   return groups;
 }
-function labObservedSources(record){return [...(record.all_cell_sources||record.cell_sources||[]),...(record.all_source_groups||record.source_groups||[]).flatMap(g=>g.sources||[])];}
+function labObservedSources(record){return [...labAllSources(record),...labAllGroups(record).flatMap(g=>g.sources||[])];}
 function labSourceCountLabel(record){
-  const groups=record.all_source_groups||record.source_groups||[];
-  if(!groups.length)return `${(record.all_cell_sources||record.cell_sources||[]).length} 个细胞来源`;
+  const groups=labAllGroups(record);
+  if(!groups.length)return `${labAllSources(record).length} 个细胞来源`;
   return `${groups.length} 个收集组 · ${new Set(labObservedSources(record).map(s=>s.container_id+'|'+s.well)).size} 个原孔`;
 }
 function labBoundSourcePreset(type,variant,sourceRefs){
@@ -70,10 +151,41 @@ function labBoundSourcePreset(type,variant,sourceRefs){
   for(const source of sourceRefs)if(!used.has(labSourceKey(source))){const c=state.containers.find(c=>c.id===source.container_id);rows.push({row_id:labRowId(),sample:(c?.name||source.container_id)+' / '+source.well,source:labSourceKey(source)});}
   return {source_groups:groups,...(table?{tables:{[table.key]:rows}}:{})};
 }
+const labIsFlowSorting = record => record?.type==='flow' && record.variant==='sorting';
+function labSortingBottleSets(sources){
+  const byCell=new Map();
+  for(const source of sources){
+    const w=source.snapshot,cell=w?.cell?.trim();
+    if(!cell||w.kind!=='细胞系'||w.components?.length||w.assay_contents||!groupType(source.container_type)||dishType(source.container_type))continue;
+    if(!byCell.has(cell))byCell.set(cell,[]);
+    byCell.get(cell).push(source);
+  }
+  return [...byCell].filter(([,members])=>members.length>1).map(([cell,members])=>({cell,name:cell+' 收集组',members}));
+}
+function labSortingBottleSnapshotsMarkup(sources){
+  return `<ul data-lab-sorting-group-preview>${sources.map(source=>{
+    const w=source.snapshot||{};
+    const facts=[source.container_id,w.batch&&'批次 '+w.batch,w.day0&&'Day 0 '+w.day0,
+      w.day!=null&&'Day '+w.day,w.treatment&&'处理 '+w.treatment,w.medium&&typeof mediumSummary==='function'&&mediumSummary(w.medium),
+      source.observed_at&&'观察 '+source.observed_at];
+    return `<li><strong>${esc(labSourceLabel(source))}</strong><small>${esc(facts.filter(Boolean).join(' · '))}</small></li>`;
+  }).join('')}</ul>`;
+}
+function labSortingEditorSets(record){
+  const grouped=new Set((record.source_groups||[]).flatMap(group=>group.members));
+  return labSortingBottleSets(record.cell_sources.filter(source=>!grouped.has(labSourceKey(source)))
+    .map(source=>labEditor.choices.get(labSourceKey(source))||source));
+}
 function labSourceGroupsMarkup(record,readonly=false){
-  const groups=readonly?(record.all_source_groups||record.source_groups||[]).map(g=>labGroupChoice(g)):labSourceGroupsForEditor(labEffectiveSourceChoices().filter(s=>!s.is_group));
-  if(!groups.length)return '';
-  return `<section class="lab-relations"><h3>收集组来源</h3><p class="muted">样本选择一个培养 / 收集组时，代表从这个整体取样；下方各原孔观察分别保存，不相加计数或覆盖培养信息。</p>${groups.map(choice=>{const g=choice.source_group,used=Object.values(record.tables||{}).flat().some(row=>row.source===choice.table_key),direct=(record.source_groups||[]).some(x=>x.id===g.id)&&!choice.table_key.startsWith('OBS_GROUP|');return `<details class="lab-captured"><summary>${esc(g.name)} · ${g.sources.length} 个原孔</summary><p>${g.sources.map(s=>esc(labSourceLabel(s))).join('<br>')}</p>${g.notes?`<p>${esc(g.notes)}</p>`:''}${g.collection_id?`<small>收集关联：${esc(g.collection_id)}</small>`:''}${!readonly&&direct?`<button type="button" class="text-button" data-lab-remove-group="${esc(g.id)}" ${used?'disabled':''} title="先调整引用此组的样本行来源，再移除此组">移除此收集组</button>`:''}</details>`;}).join('')}</section>`;
+  const groups=readonly?labAllGroups(record).map(g=>labGroupChoice(g)):labEffectiveSourceChoices().filter(s=>s.is_group);
+  const sorting=labIsFlowSorting(record);
+  if(!groups.length&&(!sorting||readonly))return '';
+  const create=sorting&&!readonly?`<p class="muted">在细胞来源中勾选同一细胞系的培养瓶，可将它们归为一个收集组。已有样本可在对应行改选该组。</p>${labSortingEditorSets(record).map(({cell,members},i)=>`<button type="button" class="button secondary" data-lab-sorting-pool="${i}">将 ${esc(cell)} 的 ${members.length} 瓶归为收集组</button>`).join('')}`:'';
+  const intro=sorting?'每瓶的培养状态单独保存。':'样本选择一个培养 / 收集组时，代表从这个整体取样；下方各原孔观察分别保存，不相加计数或覆盖培养信息。';
+  return `<section class="lab-relations"><h3>收集组来源</h3>${create}${groups.length?`<p class="muted">${intro}</p>`:''}${groups.map(choice=>{
+    const g=choice.source_group,used=Object.values(record.tables||{}).flat().some(row=>row.source===choice.table_key),direct=(record.source_groups||[]).some(x=>x.id===g.id)&&!choice.table_key.startsWith('OBS_GROUP|');
+    return `<details class="lab-captured" ${sorting?'open':''}><summary>${esc(g.name)} · ${g.sources.length} ${sorting?'个来源':'个原孔'}</summary>${sorting?labSortingBottleSnapshotsMarkup(g.sources):`<p>${g.sources.map(s=>esc(labSourceLabel(s))).join('<br>')}</p>`}${g.notes?`<p>${esc(g.notes)}</p>`:''}${g.collection_id?`<small>收集关联：${esc(g.collection_id)}</small>`:''}${!readonly&&direct?`<button type="button" class="text-button" data-lab-remove-group="${esc(g.id)}" ${used?'disabled':''} title="先调整引用此组的样本行来源，再移除此组">移除此收集组</button>`:''}</details>`;
+  }).join('')}</section>`;
 }
 const labStatusLabel = record => labModules()[record.type]?.statuses.find(item => item[0] === record.status)?.[1] || record.status;
 const labTypeLabel = record => labModules()[record.type]?.label || record.type;
@@ -178,9 +290,10 @@ function renderLabRecordPage(inventory) {
   const status=inventory?drugStatusFilter:labStatusFilter,searchTerm=inventory?drugSearch:labSearch;
   const statuses=inventory?[['','全部状态'],...(labModules().drug?.statuses||[])]:[['unfinished','未完成（草稿 / 计划 / 进行中）'],['all','全部状态'],['completed','已完成'],['archived','已取消 / 归档'],...new Map(modules.flatMap(([,module])=>module.statuses.filter(([key])=>!['completed','cancelled'].includes(key)))).entries()];
   $('#content').innerHTML = `<section class="lab-page"><div class="section-head"><div><span class="eyebrow">${inventory?'REAGENT INVENTORY':'LABORATORY RECORDS'}</span><h2>${inventory?'药物配制 / 存储':'实验记录'}</h2><p class="muted">${inventory?'记录母液配制、分装、使用与存储位置。':'从细胞来源到样本、检测与原始文件，逐项保存可追溯记录。'}</p></div>${frozen?'<span class="pill amber">历史只读</span>':`<div class="actions">${inventory?'<button type="button" id="lab-new-aliquot" class="button secondary">＋ 新建分装记录</button>':''}<button type="button" id="lab-new" class="button primary">${inventory?'＋ 新建配制记录':'＋ 新建实验记录'}</button></div>`}</div>${inventory?'':`<div class="lab-tabs" role="group" aria-label="实验模块">${[['all','全部实验'],...modules.map(([key,module])=>[key,module.label])].map(([key,label])=>`<button type="button" class="button ${key===labModuleFilter?'primary':'secondary'}" data-lab-tab="${esc(key)}" aria-pressed="${key===labModuleFilter}">${esc(label)} <span>${key==='all'?records.length:records.filter(r=>r.type===key).length}</span></button>`).join('')}</div>`}<div class="lab-filters"><label>搜索记录<input type="search" id="lab-search" value="${esc(searchTerm)}" placeholder="${inventory?'标题、编号、药物或存储信息':'标题、编号、实验分组或细胞'}"></label><label>记录状态<select id="lab-status">${statuses.map(([key,label])=>`<option value="${esc(key)}" ${status===key||(!inventory&&!status&&key==='all')?'selected':''}>${esc(label)}</option>`).join('')}</select></label></div><div id="lab-record-list"></div></section>`;
+  const searchIndex=labRefreshSearchIndex(labRecords(source));
   const drawList = () => {
     const currentStatus=inventory?drugStatusFilter:labStatusFilter,currentSearch=inventory?drugSearch:labSearch;
-    const matches = records.filter(r=>(inventory||labModuleFilter==='all'||r.type===labModuleFilter)&&(!currentStatus||currentStatus==='all'||(currentStatus==='unfinished'?labIsOpenExperiment(r):currentStatus==='archived'?r.status==='cancelled':r.status===currentStatus))&&JSON.stringify([r.id,r.title,r.experiment,r.data,(r.all_cell_sources||r.cell_sources||[]).map(s=>[s.container_name,s.well,s.snapshot?.cell])]).toLowerCase().includes(currentSearch.toLowerCase()));
+    const matches = records.filter(r=>(inventory||labModuleFilter==='all'||r.type===labModuleFilter)&&(!currentStatus||currentStatus==='all'||(currentStatus==='unfinished'?labIsOpenExperiment(r):currentStatus==='archived'?r.status==='cancelled':r.status===currentStatus))&&(!currentSearch||searchIndex.get(r.id)?.text.includes(currentSearch.toLowerCase())));
     $('#lab-record-list').innerHTML = matches.length?`<div class="table-wrap"><table><thead><tr><th>记录</th><th>${inventory?'类型':'模块 / 阶段'}</th><th>状态</th><th>日期</th><th>来源 / 上游</th></tr></thead><tbody>${matches.slice().sort((a,b)=>(b.record_date||'').localeCompare(a.record_date||'')).map(r=>`<tr><td>${labRecordButton(r)}${r.experiment?`<small>实验：${esc(r.experiment)}</small>`:''}</td><td>${esc(labTypeLabel(r))}<small>${esc(labVariant(r).label)}</small></td><td>${labInlineStatusMarkup(r)}${labCompleteButton(r)}</td><td>${esc(r.record_date||'—')}<small>版本 ${esc(r.version||1)}</small></td><td>${esc(labSourceCountLabel(r))}<small>${(r.record_refs||[]).length} 份上游记录</small></td></tr>`).join('')}</tbody></table></div>`:`<div class="empty-state"><h3>暂无匹配的${inventory?'药物配制 / 存储':'实验'}记录</h3><p class="muted">新建记录，或调整搜索与状态条件。</p></div>`;
     bindLabRecordLinks($('#lab-record-list'));bindLabCompleteButtons($('#lab-record-list'));bindLabStatusControls($('#lab-record-list'));
   };
@@ -197,9 +310,10 @@ function linkedLabRecordsMarkup(containerId, wellKeys = []) {
   const refs=(keys.length?keys:Object.keys(c?.wells||{})).map(key=>displayMemberRef(source,containerId,key)).filter(Boolean);
   const collections=new Set((keys.length?keys:Object.keys(c?.wells||{})).flatMap(k=>{const w=c?.wells[k];return [w?.collection_id,...(w?.incoming_collection_ids||[]),...(w?.components||[]).map(p=>p.collection_id)];}).filter(Boolean));
   const bindings=new Set((c?.well_groups||[]).filter(g=>!keys.length||g.wells.some(k=>keys.includes(k))).flatMap(g=>[g.id,g.parent_group_id]).filter(Boolean));
-  const records=labRecords(source).filter(record=>labObservedSources(record).some(s=>refs.some(ref=>ref.container_id===s.container_id&&ref.well===s.well))||(record.all_source_groups||record.source_groups||[]).some(g=>(g.collection_id&&collections.has(g.collection_id))||(g.binding_id&&bindings.has(g.binding_id))));
+  const records=labRecords(source).filter(record=>labObservedSources(record).some(s=>refs.some(ref=>ref.container_id===s.container_id&&ref.well===s.well))||labAllGroups(record).some(g=>(g.collection_id&&collections.has(g.collection_id))||(g.binding_id&&bindings.has(g.binding_id))));
   const occupied=keys.filter(k=>c?.wells[k]?.cell);
-  return `<section class="lab-linked"><h4>关联实验记录</h4>${records.length?records.map(labRecordButton).join(''):'<p class="muted">暂无关联记录</p>'}${occupied.length?`<button type="button" class="button secondary" data-lab-from-container="${esc(containerId)}" data-lab-from-wells="${esc(JSON.stringify(occupied))}">＋ 从所选细胞新建实验</button>`:''}</section>`;
+  const sorting=window.FlowSortDestinations?.cultureMarkup(source,c,keys)||'';
+  return `<section class="lab-linked"><h4>关联实验记录</h4>${records.length?records.map(labRecordButton).join(''):sorting?'':'<p class="muted">暂无关联记录</p>'}${sorting}${occupied.length?`<button type="button" class="button secondary" data-lab-from-container="${esc(containerId)}" data-lab-from-wells="${esc(JSON.stringify(occupied))}">＋ 从所选细胞新建实验</button>`:''}</section>`;
 }
 function bindLabRecordLinks(root) {
   root.querySelectorAll('[data-lab-record]').forEach(button=>button.onclick=()=>openLabRecord(button.dataset.labRecord,frozen||undefined));
@@ -212,27 +326,38 @@ function labSourceLabel(source) {
   if(source.is_group){const g=source.source_group;return `${g.name}（${g.sources.map(s=>(s.container_name||s.container_id)+' / '+s.well).join(' ＋ ')}）`;}
   return `${source.container_name||source.container_id} / ${source.well} · ${source.snapshot?.cell||'已捕获来源'}${source.snapshot_id?' · 历史 '+source.snapshot_id:''}`;
 }
+function labEditableRecord(record,readonly=false,original=record) {
+  const form = {};
+  for(const key of ['id','type','variant','title','status','record_date','experiment','notes','version','updated_at','merged_into'])
+    if(Object.hasOwn(record,key))form[key]=record[key];
+  for(const key of ['data','tables','files','gel_workbench'])
+    if(Object.hasOwn(record,key))form[key]=readonly?record[key]:labClone(record[key]);
+  for(const key of ['colony_pcr','plate_context','additional_plate_contexts','merged_record_ids','well_observations'])
+    if(Object.hasOwn(original,key))Object.defineProperty(form,key,{value:original[key],configurable:true});
+  form.cell_sources = (record.cell_sources || []).map(labSourceInput);
+  form.record_refs = (record.record_refs || []).map(labRefId);
+  if(Object.hasOwn(record,'source_groups'))form.source_groups=record.source_groups.map(labSourceGroupInput);
+  return form;
+}
 function labBeginEditor(record, readonly = false, context = null) {
   if(!readonly&&record.id&&typeof transferLabRecordLocked==='function'&&transferLabRecordLocked(record.id)){
     toast('这份实验记录在当前转移会话中已锁定，请先解锁再编辑。',true);return false;
   }
   if (busy || !canLeave()) return false;
   dirty=false;
-  const captured = record.cell_sources || [], choices=new Map();
-  labSourceCandidates(state).forEach(s=>choices.set(labSourceKey(s),s));
-  if(frozen?.id)labSourceCandidates(frozen.state,String(frozen.id)).forEach(s=>choices.set(labSourceKey(s),s));
+  const captured = labDirectSources(record), choices=new Map(), scopeSources=readonly?[]:labSourceCandidates(state);
+  scopeSources.forEach(s=>choices.set(labSourceKey(s),s));
+  if(!readonly&&frozen?.id)labSourceCandidates(frozen.state,String(frozen.id)).forEach(s=>choices.set(labSourceKey(s),s));
   captured.forEach(s=>choices.set(labSourceKey(s),{...choices.get(labSourceKey(s)),...s}));
-  labEditor={record:labClone(record),readonly,context,revision:state.revision,choices,scope:'',scopeSources:labSourceCandidates(state),snapshots:null,saving:false,variants:{},unitOverrides:new Set(),refreshSources:false,refreshRefs:false};
-  labEditor.record.cell_sources=captured.map(s=>({container_id:s.container_id,well:s.well,...(s.snapshot_id?{snapshot_id:s.snapshot_id}:{})}));
-  labEditor.record.record_refs=(record.record_refs||[]).map(r=>typeof r==='string'?r:r.id);
-  labEditor.original=labClone(record);
+  labEditor={record:labEditableRecord(record,readonly),original:record,readonly,context,revision:state.revision,baseRevision:state.revision,choices,scope:'',scopeSources,snapshots:null,saving:false,variants:{},unitOverrides:new Set(),refreshSources:false,refreshRefs:false};
   // Saved cells, including blanks, and preset units are explicit choices. New blank cells can inherit.
-  for(const [table,rows] of Object.entries(record.tables||{}))for(const row of rows)for(const key of Object.keys(labTableUnits(table))){
+  if(!readonly)for(const [table,rows] of Object.entries(record.tables||{}))for(const row of rows)for(const key of Object.keys(labTableUnits(table))){
     if(record.id||row[key])labEditor.unitOverrides.add(labUnitOverrideKey(table,row.row_id,key));
   }
   labDrawEditor();
   if(!readonly)labCollectEditor();
-  labEditor.baseline=labDraftFingerprint();
+  labEditor.baseline=readonly?null:labDraftFingerprint();
+  labRecoveryApi()?.attach(labEditor);
   const dialog=$('#lab-record-dialog');
   dialog.oncancel=event=>{event.preventDefault();labCloseEditor();};
   if(!dialog.open)dialog.showModal();
@@ -289,14 +414,26 @@ function openExistingLabRecordFromTransfer(id, sourceRefs = [], preset = {}) {
 function labDraftFingerprint() {
   return JSON.stringify([labEditor.record,labEditor.refreshSources,labEditor.refreshRefs]);
 }
-function labCloseEditor(force = false) {
-  if (!labEditor || labEditor.saving) return false;
-  if(!labEditor.readonly)labCollectEditor();
-  if(!force&&!labEditor.readonly&&labDraftFingerprint()!==labEditor.baseline&&!confirm('实验记录尚未保存。放弃这些修改并关闭？'))return false;
-  const onClose=labEditor.onClose,savedId=labEditor.savedRecordId;
-  $('#lab-record-dialog').close();labEditor=null;dirty=false;
-  if(onClose)onClose({savedId});
-  return true;
+function labCloseEditor(force = false, afterClose = null) {
+  const editor=labEditor;
+  if (!editor || editor.saving) return false;
+  if(!editor.readonly)labCollectEditor();
+  const finish=()=>{
+    if(labEditor!==editor||editor.saving)return false;
+    const onClose=editor.onClose,savedId=editor.savedRecordId;
+    labRecoveryApi()?.detach(editor);
+    $('#lab-record-dialog').close();labEditor=null;dirty=false;
+    if(afterClose)afterClose(onClose,savedId);
+    else if(onClose)onClose({savedId},editor);
+    return true;
+  };
+  if(!force&&!editor.readonly){
+    if(labDraftFingerprint()!==editor.baseline&&!confirm('实验记录尚未保存。放弃这些修改并关闭？'))return false;
+    if(labRecoveryApi()?.hasSlot?.(editor)){
+      labRecoveryApi().discardPrevious(editor).then(finish).catch(error=>toast(error.message,true));return false;
+    }
+  }
+  return finish();
 }
 function labSourceOptions(field) {
   const cells = labEffectiveSourceChoices().map(s=>[labTableSourceKey(s),labSourceLabel(s)+(s.observed_at?' · 观察 '+s.observed_at:' · 当前关联')]);
@@ -310,7 +447,7 @@ function labOptionsMarkup(options, value) {
 function labControl(field, value, attrs = '') {
   value=value??'';
   const label=esc(field.label), common=`aria-label="${label}" ${attrs}`;
-  if(field.type==='textarea')return `<textarea ${common}>${esc(value)}</textarea>`;
+  if(field.type==='textarea')return `<textarea ${common} ${field.placeholder?`placeholder="${esc(field.placeholder)}"`:''}>${esc(value)}</textarea>`;
   if(field.type==='select'||field.type==='source'){
     const options=field.type==='source'?labSourceOptions(field):(field.options||[]).map(v=>Array.isArray(v)?v:[v,field.option_labels?.[v]||v]);
     return `<select ${common} ${field.accepts_animal_specimens?'data-animal-sample-source':''}>${labOptionsMarkup(options,value)}</select>`;
@@ -406,8 +543,8 @@ function labFilePathMarkup(path) {
   return /^https?:\/\//i.test(path||'')?`<a href="${esc(path)}" target="_blank" rel="noopener noreferrer">${esc(path)}</a>`:`<code>${esc(path||'未填写路径')}</code>`;
 }
 function labStructuredDataMarkup(record,readonly=false) {
-  const variant=labVariant(record), sources=new Map((record.all_cell_sources||record.cell_sources||[]).map(s=>[labTableSourceKey(s),labSourceLabel(s)+(s.observed_at?' · 观察 '+s.observed_at:'')]));
-  for(const group of record.all_source_groups||record.source_groups||[]){const choice=labGroupChoice(group);sources.set(choice.table_key,labSourceLabel(choice));}
+  const variant=labVariant(record), sources=new Map(labAllSources(record).map(s=>[labTableSourceKey(s),labSourceLabel(s)+(s.observed_at?' · 观察 '+s.observed_at:'')]));
+  for(const group of labAllGroups(record)){const choice=labGroupChoice(group);sources.set(choice.table_key,labSourceLabel(choice));}
   for(const [k,v] of Object.entries(record.animal_source_labels||{}))sources.set(k,v);
   const valueText=(field,value)=>field.type==='source'?(sources.get(value)||value):(field.option_labels?.[value]||value);
   const sections=variant.sections||[{fields:variant.fields.map(f=>f.key),tables:variant.tables.map(t=>t.key)}];
@@ -423,35 +560,63 @@ function labStructuredDataMarkup(record,readonly=false) {
 function labReadonlyDataMarkup(record) {
   return `${labStructuredDataMarkup(record,true)}${labSourceGroupsMarkup(record,true)}<h3>原始文件索引</h3><p class="muted">仅保存路径/链接；原文件不随备份复制</p>${(record.files||[]).map(f=>`<div class="lab-file"><strong>${esc(f.label||'未命名文件')}</strong>${labFilePathMarkup(f.path)}<p>${esc(f.description||'')}</p></div>`).join('')}`;
 }
+function labCaptureMarkup(owner,ref){
+  const captured=ref.snapshot;
+  if(!captured)return '';
+  if(captured.capture_schema!==2)return labReadonlyDataMarkup({...ref,...captured});
+  const variant=labVariant(captured);
+  const fields=new Map(variant.fields.map(f=>[f.key,f.label]));
+  const facts=Object.entries(captured.data||{}).map(([key,value])=>`<dt>${esc(fields.get(key)||key)}</dt><dd>${esc(value)}</dd>`);
+  const counts=variant.tables.filter(t=>captured.table_counts?.[t.key]).map(t=>`<li>${esc(t.label)} · ${esc(captured.table_counts[t.key])} 行</li>`);
+  const sources=[...labRefSources(owner,ref),...labRefGroups(owner,ref).flatMap(g=>g.sources||[])];
+  const names=new Map(sources.flatMap(s=>[[labTableSourceKey(s),labSourceLabel(s)],[labInheritedSourceKey(s),labSourceLabel(s)]]));
+  const labels=captured.animal_source_labels||{};
+  const evidence=variant.tables.map(t=>{
+    const rows=labCaptureRows(captured,t.key), columns=t.columns.filter(c=>rows.some(row=>row[c.key]));
+    if(!columns.length)return '';
+    const cell=(c,value)=>c.type==='source'?(labels[value]||names.get(value)||value):value;
+    return `<div class="lab-table-scroll"><table><thead><tr>${columns.map(c=>`<th>${esc(c.label)}</th>`).join('')}</tr></thead><tbody>${rows.map(row=>`<tr>${columns.map(c=>`<td>${esc(cell(c,row[c.key])||'—')}</td>`).join('')}</tr>`).join('')}</tbody></table></div>`;
+  }).join('');
+  const animalLabels=Object.values(labels).map(label=>`<p>${esc(label)}</p>`).join('');
+  return `<p>记录日期 ${esc(captured.record_date||'—')} · ${esc(labStatusLabel(captured))}</p>${facts.length?`<dl class="lab-read-fields">${facts.join('')}</dl>`:''}${counts.length?`<ul>${counts.join('')}</ul>`:''}${evidence}${animalLabels}`;
+}
+function labCapturedVersionLink(ref){
+  if(ref.snapshot?.capture_schema!==2||!Number.isInteger(ref.captured_state_revision))return '';
+  const url='/api/lab/records/'+encodeURIComponent(ref.id)+'.html?captured_revision='+ref.captured_state_revision+'&version='+ref.version;
+  return '<a class="text-button" href="'+esc(url)+'" target="_blank" rel="noopener">查看引用时完整记录 ↗</a>';
+}
 function labRelationsMarkup() {
-  const editor=labEditor, r=editor.record, captured=(editor.original.cell_sources||[]).filter(s=>s.snapshot&&s.captured_at), all=editor.original.all_cell_sources||[];
+  const editor=labEditor, r=editor.record, captured=labDirectSources(editor.original).filter(s=>s.snapshot&&s.captured_at), all=labAllSources(editor.original);
   const captures=new Set(captured.map(labSourceKey));
   const refRecords=editor.context?.state?labRecords(editor.context.state):labRecords();
   const upstream=(editor.original.record_refs||[]).filter(ref=>typeof ref!=='string');
-  return `<section class="lab-relations"><h3>细胞来源</h3><p class="muted">关联时保存细胞状态。填写实验记录不会修改培养记录或扣减库存。</p>${editor.readonly?'':`<label>来源范围<select id="lab-source-scope"><option value="">当前培养状态</option>${(editor.snapshots||[]).map(s=>`<option value="${esc(s.id)}" ${String(s.id)===String(editor.scope)?'selected':''}>${esc(s.date)} · ${esc(s.at)} · #${esc(s.id)}</option>`).join('')}</select></label><button type="button" class="text-button" id="lab-load-snapshots">载入历史快照列表</button><div class="lab-source-choices">${labVisibleSourceChoices().map(s=>{const key=labSourceKey(s);return `<label class="lab-check"><input type="checkbox" data-lab-source="${esc(key)}" ${r.cell_sources.some(selected=>labSourceKey(selected)===key)?'checked':''}><span>${esc(labSourceLabel(s))}${captures.has(key)?'<small>保留已捕获的来源</small>':''}</span></label>`;}).join('')||'<p class="muted">此范围没有已填写的培养单元。</p>'}</div><label class="lab-check"><input type="checkbox" id="lab-refresh-sources" ${editor.refreshSources?'checked':''}>重新捕获所选细胞来源状态</label>`}${captured.map(s=>labCapturedSourceMarkup(s)).join('')}${all.filter(s=>!captures.has(labSourceKey(s))).map(s=>labCapturedSourceMarkup(s,true)).join('')}<h3>上游记录 / 药物批次</h3><p class="muted">保存上游记录的关联版本，可连接提取 → BCA → WB、核酸提取 → PCR 或药物处理与检测。</p>${editor.readonly?'':`<div class="lab-source-choices">${refRecords.filter(other=>other.id!==r.id).map(other=>`<label class="lab-check"><input type="checkbox" data-lab-ref="${esc(other.id)}" ${r.record_refs.includes(other.id)?'checked':''}><span>${esc(other.title||other.id)}<small>${esc(other.id)} · ${esc(labVariant(other).label)} · ${esc(labStatusLabel(other))} · v${esc(other.version)}</small></span></label>`).join('')||'<p class="muted">尚无其他实验记录。</p>'}</div><label class="lab-check"><input type="checkbox" id="lab-refresh-refs" ${editor.refreshRefs?'checked':''}>更新关联记录版本快照</label>`}${upstream.map(ref=>`<details class="lab-captured"><summary>${esc(ref.title||ref.id)} · 关联时版本 ${esc(ref.version)} · ${esc(ref.captured_at||'')}</summary><button type="button" class="text-button" data-lab-open-upstream="${esc(ref.id)}">打开${editor.readonly?'此快照中的':'当前'}上游记录 ↗</button>${labReadonlyDataMarkup(ref.snapshot?{...ref,...ref.snapshot}:ref)}</details>`).join('')}</section>`;
+  return `<section class="lab-relations"><h3>细胞来源</h3><p class="muted">关联时保存细胞状态。填写实验记录不会修改培养记录或扣减库存。</p>${editor.readonly?'':`<label>来源范围<select id="lab-source-scope"><option value="">当前培养状态</option>${(editor.snapshots||[]).map(s=>`<option value="${esc(s.id)}" ${String(s.id)===String(editor.scope)?'selected':''}>${esc(s.date)} · ${esc(s.at)} · #${esc(s.id)}</option>`).join('')}</select></label><button type="button" class="text-button" id="lab-load-snapshots">载入历史快照列表</button><div class="lab-source-choices">${labVisibleSourceChoices().map(s=>{const key=labSourceKey(s);return `<label class="lab-check"><input type="checkbox" data-lab-source="${esc(key)}" ${r.cell_sources.some(selected=>labSourceKey(selected)===key)?'checked':''}><span>${esc(labSourceLabel(s))}${captures.has(key)?'<small>保留已捕获的来源</small>':''}</span></label>`;}).join('')||'<p class="muted">此范围没有已填写的培养单元。</p>'}</div><label class="lab-check"><input type="checkbox" id="lab-refresh-sources" ${editor.refreshSources?'checked':''}>重新捕获所选细胞来源状态</label>`}${captured.map(s=>labCapturedSourceMarkup(s)).join('')}${all.filter(s=>!captures.has(labTableSourceKey(s))).map(s=>labCapturedSourceMarkup(s,true)).join('')}<h3>上游记录 / 药物批次</h3><p class="muted">保存上游记录的关联版本，可连接提取 → BCA → WB、核酸提取 → PCR 或药物处理与检测。</p>${editor.readonly?'':`<div class="lab-source-choices">${refRecords.filter(other=>other.id!==r.id).map(other=>`<label class="lab-check"><input type="checkbox" data-lab-ref="${esc(other.id)}" ${r.record_refs.includes(other.id)?'checked':''}><span>${esc(other.title||other.id)}<small>${esc(other.id)} · ${esc(labVariant(other).label)} · ${esc(labStatusLabel(other))} · v${esc(other.version)}</small></span></label>`).join('')||'<p class="muted">尚无其他实验记录。</p>'}</div><label class="lab-check"><input type="checkbox" id="lab-refresh-refs" ${editor.refreshRefs?'checked':''}>更新关联记录版本快照</label>`}${upstream.map(ref=>`<details class="lab-captured" data-lab-captured-ref="${esc(ref.id)}"><summary>${esc(ref.title||ref.id)} · 关联时版本 ${esc(ref.version)} · ${esc(ref.captured_at||'')}</summary><button type="button" class="text-button" data-lab-open-upstream="${esc(ref.id)}">打开${editor.readonly?'此快照中的':'当前'}上游记录 ↗</button>${labCapturedVersionLink(ref)}<div data-lab-capture-content></div></details>`).join('')}</section>`;
 }
 function labEffectiveSourceChoices() {
   const editor=labEditor, merged=new Map();
   for(const selected of editor.record.cell_sources){const key=labSourceKey(selected);merged.set(key,{...(editor.choices.get(key)||selected),table_key:key});}
   for(const id of editor.record.record_refs){
-    const captured=(editor.original.record_refs||[]).find(ref=>ref.id===id);
-    const record=captured&&!editor.refreshRefs?(captured.snapshot||captured):labRecords().find(ref=>ref.id===id);
-    for(const source of record?.all_cell_sources||record?.cell_sources||[]){const key=source.observed_at?'OBS|'+labSourceKey(source)+'|'+source.observed_at:labTableSourceKey(source);if(!merged.has(key))merged.set(key,{...source,table_key:key});}
+    const captured=!editor.refreshRefs&&(editor.original.record_refs||[]).find(ref=>ref.id===id);
+    const current=captured?null:labRecords().find(ref=>ref.id===id);
+    const sources=captured?labRefSources(editor.original,captured):current?labAllSources(current):[];
+    for(const source of sources){const key=labInheritedSourceKey(source);if(!merged.has(key))merged.set(key,{...source,table_key:key});}
   }
   for(const group of labSourceGroupsForEditor([...merged.values()]))merged.set(group.table_key,group);
   return [...merged.values()];
 }
 function labVisibleSourceChoices() {
   const merged=new Map(labEditor.scopeSources.map(s=>[labSourceKey(s),s]));
-  (labEditor.original.cell_sources||[]).forEach(s=>{const key=labSourceKey(s);merged.set(key,labEditor.choices.get(key)||s);});
+  labDirectSources(labEditor.original).forEach(s=>{const key=labSourceKey(s);merged.set(key,labEditor.choices.get(key)||s);});
   labEditor.record.cell_sources.forEach(s=>{const key=labSourceKey(s);merged.set(key,labEditor.choices.get(key)||s);});
   return [...merged.values()];
 }
 function labDrawEditor() {
   const editor=labEditor,r=editor.record,module=labModules()[r.type],variant=labVariant(r),readonly=editor.readonly;
   const exportSuffix=editor.context?.id?`?snapshot=${encodeURIComponent(editor.context.id)}`:'';
-  $('#lab-record-dialog').innerHTML=`<form id="lab-record-form" novalidate><div class="dialog-head"><div><span class="eyebrow">${esc(r.id||'NEW LAB RECORD')}${r.version?' · V'+esc(r.version):''}</span><h2>${readonly?'查看实验记录':r.id?'编辑实验记录':'新建实验记录'}</h2></div><button type="button" id="lab-close" class="icon-button" aria-label="关闭实验记录">×</button></div>${readonly?'<div class="history-banner">历史快照只读 · 以下为保存时的记录及关联版本。</div>':''}${editor.transferNotice?`<p id="lab-transfer-notice" class="muted" role="status">${esc(editor.transferNotice)}</p>`:''}${r.id?`<div class="actions"><a class="button secondary" href="/api/lab/records/${encodeURIComponent(r.id)}.html${exportSuffix}" target="_blank" rel="noopener">导出 HTML</a><a class="button secondary" href="/api/lab/records/${encodeURIComponent(r.id)}.json${exportSuffix}">导出 JSON</a></div>`:''}<div class="lab-editor-grid"><label>模块<select id="lab-type" ${r.id||readonly||editor.fixedStage?'disabled':''}>${Object.entries(labModules()).filter(([key])=>r.type==='drug'?key==='drug':key!=='drug').map(([key,m])=>`<option value="${esc(key)}" ${key===r.type?'selected':''}>${esc(m.label)}</option>`).join('')}</select></label><label>阶段<select id="lab-variant" ${r.id||readonly||editor.fixedStage?'disabled':''}>${Object.entries(module.variants).map(([key,v])=>`<option value="${esc(key)}" ${key===r.variant?'selected':''}>${esc(v.label)}</option>`).join('')}</select></label><label class="lab-span-two">标题<input data-lab-common="title" value="${esc(r.title)}" ${readonly?'readonly':''}></label><label>记录日期<input type="date" data-lab-common="record_date" value="${esc(r.record_date)}" ${readonly?'readonly':''}></label><label>状态<select data-lab-common="status" ${readonly?'disabled':''}>${module.statuses.map(([key,label])=>`<option value="${esc(key)}" ${key===r.status?'selected':''}>${esc(label)}</option>`).join('')}</select></label><label class="lab-span-two">实验分组 / 编号<input data-lab-common="experiment" value="${esc(r.experiment)}" ${readonly?'readonly':''}></label><label class="lab-span-two">备注<textarea data-lab-common="notes" ${readonly?'readonly':''}>${esc(r.notes)}</textarea></label></div><div data-animal-links>${window.AnimalStudies?.linkedRecordsMarkup(editor) || ''}</div>${window.GelWorkbench?.markup(editor) || ''}${readonly?labReadonlyDataMarkup(editor.original):`<p class="muted">* 标记非草稿记录所需的信息。空白草稿可先保存，记录日期与状态按实际情况填写。</p>${labStructuredDataMarkup(r)}<section class="lab-table-section"><div class="section-head"><h3>原始文件索引</h3><button type="button" class="button secondary" id="lab-add-file">＋ 添加文件路径</button></div><p class="muted">仅保存路径/链接；原文件不随备份复制</p><div class="lab-file-edit-list">${r.files.map((file,index)=>`<div class="lab-file-edit" data-lab-file="${index}"><label>文件标签<input data-file-part="label" value="${esc(file.label)}"></label><label>路径 / 链接<input data-file-part="path" value="${esc(file.path)}" placeholder="本机路径或 https:// 链接"></label><label>说明<input data-file-part="description" value="${esc(file.description)}"></label><button type="button" class="text-button" data-lab-remove-file="${index}">删除</button></div>`).join('')}</div></section>`}${!readonly?labSourceGroupsMarkup(r):''}${labRelationsMarkup()}<p id="lab-save-error" class="lab-error" role="alert" hidden></p><div class="dialog-actions lab-editor-actions"><button type="button" class="button secondary" id="lab-cancel">${readonly?'关闭':'取消'}</button>${readonly?'':'<button type="submit" class="button primary" id="lab-save">保存记录</button>'}</div></form>`;
+  $('#lab-record-dialog').innerHTML=`<form id="lab-record-form" novalidate><div class="dialog-head"><div><span class="eyebrow">${esc(r.id||'NEW LAB RECORD')}${r.version?' · V'+esc(r.version):''}</span><h2>${readonly?'查看实验记录':r.id?'编辑实验记录':'新建实验记录'}</h2><small id="lab-editor-dirty" ${dirty?'':'hidden'}>有未保存的修改</small></div><button type="button" id="lab-close" class="icon-button" aria-label="关闭实验记录">×</button></div>${readonly?'<div class="history-banner">历史快照只读 · 以下为保存时的记录及关联版本。</div>':''}${editor.transferNotice?`<p id="lab-transfer-notice" class="muted" role="status">${esc(editor.transferNotice)}</p>`:''}${r.id?`<div class="actions"><a class="button secondary" href="/api/lab/records/${encodeURIComponent(r.id)}.html${exportSuffix}" target="_blank" rel="noopener">导出 HTML</a><a class="button secondary" href="/api/lab/records/${encodeURIComponent(r.id)}.json${exportSuffix}">导出 JSON</a></div>`:''}<div id="lab-basic" class="lab-editor-grid"><label>模块<select id="lab-type" ${r.id||readonly||editor.fixedStage?'disabled':''}>${Object.entries(labModules()).filter(([key])=>r.type==='drug'?key==='drug':key!=='drug').map(([key,m])=>`<option value="${esc(key)}" ${key===r.type?'selected':''}>${esc(m.label)}</option>`).join('')}</select></label><label>阶段<select id="lab-variant" ${r.id||readonly||editor.fixedStage?'disabled':''}>${Object.entries(module.variants).map(([key,v])=>`<option value="${esc(key)}" ${key===r.variant?'selected':''}>${esc(v.label)}</option>`).join('')}</select></label><label class="lab-span-two">标题<input data-lab-common="title" value="${esc(r.title)}" ${readonly?'readonly':''}></label><label>记录日期<input type="date" data-lab-common="record_date" value="${esc(r.record_date)}" ${readonly?'readonly':''}></label><label>状态<select data-lab-common="status" ${readonly?'disabled':''}>${module.statuses.map(([key,label])=>`<option value="${esc(key)}" ${key===r.status?'selected':''}>${esc(label)}</option>`).join('')}</select></label><label class="lab-span-two">实验分组 / 编号<input data-lab-common="experiment" value="${esc(r.experiment)}" ${readonly?'readonly':''}></label><label class="lab-span-two">备注<textarea data-lab-common="notes" ${readonly?'readonly':''}>${esc(r.notes)}</textarea></label></div><div data-animal-links>${window.AnimalStudies?.linkedRecordsMarkup(editor) || ''}</div>${window.GelWorkbench?.markup(editor) || ''}${readonly?labReadonlyDataMarkup(editor.original):`<p class="muted">* 标记非草稿记录所需的信息。空白草稿可先保存，记录日期与状态按实际情况填写。</p>${labStructuredDataMarkup(r)}<section class="lab-table-section"><div class="section-head"><h3>原始文件索引</h3><button type="button" class="button secondary" id="lab-add-file">＋ 添加文件路径</button></div><p class="muted">仅保存路径/链接；原文件不随备份复制</p><div class="lab-file-edit-list">${r.files.map((file,index)=>`<div class="lab-file-edit" data-lab-file="${index}"><label>文件标签<input data-file-part="label" value="${esc(file.label)}"></label><label>路径 / 链接<input data-file-part="path" value="${esc(file.path)}" placeholder="本机路径或 https:// 链接"></label><label>说明<input data-file-part="description" value="${esc(file.description)}"></label><button type="button" class="text-button" data-lab-remove-file="${index}">删除</button></div>`).join('')}</div></section>`}${window.FlowSortDestinations?.editorMarkup(editor)||''}${!readonly?labSourceGroupsMarkup(r):''}${labRelationsMarkup()}<p id="lab-save-error" class="lab-error" role="alert" hidden></p><div class="dialog-actions lab-editor-actions"><button type="button" class="button secondary" id="lab-cancel">${readonly?'关闭':'取消'}</button>${readonly?'':'<button type="submit" class="button primary" id="lab-save">保存记录</button>'}</div></form>`;
   labBindEditor();
+  labRecoveryApi()?.render(editor);
+  window.FlowSortDestinations?.bindEditor(editor);
 }
 function labReadValue(control, descriptor) {
   if(descriptor.type==='datetime'&&control.hasAttribute('data-lab-original-time')&&!control.dataset.labTimeEdited)return control.dataset.labOriginalTime;
@@ -477,15 +642,19 @@ function labCollectEditor() {
 function labBindEditor() {
   const form=$('#lab-record-form'), editor=labEditor;
   $('#lab-close').onclick=$('#lab-cancel').onclick=()=>labCloseEditor();
-  form.querySelectorAll('[data-lab-current-container]').forEach(button=>button.onclick=()=>{const id=button.dataset.labCurrentContainer,key=button.dataset.labCurrentWell;if(labCloseEditor())openHomeTarget(id,[key]);});
+  form.querySelectorAll('[data-lab-current-container]').forEach(button=>button.onclick=()=>{const id=button.dataset.labCurrentContainer,key=button.dataset.labCurrentWell;labCloseEditor(false,(returnTo,saved)=>{if(returnTo)returnTo({savedId:saved});openHomeTarget(id,[key]);});});
   form.querySelectorAll('[data-lab-open-upstream]').forEach(button=>button.onclick=()=>{
-    const id=button.dataset.labOpenUpstream,context=editor.context,onClose=editor.onClose;
-    // Keep the arranging window suspended until the final related editor closes.
-    editor.onClose=null;
-    if(!labCloseEditor()){editor.onClose=onClose;return;}
-    if(openLabRecord(id,context||undefined)){
-      if(onClose){labEditor.onClose=onClose;labEditor.revision=editor.revision;}
-    }else if(onClose)onClose({});
+    const id=button.dataset.labOpenUpstream,context=editor.context;
+    labCloseEditor(false,(onClose)=>{
+      if(openLabRecord(id,context||undefined)){if(onClose){labEditor.onClose=onClose;labEditor.revision=editor.revision;}}
+      else if(onClose)onClose({});
+    });
+  });
+  form.querySelectorAll('[data-lab-captured-ref]').forEach(details=>details.ontoggle=()=>{
+    const box=details.querySelector('[data-lab-capture-content]');
+    if(!details.open||box.dataset.loaded)return;
+    const ref=editor.original.record_refs.find(ref=>ref.id===details.dataset.labCapturedRef);
+    if(ref){box.innerHTML=labCaptureMarkup(editor.original,ref);box.dataset.loaded='1';}
   });
   if(typeof bindPhaseThreeEditor==='function')bindPhaseThreeEditor(editor);
   window.AnimalStudies?.bindEditor(form, editor);
@@ -496,6 +665,14 @@ function labBindEditor() {
   form.onchange=event=>{labSetEditorDirty(true);window.GelWorkbench?.nativeInput(editor,event.target,'change');if(window.AnimalStudies&&event.target.matches('[data-lab-ref],#lab-refresh-refs')){const box=form.querySelector('[data-animal-links]');if(box)box.innerHTML=window.AnimalStudies.linkedRecordsMarkup(editor);}if(editor.record.type==='animal')window.AnimalStudies?.refreshRoster(form);};
   labBindCellControls(form);
   const rerender=action=>{labCollectEditor();action();labSetEditorDirty(true);labDrawEditor();};
+  form.querySelectorAll('[data-lab-sorting-pool]').forEach(button=>button.onclick=()=>rerender(()=>{
+    const record=editor.record,set=labSortingEditorSets(record)[Number(button.dataset.labSortingPool)];
+    if(!set)return;
+    const group={id:'SG-'+labRowId(),name:set.name,members:set.members.map(labSourceKey)};
+    (record.source_groups||=[]).push(group);
+    const rows=record.tables.samples||=[];
+    if(!rows.length)rows.push({row_id:labRowId(),sample:group.name,source:'GROUP|'+group.id});
+  }));
   form.querySelectorAll('[data-lab-remove-group]').forEach(button=>button.onclick=()=>{
     const id=button.dataset.labRemoveGroup;if(Object.values(editor.record.tables||{}).flat().some(row=>row.source==='GROUP|'+id))return;
     rerender(()=>{editor.record.source_groups=editor.record.source_groups.filter(g=>g.id!==id);});
@@ -543,8 +720,21 @@ function labBindEditor() {
     if(!labConfirmStatusChange(editor.original,r.status))return;
     editor.saving=true;busy=true;$('#lab-save-error').hidden=true;
     form.querySelectorAll('button,input,select,textarea').forEach(input=>{input.dataset.labWasDisabled=String(input.disabled);input.disabled=true;});
-    try{const result=await api('/api/command',{action:'lab_record_save',revision:editor.revision,payload});state=result.state;const returning=!!editor.onClose;editor.savedRecordId=r.id||state.lab_records.at(-1).id;editor.saving=false;busy=false;labCloseEditor(true);if(r.type==='animal')window.AnimalStudies?.resetFilters();if(!returning){if(!r.id){frozen=null;if(r.type==='animal')view='animals';else{view=r.type==='drug'?'drugs':'labs';if(r.type!=='drug')labModuleFilter=r.type;}}render();}toast('实验记录已保存。');}
-    catch(error){editor.saving=false;busy=false;form.querySelectorAll('button,input,select,textarea').forEach(input=>{input.disabled=input.dataset.labWasDisabled==='true';});$('#lab-save-error').textContent=error.message;$('#lab-save-error').hidden=false;toast(error.message,true);}
+    const recovery=labRecoveryApi();
+    let dispatched=false,cleanupFailed=false;
+    try{
+      await recovery?.beginSave(editor);
+      dispatched=true;
+      const result=await api('/api/command',{action:'lab_record_save',revision:editor.revision,payload});
+      state=result.state;
+      try{await recovery?.saved(editor);}catch{cleanupFailed=true;}
+      const returning=!!editor.onClose;editor.savedRecordId=r.id||state.lab_records.at(-1).id;editor.saving=false;busy=false;labCloseEditor(true);if(r.type==='animal')window.AnimalStudies?.resetFilters();if(!returning){if(!r.id){frozen=null;if(r.type==='animal')view='animals';else{view=r.type==='drug'?'drugs':'labs';if(r.type!=='drug')labModuleFilter=r.type;}}render();}toast(cleanupFailed?'实验记录已保存。请核对本机恢复稿。':'实验记录已保存。',cleanupFailed);}
+    catch(error){
+      if(dispatched){
+        if(!error.status||error.status>=500)recovery?.uncertain(editor);
+        else await recovery?.rejected(editor);
+      }
+      editor.saving=false;busy=false;form.querySelectorAll('button,input,select,textarea').forEach(input=>{input.disabled=input.dataset.labWasDisabled==='true';});$('#lab-save-error').textContent=error.message;$('#lab-save-error').hidden=false;toast(error.message,true);}
   };
 }
 

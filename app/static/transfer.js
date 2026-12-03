@@ -365,7 +365,7 @@ function renderTransfer(){
   $('#commit-transfer').onclick=()=>previewTransfer();
   if(d.mode==='assay'){
     if($('#transfer-lab-type'))$('#transfer-lab-type').onchange=()=>{d.assayType=$('#transfer-lab-type').value;d.assayVariant=Object.keys(boot.lab_schema.modules[d.assayType].variants)[0];renderTransfer();};
-    if($('#transfer-lab-variant'))$('#transfer-lab-variant').onchange=()=>{d.assayVariant=$('#transfer-lab-variant').value;};
+    if($('#transfer-lab-variant'))$('#transfer-lab-variant').onchange=()=>{d.assayVariant=$('#transfer-lab-variant').value;renderTransfer();};
     if($('#transfer-existing-lab'))$('#transfer-existing-lab').onchange=()=>{d.assayRecordId=$('#transfer-existing-lab').value;renderTransfer();};
     document.querySelectorAll('[data-assay-destination]').forEach(b=>b.onclick=()=>{d.assayDestination=b.dataset.assayDestination;renderTransfer();});
     document.querySelectorAll('[data-lab-transfer-lock]').forEach(b=>b.onclick=()=>toggleTransferLabLock(b.dataset.labTransferLock));
@@ -620,8 +620,22 @@ async function openLineage(id){
 }
 async function openContainerTransfers(id){
   try{
-    const records=await api('/api/transfers?container='+encodeURIComponent(id));
-    $('#lineage-dialog').innerHTML=`<div class="dialog-head"><h2>来源与去向记录</h2><button class="icon-button" id="close-lineage" aria-label="关闭来源记录">×</button></div>${records.length?records.map(r=>`<div class="panel"><strong>${esc(cultureReceiptLabel(r))} · ${esc(r.at.replace('T',' '))}</strong>${r.undone?'<span class="pill amber">已撤销</span>':''}<p class="muted">${r.sources.map(s=>esc(s.name+' / '+s.well)).join(' ＋ ')}<br>→ ${r.targets.map(t=>esc(t.name+' / '+t.well)).join('、')}</p><button class="button secondary" data-lineage="${esc(r.id)}">打开流转凭据</button></div>`).join(''):'<p class="muted">该容器还没有传代、分装或合并记录。</p>'}`;
-    $('#close-lineage').onclick=()=>$('#lineage-dialog').close();bindLineageButtons($('#lineage-dialog'));if(!$('#lineage-dialog').open)$('#lineage-dialog').showModal();
+    const filters={container:id,limit:30,...(frozen?{snapshot:frozen.id}:{})};
+    const page=await readListPage('/api/transfers',filters),d=$('#lineage-dialog');
+    const markup=records=>records.map(r=>`<div class="panel"><strong>${esc(cultureReceiptLabel(r))} · ${esc(r.at.replace('T',' '))}</strong>${r.undone?'<span class="pill amber">已撤销</span>':''}<p class="muted">${r.sources.map(s=>esc(s.name+' / '+s.well)).join(' ＋ ')}<br>→ ${r.targets.map(t=>esc(t.name+' / '+t.well)).join('、')}</p>${(r.plate_closures||[]).filter(plate=>plate.id===id).map(plate=>`<p>整板结束记录${plate.discard_wells.length?' · 确认丢弃 '+esc(plate.discard_wells.join('、')):''}</p>`).join('')}<button class="button secondary" data-lineage="${esc(r.id)}">打开流转凭据</button></div>`).join('');
+    d.innerHTML=`<div class="dialog-head"><h2>来源与去向记录</h2><button class="icon-button" id="close-lineage" aria-label="关闭来源记录">×</button></div><div id="container-transfer-entries">${markup(page.items)||'<p class="muted">该容器还没有传代、分装或合并记录。</p>'}</div><button class="button secondary" id="container-transfers-more" type="button" hidden>加载更早的流转记录</button>`;
+    const entries=$('#container-transfer-entries'),more=$('#container-transfers-more');
+    let beforeId=page.next_before_id;
+    more.hidden=beforeId==null;
+    more.onclick=async()=>{
+      more.disabled=true;
+      try{
+        const next=await readListPage('/api/transfers',filters,beforeId);
+        if(!entries.isConnected||!d.open)return;
+        entries.insertAdjacentHTML('beforeend',markup(next.items));bindLineageButtons(entries);
+        beforeId=next.next_before_id;more.hidden=beforeId==null;
+      }catch(error){toast(error.message,true);}finally{more.disabled=false;}
+    };
+    $('#close-lineage').onclick=()=>d.close();bindLineageButtons(d);if(!d.open)d.showModal();
   }catch(error){toast(error.message,true);}
 }

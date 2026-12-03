@@ -54,6 +54,8 @@ app/finish_sampling.py
 app/group_units.py
 app/lab_exports.py
 app/lab_records.py
+app/record_evidence.py
+app/flow_sort_destinations.py
 app/lab_schemas.json
 app/launch.py
 app/platform_config.py

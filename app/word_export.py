@@ -1,5 +1,7 @@
 """Versioned Word draft. Only serializes saved notebook fields; never opens evidence paths."""
 import io
+from lab_exports import sorting_destination_lines
+from record_evidence import all_cell_sources, all_source_groups
 import json
 import re
 import xml.etree.ElementTree as ET
@@ -183,13 +185,13 @@ def _collect_sections_content(r, schema, *, header_fill='F0F0F0'):
             rendered = str(f.get('option_labels', {}).get(value, value))
             add(sf.get(k, 'steps'), f['label'] + '：' + rendered)
     sources = {}
-    for source in r.get('all_cell_sources', []):
+    for source in all_cell_sources(r):
         label = source['container_name'] + ' / ' + source['well']
         composition = source.get('snapshot', {}).get('cell', '')
         if composition:
             label += ' · ' + composition
         sources[source.get('table_key', source['key'])] = label
-    for g in r.get('all_source_groups', []):
+    for g in all_source_groups(r):
         sources[g.get('table_key', g['key'])] = g['name'] + '（' + '、'.join(s['well'] for s in g['sources']) + '）'
     sources.update(r.get('animal_source_labels', {}))
     plate = r.get('plate_context')
@@ -234,6 +236,8 @@ def _collect_sections_content(r, schema, *, header_fill='F0F0F0'):
             add('results', '其他文件索引：' + ' · '.join(x for x in (f['label'], f['path'], f['description']) if x), norm=False)
     for c in r.get('plating_corrections', []):
         add('results', f"孔位勘误：{c['container_name']} / {c['from_well']} → {c['to_well']}；{c['reason']}", norm=False)
+    for destination in sorting_destination_lines(r):
+        add('results', '分选回收样本去向：' + destination, norm=False)
     if r.get('notes'):
         add('conclusion', '记录备注：' + r['notes'])
     return blocks, plain

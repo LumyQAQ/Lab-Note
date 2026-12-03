@@ -50,6 +50,7 @@
       "fields": [
         "solvent",
         "buffer",
+        "collection_medium",
         "inhibitors",
         "stock_concentration",
         "stock_unit",

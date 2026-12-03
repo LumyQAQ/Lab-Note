@@ -383,7 +383,7 @@ class BackupImporter:
                 if self.store._import_unavailable:
                     raise ImportUnavailableError('导入恢复尚未完成，已暂停读写')
                 self._clear()
-                revision = self.store.state()['revision']
+                revision = self.store.revision()
                 token = secrets.token_urlsafe(32)
                 self.pending[token] = {'temporary': temporary, 'directory': directory, 'revision': revision,
                                        'maximum': maximum, 'expires': time.monotonic() + TTL,
@@ -410,7 +410,7 @@ class BackupImporter:
             if time.monotonic() > item['expires']:
                 self._clear()
                 raise ValueError('导入预览已过期，请重新选择备份')
-            current = self.store.state()['revision']
+            current = self.store.revision()
             if (type(revision) is not int or revision != item['revision'] or revision != current
                     or item['generation'] != self.store._import_generation
                     or item['templates'] != _template_fingerprint(self.store.directory)):
@@ -461,7 +461,8 @@ class BackupImporter:
                 _replace_templates(item['directory'] / 'word_templates', self.store.directory)
                 self.store._import_generation += 1
                 self.store.reset_caches()
-                state = self.store.state()
+                # Hold the import lock until the rollback journal has been cleared.
+                state = self.store.state(wait=False)
                 marker.unlink()
                 _sync_dir(journal)
                 result = {'imported': True, 'state': state, 'recovery_backup': backup.name, 'last_backup': backup.name}

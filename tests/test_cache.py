@@ -15,6 +15,54 @@ from store import Store, current_time
 
 
 class HistoryCacheTests(unittest.TestCase):
+    def test_legacy_defaults_and_readiness_after_cache_reset(self):
+        from store import HistoryPreparing, encode
+        with tempfile.TemporaryDirectory() as directory:
+            store = Store(directory)
+            state = store.mutate('create', {'type': '6孔板', 'name': 'Old plate'}, 0)
+            cid = state['containers'][0]['id']
+            state = store.mutate('wells', {'id':cid, 'wells':['A1'], 'patch':{
+                'cell':'Demo', 'batch':'A', 'kind':'细胞系', 'anchor':'传代',
+                'day0':current_time().date().isoformat(), 'medium':{'base':'Demo medium'}}}, 1)
+            del state['containers'][0]['well_defaults'], state['containers'][0]['medium_defaults']
+            with store.connect() as conn:
+                conn.execute('UPDATE current_state SET body=? WHERE id=1', (encode(state),))
+            store.reset_caches()
+            with patch.object(store, '_schedule_history_worker'):
+                self.assertFalse(store.pulse()['history_ready'])
+                self.assertFalse(store.workday(state=store.state(wait=False), wait=False)['history_ready'])
+                with self.assertRaises(HistoryPreparing):
+                    store.event_feed(wait=False)
+                # Missing editor defaults are distinct from initialized empty templates.
+                attached = store.state(wait=False)['containers'][0]
+                self.assertNotIn('well_defaults', attached)
+            restored = store.state()['containers'][0]
+            self.assertEqual(restored['well_defaults']['batch'], 'A')
+            self.assertEqual(restored['medium_defaults']['base'], 'Demo medium')
+            self.assertTrue(store.pulse()['history_ready'])
+            store.stop_history_warmup()
+
+    def test_cached_undo_and_workday_do_not_fetch_state_blobs(self):
+        with tempfile.TemporaryDirectory() as directory:
+            store = Store(directory)
+            state = store.mutate('create', {'type':'6孔板', 'name':'A'}, 0)
+            store.snapshot()
+            store.workday(state=state)
+            queries = []
+            connect = store.connect
+            @contextmanager
+            def traced():
+                with connect() as conn:
+                    conn.set_trace_callback(queries.append)
+                    yield conn
+            with patch.object(store, 'connect', traced):
+                self.assertEqual(store.undo_info()['event_id'], 1)
+                self.assertEqual(store.workday()['revision'], 1)
+                self.assertEqual(store.pulse()['revision'], 1)
+            self.assertFalse(any('before_state' in sql or 'after_state' in sql or
+                                 'SELECT body FROM current_state' in sql or 'SELECT state FROM snapshots' in sql
+                                 for sql in queries), queries)
+
     def test_experiment_number_search_uses_the_saved_record_version(self):
         with tempfile.TemporaryDirectory() as directory:
             store = Store(directory)
@@ -164,10 +212,12 @@ class HistoryCacheTests(unittest.TestCase):
                     'cell': 'Test cell', 'batch': 'test', 'kind': '细胞系', 'anchor': '传代',
                     'day0': current_time().date().isoformat(), 'medium': {'base': 'Test base'}}}, 1)
                 writer.mutate('check', {'id': cid}, 2)
+                # Each Store owns its projection. The writer also prepares new events at commit.
+                writer_calls = project.call_count
                 activities = reader.activities(cid)
                 activities[0]['container_ids'].clear()
                 self.assertEqual(reader.activities(cid)[0]['container_ids'], [cid])
-                self.assertEqual(project.call_count, 3)
+                self.assertEqual(project.call_count - writer_calls, 2)
 
             catalogue = reader.medium_recipes()
             catalogue[0]['base'] = 'changed locally'

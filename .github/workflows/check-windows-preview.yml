@@ -29,9 +29,9 @@ jobs:
         shell: pwsh
         env:
           PREFLIGHT: ${{ inputs.source_preflight }}
-          ASSET: Lab-Note-1.8.1-preview.1-Windows-x64.zip
-          VERSION: v1.8.1-preview.1
-          EXPECTED_SHA256: ebd6906212ce576acb386296784d72c774826fa0d2c34a84c811339dd3a9cc70
+          ASSET: Lab-Note-1.8.2-preview.1-Windows-x64.zip
+          VERSION: v1.8.2-preview.1
+          EXPECTED_SHA256: d1df6664b286b5e4b7af821e99b95354c2a960502e9c5c24bc0b840b544d18d8
         run: |
           $ErrorActionPreference = 'Stop'
           $assetUrl = "https://github.com/LumyQAQ/Lab-Note/releases/download/$env:VERSION/$env:ASSET"
@@ -70,6 +70,7 @@ jobs:
           Test-PythonScript 'tests/test_automation.py'
           Test-PythonScript 'tests/test_animal_room_integration.py'
           Test-PythonScript 'tests/test_gel_http_integration.py'
+          Test-PythonScript 'tests/test_flow_sort_destinations.py'
           & .\Start-Lab-Note.cmd -h
           if ($LASTEXITCODE -ne 0) { throw 'Windows CLI help failed' }
           $listener = [Net.Sockets.TcpListener]::new([Net.IPAddress]::Loopback, 8875)
@@ -91,5 +92,5 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: windows-preview-preflight
-          path: ${{ runner.temp }}/Lab-Note-1.8.1-preview.1-Windows-x64.zip
+          path: ${{ runner.temp }}/Lab-Note-1.8.2-preview.1-Windows-x64.zip
           if-no-files-found: error

@@ -4,7 +4,7 @@
 window.AnimalStudies = (() => {
   let search = '', status = 'all';
   const isStudy = record => record?.type === 'animal' && record.variant === 'study';
-  const rows = (record, key) => record.tables?.[key] || [];
+  const rows = (record, key) => labCaptureRows(record,key);
   const refId = ref => typeof ref === 'string' ? ref : ref.id;
 
   function specimens(study) {

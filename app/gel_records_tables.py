@@ -167,9 +167,10 @@ def _protein_reference(lane, row, old_lane, old_row, refs):
     if not name:
         lane.pop('upstream', None)
         return
+    from record_evidence import reference_rows
     matches = [{'record_id':ref['id'], 'version':ref['version'], 'table':'samples','row_id':sample['row_id']}
                for ref in refs.values() if ref['type'] == 'western' and ref['variant'] in ('protein','bca')
-               for sample in ref['snapshot']['tables'].get('samples', [])
+               for sample in reference_rows(ref['snapshot'], 'samples')
                if sample.get('sample') == name and sample.get('row_id')]
     if len(matches) != 1:
         raise ValueError('提取或 BCA 编号未唯一对应关联版本中的样本，请从泳道选择具体上游行或解除关联')

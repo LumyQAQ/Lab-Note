@@ -168,17 +168,22 @@ def read_attachment(directory, digest):
     return {'id': digest, **image_properties(raw)}, raw
 
 
-def _record_images(record):
+def _attachment_records(record):
     pending = [record]
     while pending:
         record = pending.pop()
-        for gel in record.get('gel_workbench', {}).get('gels', []):
-            yield from gel.get('images', [])
+        yield record
         pending.extend(ref['snapshot'] for ref in record.get('record_refs', []) if isinstance(ref.get('snapshot'), dict))
 
 
 def record_attachment_ids(record):
-    return {image[key] for image in _record_images(record) for key in ('original_id', 'annotated_id') if image.get(key)}
+    ids = set()
+    for captured in _attachment_records(record):
+        ids.update(captured.get('attachment_ids', []))
+        for gel in captured.get('gel_workbench', {}).get('gels', []):
+            for image in gel.get('images', []):
+                ids.update(image[key] for key in ('original_id', 'annotated_id') if image.get(key))
+    return ids
 
 
 def _register(conn, ids):
@@ -202,11 +207,14 @@ def validate_record_attachments(directory, record, *, conn):
     # and snapshots may continue to refer to an image after the current edit.
     originals = set()
     annotations = {}
-    for image in _record_images(record):
-        if image.get('original_id'):
-            originals.add(_key(image['original_id']))
-        if image.get('annotated_id'):
-            annotations.setdefault(_key(image['annotated_id']), []).append(image)
+    for captured in _attachment_records(record):
+        originals.update(_key(digest) for digest in captured.get('attachment_ids', []))
+        for gel in captured.get('gel_workbench', {}).get('gels', []):
+            for image in gel.get('images', []):
+                if image.get('original_id'):
+                    originals.add(_key(image['original_id']))
+                if image.get('annotated_id'):
+                    annotations.setdefault(_key(image['annotated_id']), []).append(image)
     for digest in originals - annotations.keys():
         read_attachment(directory, digest)
     if annotations:

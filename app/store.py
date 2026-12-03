@@ -1,4 +1,9 @@
 """Local, transactional culture records. No network dependencies."""
+import logging
+import time
+from itertools import islice
+from dataclasses import dataclass
+from typing import Optional
 import hashlib
 import json
 import os
@@ -30,6 +35,14 @@ FIELDS = ['cell', 'kind', 'batch', 'day0', 'anchor', 'treatment',
           'concentration', 'treated_at', 'notes', 'experiment']
 WELL_DEFAULT_FIELDS = ['kind','batch','day0','anchor']
 
+
+def _list_page(rows, limit, paged):
+    page = rows[:limit]
+    items = [item for _, item in page]
+    if not paged:
+        return items
+    has_more = len(rows) > len(page)
+    return {'items': items, 'has_more': has_more, 'next_before_id': page[-1][0] if has_more else None}
 
 def metadata_defaults(well):
     if not well or not well.get('cell') or well.get('components'):
@@ -65,6 +78,24 @@ def coordinates(container_type, quantity=1):
 def empty_well():
     return {key: '' for key in FIELDS}
 
+
+def new_culture_container(payload, now):
+    name = str(payload.get('name', '')).strip()
+    kind = payload.get('type', '')
+    if not name or len(name) > 120:
+        raise ValueError('容器名称须为 1–120 个字符')
+    quantity = normalize_quantity(kind, payload.get('quantity', 1))
+    keys = coordinates(kind, quantity)
+    recipe = {}
+    if 'medium' in payload:
+        recipe = merge_medium(None, payload['medium'])
+        if not recipe['base']:
+            raise ValueError('请填写完全培养基的基础培养基名称')
+    return {'id': 'C-' + uuid.uuid4().hex[:10].upper(), 'name': name, 'type': kind,
+            'quantity': quantity, 'location': str(payload.get('location', ''))[:300],
+            'status': 'active', 'created_at': now, 'checked_date': '',
+            'default_treated_at': '', 'well_defaults': {}, 'medium_defaults': recipe,
+            'wells': {key: empty_well() for key in keys}}
 
 def layout_only_plate(container):
     wells = container['wells'].values()
@@ -199,6 +230,34 @@ def uses_shared_defaults(container):
     return container['type'] in LAYOUTS or group_quantity(container) > 1
 
 
+def fill_new_defaults(state, previous):
+    """Set templates when a command first populates a shared container."""
+    originals = {container['id']: container for container in previous['containers']}
+    for container in state['containers']:
+        if not uses_shared_defaults(container):
+            continue
+        if container.get('well_defaults') and container.get('medium_defaults'):
+            continue
+        original = originals.get(container['id'], {})
+        if all(container.get(key) == original.get(key) for key in ('type', 'quantity', 'wells')):
+            continue
+        wells = container['wells'].values()
+        was_shared = bool(original) and uses_shared_defaults(original)
+        if not container.get('well_defaults') and (not was_shared or container.get('well_defaults') == {}):
+            container['well_defaults'] = next((metadata_defaults(w) for w in wells if w.get('cell') and not w.get('components')), {})
+        if not container.get('medium_defaults') and (not was_shared or container.get('medium_defaults') == {}):
+            container['medium_defaults'] = deepcopy(next((w['medium'] for w in wells if w.get('medium')), {}))
+
+class HistoryPreparing(ValueError):
+    def __init__(self):
+        super().__init__('历史记录正在整理，请稍后重试。')
+
+@dataclass
+class _PreparedCommand:
+    body: str
+    revision: int
+    state: Optional[dict]
+
 class Conflict(ValueError):
     def __init__(self, message, conflict=None):
         super().__init__(message)
@@ -279,9 +338,9 @@ def _source_snapshot(conn, snapshot_id):
     return result
 
 
-def _record_history(conn, current_body, current_revision, base_revision):
+def _record_history(conn, current_body, current_state, base_revision):
     """Stream the verified opening state and all subsequent committed states in order."""
-    distance = current_revision - base_revision
+    distance = current_state['revision'] - base_revision
     if distance > _CONFLICT_MAX_TRANSITIONS:
         raise ValueError('打开时的版本超过单次历史核验范围，必须重新核对关联')
     start = conn.execute('SELECT id,before_state FROM events ORDER BY id DESC LIMIT 1 OFFSET ?',
@@ -304,7 +363,7 @@ def _record_history(conn, current_body, current_revision, base_revision):
         if row_before != body:
             raise ValueError('事件历史不连续')
         body = row_after
-        state = json.loads(body)
+        state = current_state if body == current_body else json.loads(body)
         revision += 1
         if state['revision'] != revision:
             raise ValueError('事件历史缺少连续版本')
@@ -330,17 +389,29 @@ class Store:
         self._import_unavailable = False
         from automation import AutomationSettings
         self.automation = AutomationSettings(self.directory)
+        self._history_condition = threading.Condition(self.lock)
+        self._maintenance_stop = threading.Event()
+        self._compression_running = False
         self.reset_caches()
         self._initialize_database()
 
     def reset_caches(self):
-        self._recipe_cursor = -1
-        self._recipe_last_undo = 0
-        self._recipe_cache = {}
-        self._recipe_raw_seen = set()
-        self._recipe_result = []
+        # A backup import may replace the entire database with one at the same cursor.
+        self._cache_epoch = object()
+        self._recipe_events = {}
+        self._recipe_generation = 0
+        self._recipe_live = None
+        self._recipe_result_key = None
+        self._recipe_read_key = None
+        self._recipe_result = None
         self._event_cache = {}
-        self._event_cursor = 0
+        self._history_cursor = (0, 0)
+        self._history_worker = None
+        self._history_error = False
+        self._legacy_defaults = {}
+        self._legacy_pending = {}
+        self._snapshot_revisions = {}
+        self._workday_key = self._workday_result = None
     def _initialize_database(self):
         with self.connect() as conn:
             from lab_attachments import restore_backup_images
@@ -473,38 +544,62 @@ class Store:
         return status
 
     @contextmanager
-    def connect(self):
+    def connect(self, *, timeout=30, maintenance=False):
         # Import replaces the database only after all readers and writers close.
         with self.lock:
             if self._import_unavailable:
                 raise ValueError('导入恢复尚未完成，已暂停读写；请检查磁盘后重启工作台')
-            conn = sqlite3.connect(self.db, timeout=30)
+            conn = sqlite3.connect(self.db, timeout=timeout)
             conn.row_factory = sqlite3.Row
             try:
                 with conn:
                     yield conn
-                if conn.total_changes:
+                if conn.total_changes and not maintenance:
                     self._import_generation += 1
             finally:
                 conn.close()
 
-    def state(self):
+    def state(self, *, wait=True):
+        while True:
+            with self.lock, self.connect() as conn:
+                conn.execute('BEGIN')
+                state = json.loads(conn.execute('SELECT body FROM current_state WHERE id=1').fetchone()[0])
+                self._editor_state(conn, state)
+                if not wait or not self.has_pending_defaults(state):
+                    return state
+            with self._history_condition:
+                if self._legacy_pending and not self._history_error and not self._maintenance_stop.is_set():
+                    self._history_condition.wait()
+                if self._legacy_pending and (self._history_error or self._maintenance_stop.is_set()):
+                    raise HistoryPreparing()
+
+    def prepare_command(self):
+        """Read a command's input state for validation or rendering before a write."""
         with self.connect() as conn:
-            state = json.loads(conn.execute('SELECT body FROM current_state WHERE id=1').fetchone()[0])
-            self.add_plate_defaults(conn, state)
-            self.add_well_defaults(conn, state)
-            self.add_medium_defaults(conn, state)
-            self.add_biobank_defaults(state)
-            return state
+            body = conn.execute('SELECT body FROM current_state WHERE id=1').fetchone()[0]
+        state = json.loads(body)
+        return _PreparedCommand(body, state['revision'], state)
+
+    def revision(self):
+        with self.connect() as conn:
+            return self._indexed_revision(conn)
+
+    def _editor_state(self, conn, state):
+        self.add_plate_defaults(conn, state)
+        self.add_well_defaults(conn, state)
+        self.add_medium_defaults(conn, state)
+        self.add_biobank_defaults(state)
+        return state
 
     def word_attachment(self, attachment_id):
         from lab_attachments import read_attachment
         return read_attachment(self.directory, attachment_id)[1]
 
-    def animal_room_view(self, preview=None):
+    def animal_room_view(self, preview=None, *, state=None):
         from animal_room import preview_command, room_view
-        with self.connect() as conn:
-            state = json.loads(conn.execute('SELECT body FROM current_state WHERE id=1').fetchone()[0])
+        if state is None:
+            with self.connect() as conn:
+                state = json.loads(conn.execute('SELECT body FROM current_state WHERE id=1').fetchone()[0])
         today = current_time().date().isoformat()
         if preview is None:
             return room_view(state, today)
@@ -527,7 +622,12 @@ class Store:
                    if c['type'] in LAYOUTS and 'default_treated_at' not in c}
         if not missing:
             return
-        for row in conn.execute("SELECT payload FROM events WHERE action='wells' AND id NOT IN (SELECT target_event_id FROM reversals) ORDER BY id DESC"):
+        for row in conn.execute("""
+            SELECT payload FROM events e
+            WHERE action='wells' AND json_extract(payload,'$.id') IN (SELECT value FROM json_each(?))
+            AND json_type(payload,'$.patch.treated_at')='text'
+            AND NOT EXISTS (SELECT 1 FROM reversals WHERE target_event_id=e.id) ORDER BY e.id DESC
+        """, (encode(list(missing)),)):
             payload = json.loads(row['payload'])
             patch = payload.get('patch', {})
             if payload.get('id') in missing and 'treated_at' in patch:
@@ -537,93 +637,113 @@ class Store:
         for container in missing.values():
             container['default_treated_at'] = ''
 
-    def add_well_defaults(self, conn, state):
-        missing={c['id']:c for c in state['containers'] if uses_shared_defaults(c) and not c.get('well_defaults')}
+    @staticmethod
+    def _missing_defaults(state, field):
+        return [c for c in state['containers'] if c.get(field) is None and uses_shared_defaults(c)]
+
+    def has_pending_defaults(self, state):
+        return any((c.get('well_defaults') is None or c.get('medium_defaults') is None) and uses_shared_defaults(c)
+                   for c in state['containers'])
+
+    def _add_legacy_defaults(self, conn, state, field, position=None):
+        missing = self._missing_defaults(state, field)
         if not missing:
             return
-        # First successfully saved group is the template; later exceptions remain local.
-        for row in conn.execute("SELECT payload,after_state FROM events WHERE action='wells' AND id NOT IN (SELECT target_event_id FROM reversals) ORDER BY id"):
-            payload=json.loads(row['payload']);cid=payload.get('id')
-            if cid not in missing:
+        position = self._history_position(conn) if position is None else position
+        undone = {row[0] for row in conn.execute('SELECT target_event_id FROM reversals')}
+        for container in missing:
+            key = (field, container['id'], container.get('created_at'))
+            cached = self._legacy_defaults.get(key)
+            if cached is not None:
+                covered, event_id, default = cached
+                same_prefix = (covered[1] <= position[1]
+                               and position[0] - covered[0] == position[1] - covered[1])
+                if same_prefix and (covered == position or event_id) and event_id not in undone:
+                    wells = container['wells'].values()
+                    if not event_id:
+                        if field == 'well_defaults':
+                            default = next((metadata_defaults(w) for w in wells if w.get('cell') and not w.get('components')), {})
+                        else:
+                            default = next((w['medium'] for w in wells if w.get('medium')), {})
+                    container[field] = deepcopy(default)
+                    continue
+            self._legacy_pending[key] = position
+        if self._legacy_pending:
+            self._schedule_history_worker()
+
+    def add_well_defaults(self, conn, state, *, position=None):
+        self._add_legacy_defaults(conn, state, 'well_defaults', position)
+
+    def cell_names(self, state=None):
+        return self.field_history('cell', state)
+
+    def add_medium_defaults(self, conn, state, *, position=None):
+        self._add_legacy_defaults(conn, state, 'medium_defaults', position)
+
+    def treatments(self, state=None):
+        return self.field_history('treatment', state)
+
+    @staticmethod
+    def _recipe_may_change(action, payload):
+        if action == 'wells':
+            return 'medium' in payload.get('patch', {})
+        if action == 'activity':
+            return 'medium_patch' in payload
+        return action in {'create', 'transfer', 'relocate', 'cryo_withdraw_vials', 'flow_sort_destination'}
+
+    @staticmethod
+    def _recipes_from_containers(containers, seen=None):
+        seen = {} if seen is None else seen
+        recipes = {}
+        for medium in saved_media(containers):
+            if not medium or not medium.get('base'):
                 continue
-            historic=next((c for c in loads_state_blob(row['after_state'])['containers'] if c['id']==cid),None)
-            if historic:
-                candidate=next((metadata_defaults(historic['wells'].get(k)) for k in payload.get('wells',[]) if metadata_defaults(historic['wells'].get(k))),{})
-                if candidate:
-                    missing.pop(cid)['well_defaults']=candidate
-            if not missing:
-                break
-        for c in missing.values():
-            c['well_defaults']=next((metadata_defaults(w) for w in c['wells'].values() if metadata_defaults(w)),{})
+            raw_key = json.dumps(medium, sort_keys=True, ensure_ascii=False, separators=(',', ':'))
+            cached = seen.get(raw_key)
+            if cached is None:
+                recipe = merge_medium(None, medium)
+                cached = seen[raw_key] = (recipe_key(recipe), recipe)
+            key, recipe = cached
+            recipes.setdefault(key, recipe)
+        return recipes
 
-    def cell_names(self):
-        return self.field_history('cell')
-
-    def add_medium_defaults(self, conn, state):
-        missing={c['id']:c for c in state['containers'] if uses_shared_defaults(c) and not c.get('medium_defaults')}
-        if not missing:return
-        # Recover the first saved recipe for old plates, including recipes first
-        # established by an explicit transfer/copy. Do not rewrite actual wells.
-        for row in conn.execute("SELECT after_state FROM events WHERE action!='undo' AND id NOT IN (SELECT target_event_id FROM reversals) ORDER BY id"):
-            for historical in loads_state_blob(row['after_state'])['containers']:
-                if historical['id'] not in missing:continue
-                recipe=next((w['medium'] for w in historical['wells'].values() if w.get('medium')),None)
-                if recipe:missing.pop(historical['id'])['medium_defaults']=deepcopy(recipe)
-            if not missing:break
-        for c in missing.values():
-            c['medium_defaults']=deepcopy(next((w['medium'] for w in c['wells'].values() if w.get('medium')),{}))
-
-    def treatments(self):
-        return self.field_history('treatment')
-
-    def medium_recipes(self):
-        """Read actual saved mixtures, including recipes later replaced or cleared."""
+    def medium_recipes(self, *, state=None, wait=True):
+        """Read saved whole mixtures; callers can allow live suggestions during warmup."""
+        if wait:
+            self._wait_for_history()
         with self.lock, self.connect() as conn:
             conn.execute('BEGIN')
-            newest, last_undo = conn.execute(
-                'SELECT COALESCE(MAX(id),0), (SELECT COALESCE(MAX(undo_event_id),0) FROM reversals) FROM events'
-            ).fetchone()
-            if (newest, last_undo) == (self._recipe_cursor, self._recipe_last_undo):
-                return deepcopy(self._recipe_result)
-            rebuild = self._recipe_cursor < 0 or newest < self._recipe_cursor or last_undo != self._recipe_last_undo
-            cursor = -1 if rebuild else self._recipe_cursor
-            history = {} if rebuild else self._recipe_cache.copy()
-            seen = set() if rebuild else self._recipe_raw_seen.copy()
-
-            def remember(recipes):
-                for medium in recipes:
-                    if medium and medium.get('base'):
-                        fingerprint = json.dumps(medium, sort_keys=True, separators=(',', ':'))
-                        if fingerprint not in seen:
-                            seen.add(fingerprint)
-                            recipe = merge_medium(None, medium)
-                            history.setdefault(recipe_key(recipe), recipe)
-
-            # Completed observations include the full recipe, even if the submitted
-            # patch only changed one component. Rebuild from surviving events on undo.
-            for action, raw in conn.execute("""SELECT action, CASE
-                    WHEN action='cryo_withdraw_vials' THEN json_extract(payload,'$.medium')
-                    WHEN typeof(after_state)='text' THEN json_extract(after_state,'$.containers')
-                    ELSE after_state END FROM events
-                    WHERE id > ? AND action IN ('create','wells','activity','transfer','relocate',
-                        'lab_record_save','cryo_withdraw_vials')
-                    AND id NOT IN (SELECT target_event_id FROM reversals) ORDER BY id""", (cursor,)):
-                if action == 'cryo_withdraw_vials':
-                    if raw:
-                        remember([json.loads(raw)])
-                else:
-                    containers = json.loads(raw) if isinstance(raw, str) else loads_state_blob(raw)['containers']
-                    remember(saved_media(containers))
-            if rebuild:
-                current = conn.execute("SELECT json_extract(body,'$.containers') FROM current_state").fetchone()
-                remember(saved_media(json.loads(current[0])))
-            if rebuild or len(history) != len(self._recipe_cache):
-                self._recipe_result = recipe_catalogue(reversed(history.values()))
-            self._recipe_cache, self._recipe_raw_seen = history, seen
-            self._recipe_cursor, self._recipe_last_undo = newest, last_undo
+            position = self._history_position(conn)
+            ready = self._history_available(conn, position)
+            undone = frozenset(row[0] for row in conn.execute('SELECT target_event_id FROM reversals'))
+            revision = self._indexed_revision(conn) if state is None else state['revision']
+            read_key = (revision, position, self._history_cursor, ready, self._recipe_generation, undone)
+            if state is None:
+                if self._recipe_result is not None and read_key == self._recipe_read_key:
+                    return deepcopy(self._recipe_result)
+                state = json.loads(conn.execute('SELECT body FROM current_state WHERE id=1').fetchone()[0])
+            key = (self._recipe_generation, undone,
+                   None if ready else state['revision'])
+            if key != self._recipe_result_key:
+                historical = {}
+                for event_id in sorted(self._recipe_events):
+                    if event_id not in undone:
+                        for recipe_key_, recipe in self._recipe_events[event_id].items():
+                            historical.setdefault(recipe_key_, recipe)
+                live = self._recipe_live if ready else None
+                if live is None:
+                    live = self._recipes_from_containers(state['containers'])
+                    if ready:
+                        self._recipe_live = live
+                for recipe_key_, recipe in live.items():
+                    historical.setdefault(recipe_key_, recipe)
+                recipes = list(reversed(historical.values()))
+                self._recipe_result = recipe_catalogue(recipes)
+                self._recipe_result_key = key
+            self._recipe_read_key = read_key
             return deepcopy(self._recipe_result)
 
-    def medium_history(self):
+    def medium_history(self, state=None):
         history={'bases':[],'cytokines':[],'additives':[],'additive_entries':[]};seen={key:set() for key in history}
         def add(key,value):
             if isinstance(value,str) and value.strip() and value.strip().casefold() not in seen[key]:
@@ -654,11 +774,12 @@ class Store:
                     for target in payload.get('targets',[]):
                         if target.get('occupied_action')=='link':continue
                         if target.get('cultivation_mode')=='custom':read(target.get('cultivation',{}).get('medium'))
-            state=json.loads(conn.execute('SELECT body FROM current_state').fetchone()[0])
+            if state is None:
+                state=json.loads(conn.execute('SELECT body FROM current_state').fetchone()[0])
             for medium in saved_media(state['containers']):read(medium)
         return history
 
-    def count_history(self):
+    def count_history(self, state=None):
         history={'concentration_units':[],'total_units':[],'volume_units':[]};seen={k:set() for k in history}
         def read(value):
             if not isinstance(value,dict) or value.get('mode') not in ['concentration','total']:return
@@ -672,14 +793,15 @@ class Store:
                     for target in p.get('targets',[]):
                         if target.get('occupied_action')=='link':continue
                         if target.get('seeding'):read({**target['seeding'],'mode':'total'})
-            state=json.loads(conn.execute('SELECT body FROM current_state').fetchone()[0])
+            if state is None:
+                state=json.loads(conn.execute('SELECT body FROM current_state').fetchone()[0])
             for c in state['containers']:
                 for w in c['wells'].values():
                     read(w.get('cell_count'))
                     if w.get('seeding'):read({**w['seeding'],'mode':'total'})
         return history
 
-    def field_history(self, field):
+    def field_history(self, field, state=None):
         names, seen = [], set()
         def add(name):
             if isinstance(name,str) and name.strip() and name.strip().casefold() not in seen:
@@ -699,7 +821,8 @@ class Store:
                         if target.get('occupied_action')=='link':continue
                         if target.get('cultivation_mode')=='custom':add(target.get('cultivation',{}).get('treatment'))
                         elif 'cultivation_mode' not in target:add(target.get('treatment'))
-            state = json.loads(conn.execute('SELECT body FROM current_state WHERE id=1').fetchone()[0])
+            if state is None:
+                state = json.loads(conn.execute('SELECT body FROM current_state WHERE id=1').fetchone()[0])
             for container in state['containers']:
                 for well in container['wells'].values():
                     if field=='treatment':add(well.get('treatment'))
@@ -719,7 +842,7 @@ class Store:
                 self.validate_well(component)
         elif well['kind'] not in ['细胞系', '原代细胞']:
             raise ValueError('请选择细胞系或原代细胞')
-        allowed = ['激活扩增'] if well['kind'] == '原代细胞' else ['传代', '复苏']
+        allowed = ['分选回铺', '激活扩增'] if well['kind'] == '原代细胞' else ['传代', '复苏', '分选回铺']
         if not well.get('components') and well['anchor'] not in allowed:
             raise ValueError('原代细胞以激活扩增计时；细胞系以传代或复苏计时')
         day_number(well['day0'], current_time().date().isoformat())
@@ -732,7 +855,7 @@ class Store:
         request_id = _request_id(request_id)
         with self.connect() as conn:
             conn.execute('BEGIN')
-            revision = json.loads(conn.execute('SELECT body FROM current_state WHERE id=1').fetchone()[0])['revision']
+            revision = self._indexed_revision(conn)
             row = conn.execute('''SELECT e.id, e.at, e.action, r.target_event_id AS undone
                                   FROM command_requests q JOIN events e ON e.id=q.event_id
                                   LEFT JOIN reversals r ON r.target_event_id=e.id
@@ -742,7 +865,7 @@ class Store:
             return {'committed': row['undone'] is None, 'undone': row['undone'] is not None,
                     'event_id': row['id'], 'at': row['at'], 'action': row['action'], 'revision': revision}
 
-    def mutate(self, action, payload, revision, client_request_id=None):
+    def mutate(self, action, payload, revision, client_request_id=None, *, prepared=None):
         if not isinstance(payload, dict) or not isinstance(revision, int):
             raise ValueError('请求缺少记录版本')
         if not isinstance(action, str):
@@ -753,8 +876,14 @@ class Store:
             payload_hash = hashlib.sha256(canonical.encode()).hexdigest()
         with self.lock, self.connect() as conn:
             conn.execute('BEGIN IMMEDIATE')
-            before = conn.execute('SELECT body FROM current_state WHERE id=1').fetchone()[0]
-            state = json.loads(before)
+            if prepared is None:
+                before = conn.execute('SELECT body FROM current_state WHERE id=1').fetchone()[0]
+                state = json.loads(before)
+            else:
+                if prepared.state is None or self._indexed_revision(conn) != prepared.revision:
+                    raise Conflict('另一窗口已更新记录。请刷新后重新操作。')
+                before, state = prepared.body, prepared.state
+                prepared.state = None
             if client_request_id:
                 prior = conn.execute('''SELECT q.payload_hash, r.target_event_id AS undone
                                         FROM command_requests q LEFT JOIN reversals r ON r.target_event_id=q.event_id
@@ -775,13 +904,34 @@ class Store:
                 from lab_records import diagnose_record_conflict
                 base = payload.get('base_revision', revision)
                 conflict = diagnose_record_conflict(state, payload, base, revision,
-                    _record_history(conn, before, state['revision'], base),
+                    _record_history(conn, before, state, base),
                     lambda sid: _source_snapshot(conn, sid))
             elif stale:
                 conflict = _diagnose_scoped_conflict(conn, state, action, payload, revision)
             if stale or (conflict and conflict['level'] != 'unrelated'):
                 raise Conflict('另一窗口已更新记录。请刷新后重新操作；本次修改未写入。', conflict)
-            if action not in ['animal_room', 'merge_groups', 'unmerge_groups', 'well_group_save', 'well_group_remove', 'plate_contents', 'plate_experiment_today', 'word_issue', 'word_archive'] and not get_display_group(state, payload.get('id')):
+            # The event projection needs old names. Group reconciliation additionally
+            # consults pre-write wells, including physical members of display groups.
+            previous = {'containers': [c.copy() for c in state['containers']],
+                        'display_groups': [g.copy() for g in state.get('display_groups', [])]}
+            split_groups = action in ('wells', 'activity', 'transfer', 'relocate')
+            compare_recipes = self._recipe_may_change(action, payload) and action != 'create'
+            for c in previous['containers']:
+                groups = c.get('well_groups', []) if split_groups else []
+                if groups or compare_recipes:
+                    c['wells'] = c['wells'].copy()
+                if groups:
+                    c['well_groups'] = deepcopy(groups)
+                    # Group reconciliation compares observations before in-place edits.
+                    for key in {key for group in groups for key in group['wells']}:
+                        if key in c['wells']:
+                            c['wells'][key] = deepcopy(c['wells'][key])
+                if action == 'activity' and compare_recipes and c['id'] == payload.get('id'):
+                    keys = payload.get('wells')
+                    for key in keys if isinstance(keys, list) else ():
+                        if isinstance(key, str) and key in c['wells']:
+                            c['wells'][key] = c['wells'][key].copy()
+            if action not in ['undo', 'animal_room', 'merge_groups', 'unmerge_groups', 'well_group_save', 'well_group_remove', 'plate_contents', 'plate_experiment_today', 'word_issue', 'word_archive'] and not get_display_group(state, payload.get('id')):
                 self.add_plate_defaults(conn, state)
                 self.add_well_defaults(conn, state)
                 self.add_medium_defaults(conn, state)
@@ -820,30 +970,15 @@ class Store:
                 if payload is None:
                     return state
             elif action == 'create':
-                name = str(payload.get('name', '')).strip()
-                kind = payload.get('type', '')
-                if not name or len(name) > 120:
-                    raise ValueError('容器名称须为 1–120 个字符')
-                quantity = normalize_quantity(kind, payload.get('quantity', 1))
-                keys = coordinates(kind, quantity)
-                recipe = {}
-                if 'medium' in payload:
-                    recipe = merge_medium(None, payload['medium'])
-                    if not recipe['base']:
-                        raise ValueError('请填写完全培养基的基础培养基名称')
-                state['containers'].append({
-                    'id': 'C-' + uuid.uuid4().hex[:10].upper(), 'name': name,
-                    'type': kind, 'quantity': quantity, 'location': str(payload.get('location',''))[:300],
-                    'status': 'active', 'created_at': now, 'checked_date': '',
-                    'default_treated_at': '',
-                    'well_defaults': {},
-                    'medium_defaults': recipe,
-                    'wells': {key: empty_well() for key in keys}})
+                state['containers'].append(new_culture_container(payload, now))
+            elif action == 'flow_sort_destination':
+                from flow_sort_destinations import apply_sorting_destination
+                payload = apply_sorting_destination(state, payload, now, self.validate_well)
             elif action == 'undo':
-                candidate=self._undo_candidate(conn)
+                candidate=self._undo_candidate(conn, with_state=True)
                 if not candidate or type(payload.get('target_event_id')) is not int or payload['target_event_id']!=candidate['id']:
                     raise ValueError('只能撤销最近一条尚未撤销的变更；请重新打开撤销预览')
-                actual=json.loads(before);expected=loads_state_blob(candidate['after_state'])
+                actual=state.copy();expected=loads_state_blob(candidate['after_state'])
                 actual.pop('revision',None);expected.pop('revision',None)
                 if actual!=expected:raise Conflict('当前状态与撤销目标不一致，未执行回退')
                 state=loads_state_blob(candidate['before_state']);state['revision']=revision
@@ -919,14 +1054,14 @@ class Store:
                     record['post_operation_endings']=endings
                     payload={**payload,'finish_sampling':endings}
                 from well_groups import reconcile_transfer_groups
-                reconcile_transfer_groups(state, json.loads(before), record, now)
+                reconcile_transfer_groups(state, previous, record, now)
                 conn.execute('INSERT INTO transfers VALUES(?,?,?)', (record['id'],record['at'],encode(record)))
                 payload = {**payload, 'mode':record['mode'], 'transfer_id':record['id']}
             elif action == 'relocate':
                 from relocation import apply_relocation
                 record = apply_relocation(state, payload)
                 from well_groups import reconcile_transfer_groups
-                reconcile_transfer_groups(state, json.loads(before), record, now)
+                reconcile_transfer_groups(state, previous, record, now)
                 conn.execute('INSERT INTO transfers VALUES(?,?,?)', (record['id'],record['at'],encode(record)))
                 payload = {**payload, 'transfer_id':record['id']}
             elif action == 'confirm':
@@ -975,9 +1110,9 @@ class Store:
                         container['wells'][key] = well
                     if action == 'wells' and container['type'] in LAYOUTS and 'treated_at' in patch:
                         container['default_treated_at'] = patch['treated_at'].strip()
-                    if action == 'wells' and not projection and uses_shared_defaults(container) and not container.get('well_defaults'):
+                    if action == 'wells' and not projection and uses_shared_defaults(container) and container.get('well_defaults') == {}:
                         container['well_defaults']=next((metadata_defaults(container['wells'][k]) for k in keys if metadata_defaults(container['wells'][k])),{})
-                    if action=='wells' and not projection and uses_shared_defaults(container) and not container.get('medium_defaults'):
+                    if action=='wells' and not projection and uses_shared_defaults(container) and container.get('medium_defaults') == {}:
                         recipe=next((container['wells'][k]['medium'] for k in keys if container['wells'][k].get('medium')),None)
                         if recipe:container['medium_defaults']=deepcopy(recipe)
                 elif action == 'member_status':
@@ -1037,12 +1172,11 @@ class Store:
                 reconcile_well_groups(state, now)
             if action in {'wells', 'activity', 'transfer', 'relocate'}:
                 from well_groups import split_changed_well_groups
-                splits = split_changed_well_groups(state, json.loads(before), now)
+                splits = split_changed_well_groups(state, previous, now)
                 if splits:
                     payload = {**payload, 'well_group_splits': splits}
             if action in ['transfer','relocate','rename']:
-                self.add_well_defaults(conn,state)
-                self.add_medium_defaults(conn,state)
+                fill_new_defaults(state, previous)
             state['revision'] += 1
             body = encode(state)
             conn.execute('UPDATE current_state SET body=? WHERE id=1', (body,))
@@ -1053,11 +1187,89 @@ class Store:
                              (client_request_id, payload_hash, inserted.lastrowid))
             if undo_target is not None:
                 conn.execute('INSERT INTO reversals VALUES(?,?,?)',(undo_target,inserted.lastrowid,now))
-            aging = conn.execute('SELECT id FROM events ORDER BY id DESC LIMIT 1 OFFSET ?',
-                                 (RECENT_EVENTS,)).fetchone()
-            if aging:
-                self._compress_event(conn, aging['id'])
+            conn.commit()
+            self._remember_committed_event(conn, inserted.lastrowid, now, action, payload, previous, state, undo_target)
+            if inserted.lastrowid > RECENT_EVENTS:
+                self._schedule_history_compression()
         return state
+
+    def _schedule_history_compression(self):
+        if self._maintenance_stop.is_set():
+            return
+        self._compression_after = time.monotonic() + 0.8
+        if self._compression_running:
+            return
+        self._compression_running = True
+        timer = threading.Timer(0.8, self._compress_pending_history)
+        timer.daemon = True
+        try:
+            timer.start()
+        except RuntimeError:
+            self._compression_running = False
+            logging.getLogger(__name__).exception('Could not schedule event compression')
+
+    def _compress_pending_history(self):
+        retries = 0
+        while not self._maintenance_stop.is_set():
+            deadline = self._compression_after
+            remaining = max(0.0, deadline - time.monotonic())
+            if self._maintenance_stop.wait(remaining):
+                break
+            if deadline != self._compression_after:
+                continue
+            try:
+                if self.db.is_file() and self._compress_aging_event():
+                    retries = 0
+                    self._maintenance_stop.wait(0.04)
+                    continue
+            except sqlite3.OperationalError as error:
+                code = getattr(error, 'sqlite_errorcode', 0) & 0xff
+                busy = (code in (getattr(sqlite3, 'SQLITE_BUSY', 5), getattr(sqlite3, 'SQLITE_LOCKED', 6))
+                        or 'locked' in str(error).lower())
+                if busy and retries < 5:
+                    retries += 1
+                    self._maintenance_stop.wait(0.1 * retries)
+                    continue
+                if self.db.is_file():
+                    logging.getLogger(__name__).exception('Could not compress an aging event')
+            except Exception:
+                if self.db.is_file():
+                    logging.getLogger(__name__).exception('Could not compress an aging event')
+            with self.lock:
+                # A new commit may have arrived while the final lookup or retry was running.
+                if deadline != self._compression_after:
+                    retries = 0
+                    continue
+                self._compression_running = False
+                return
+        with self.lock:
+            self._compression_running = False
+
+    def _compress_aging_event(self, keep_recent=10):
+        with self.connect(timeout=0.2, maintenance=True) as conn:
+            epoch = self._cache_epoch
+            row = conn.execute("""
+                SELECT id, before_state, after_state, after_rev FROM events
+                WHERE id <= (SELECT id FROM events ORDER BY id DESC LIMIT 1 OFFSET ?)
+                AND (typeof(before_state)='text' OR typeof(after_state)='text')
+                ORDER BY id DESC LIMIT 1
+            """, (keep_recent,)).fetchone()
+        if not row:
+            return False
+        rev = row['after_rev']
+        if rev is None:
+            rev = loads_state_blob(row['after_state']).get('revision')
+        before, after = pack_state_blob(row['before_state']), pack_state_blob(row['after_state'])
+        if self._maintenance_stop.is_set():
+            return False
+        with self.connect(timeout=0.2, maintenance=True) as conn:
+            if epoch is not self._cache_epoch:
+                return True
+            conn.execute("""
+                UPDATE events SET before_state=?, after_state=?, after_rev=? WHERE id=?
+                AND (typeof(before_state)='text' OR typeof(after_state)='text')
+            """, (before, after, rev, row['id']))
+        return True
 
     @staticmethod
     def _compress_event(conn, event_id):
@@ -1127,10 +1339,24 @@ class Store:
                 return None
             return self.snapshot(now, 'auto')
 
-    def snapshots(self):
+    def snapshots(self, *, day=None, limit=None, before_id=None, paged=False):
+        clauses, args = [], []
+        if day is not None:
+            clauses.append('date=?')
+            args.append(day)
+        if before_id is not None:
+            clauses.append('(at,rowid) < (SELECT at,rowid FROM snapshots WHERE rowid=?)')
+            args.append(before_id)
+        where = ' WHERE ' + ' AND '.join(clauses) if clauses else ''
         with self.connect() as conn:
-            return [{**dict(row), 'verified': bool(row['verified'])} for row in conn.execute(
-                'SELECT id,date,at,source,verified FROM snapshots ORDER BY at DESC,rowid DESC')]
+            rows = []
+            for row in conn.execute('SELECT rowid,id,date,at,source,verified FROM snapshots' + where +
+                                    ' ORDER BY at DESC,rowid DESC LIMIT ?', (*args, -1 if limit is None else limit + 1)):
+                item = dict(row)
+                cursor = item.pop('rowid')
+                item['verified'] = bool(item['verified'])
+                rows.append((cursor, item))
+            return _list_page(rows, limit, paged)
 
     def get_snapshot(self, snapshot_id):
         with self.connect() as conn:
@@ -1142,24 +1368,22 @@ class Store:
             result['verified'] = bool(result['verified'])
             return result
 
-    def events(self, container_id=None):
+    def events(self, container_id=None, *, wait=True, limit=200, before_id=None, paged=False):
+        if wait:
+            self._wait_for_history()
         with self.lock, self.connect() as conn:
             conn.execute('BEGIN')
             entries = self._scoped_event_entries(conn, container_id)
-            selected = []
-            for entry in entries:
-                selected.append(entry)
-                if len(selected) == 200:
-                    break
-            return self._event_payloads(conn, selected)
+            selected = list(islice((entry for entry in entries if before_id is None or entry['event_id'] < before_id), limit + 1))
+            return _list_page([(item['id'], item) for item in self._event_payloads(conn, selected)], limit, paged)
 
     def _scoped_event_entries(self, conn, container_id):
         # Resolve current display-group membership without changing historical names.
-        entries = self._event_entries(conn, None)
+        entries = self._event_entries(conn, None)[0]
         if not container_id:
             return iter(entries)
-        state = json.loads(conn.execute('SELECT body FROM current_state').fetchone()[0])
-        group = get_display_group(state, container_id)
+        groups = json.loads(conn.execute("SELECT COALESCE(json_extract(body,'$.display_groups'),'[]') FROM current_state").fetchone()[0])
+        group = get_display_group({'display_groups': groups}, container_id)
         related_ids = {container_id, *(group['container_ids'] if group else [])}
         return (entry for entry in entries if entry['action'] == 'confirm'
                 or related_ids.intersection(entry['container_ids']))
@@ -1183,7 +1407,7 @@ class Store:
         return events
 
     def event_feed(self, container_id=None, *, q='', domain='', ops_only=False, undone_only=False,
-                   date_from='', date_to='', before_id=None, limit=100):
+                   date_from='', date_to='', before_id=None, limit=100, wait=True):
         from workday import EVENT_DOMAINS
         domain = '' if domain == 'all' else domain
         if domain and domain not in EVENT_DOMAINS:
@@ -1203,6 +1427,8 @@ class Store:
         total = filtered_total = undone_count = 0
         selected = []
         has_more = False
+        if wait:
+            self._wait_for_history()
         with self.lock, self.connect() as conn:
             conn.execute('BEGIN')
             for entry in self._scoped_event_entries(conn, container_id):
@@ -1246,122 +1472,473 @@ class Store:
             record['undone']=bool(reversed_row);record['undone_at']=reversed_row['at'] if reversed_row else None
             return record
 
-    def get_lab_record(self,record_id,snapshot_id=None):
-        state=self.get_snapshot(snapshot_id)['state'] if snapshot_id else self.state()
+    def get_lab_record(self,record_id,snapshot_id=None,*,state=None):
+        if snapshot_id:
+            state=self.get_snapshot(snapshot_id)['state']
+        elif state is None:
+            state=self.prepare_command().state
         record=next((r for r in state.get('lab_records',[]) if r['id']==record_id),None)
         if not record:raise ValueError('实验记录不存在于所选版本')
         return deepcopy(record)
 
-    def transfers(self, container_id):
+    def captured_lab_record(self, record_id, revision, version):
+        """Cold, explicit drill-down. Load one exact frozen revision, never the current lookalike."""
+        revision, version = int(revision), int(version)
+        if revision < 0 or version < 1:
+            raise ValueError('无效关联版本')
         with self.connect() as conn:
-            current_state=json.loads(conn.execute('SELECT body FROM current_state').fetchone()[0])
-            group=get_display_group(current_state,container_id)
+            conn.execute('BEGIN')
+            head = self._indexed_revision(conn)
+            if revision == head:
+                row = conn.execute('SELECT body FROM current_state WHERE id=1').fetchone()
+            else:
+                row = conn.execute('SELECT after_state FROM events WHERE after_rev=? ORDER BY id DESC LIMIT 1',
+                                   (revision,)).fetchone()
+                if row is None and revision < head:
+                    row = conn.execute('SELECT before_state FROM events WHERE after_rev=? ORDER BY id LIMIT 1',
+                                       (revision+1,)).fetchone()
+            frozen = loads_state_blob(row[0]) if row else {}
+        if frozen.get('revision') == revision:
+            for record in frozen.get('lab_records', ()):
+                if record['id'] == record_id and record['version'] == version:
+                    return record
+        raise ValueError('找不到所选引用时的实验记录版本')
+
+    def transfers(self, container_id, *, state=None, limit=None, before_id=None, paged=False):
+        with self.connect() as conn:
+            conn.execute('BEGIN')
+            if state is None:
+                groups = conn.execute("SELECT COALESCE(json_extract(body,'$.display_groups'),'[]') FROM current_state").fetchone()[0]
+                state = {'display_groups': json.loads(groups)}
+            group=get_display_group(state,container_id)
             related_ids={container_id,*(group['container_ids'] if group else [])}
+            reversed_transfers = {}
+            for transfer_id, at in conn.execute("""
+                SELECT json_extract(e.payload,'$.transfer_id'), r.at
+                FROM reversals r CROSS JOIN events e ON e.id=r.target_event_id
+                WHERE json_type(e.payload,'$.transfer_id')='text' ORDER BY r.target_event_id
+            """):
+                reversed_transfers.setdefault(transfer_id, at)
             records = []
-            for row in conn.execute('SELECT body FROM transfers ORDER BY rowid DESC'):
+            where, args = (' WHERE rowid < ?', (before_id,)) if before_id is not None else ('', ())
+            for row in conn.execute('SELECT rowid,body FROM transfers' + where + ' ORDER BY rowid DESC', args):
                 record = json.loads(row['body'])
                 if any(x['id'] in related_ids for x in record['sources']+record['targets']):
-                    reversed_row=conn.execute("SELECT r.at FROM events e JOIN reversals r ON r.target_event_id=e.id WHERE json_extract(e.payload,'$.transfer_id')=?",(record['id'],)).fetchone()
-                    records.append({**{key:record[key] for key in ['id','mode','at','sources','targets']},**({'cell_line_passage':True} if record.get('cell_line_passage') else {}),'undone':bool(reversed_row),'undone_at':reversed_row['at'] if reversed_row else None})
-            return records
+                    undone_at = reversed_transfers.get(record['id'])
+                    records.append((row['rowid'], {**{key:record[key] for key in ['id','mode','at','sources','targets']},
 
-    def _undo_candidate(self,conn):
-        return conn.execute("SELECT e.* FROM events e LEFT JOIN reversals r ON r.target_event_id=e.id WHERE e.action!='undo' AND r.target_event_id IS NULL ORDER BY e.id DESC LIMIT 1").fetchone()
+                        **({'cell_line_passage':True} if record.get('cell_line_passage') else {}),'undone':undone_at is not None,'undone_at':undone_at}))
+                    if limit is not None and len(records) > limit:
+                        break
+            return _list_page(records, limit, paged)
 
-    def undo_info(self):
-        from workday import event_entry
-        with self.connect() as conn:
-            row=self._undo_candidate(conn)
-            if not row:return None
-            entry=event_entry(conn,row)
-            return {'event_id':row['id'],'action':row['action'],'title':entry['title'],'at':row['at'],'containers':entry['containers'],'summary':entry['summary']}
+    @staticmethod
+    def _history_position(conn):
+        return tuple(conn.execute(
+            'SELECT (SELECT COUNT(*) FROM events), (SELECT COALESCE(MAX(id), 0) FROM events)'
+        ).fetchone())
 
-    def _event_entries(self, conn, max_revision):
-        """Project append-only events once. Caller holds lock and a read transaction."""
+    def _history_available(self, conn, position=None):
+        ready = self._history_cursor == (self._history_position(conn) if position is None else position)
+        if not ready or self._legacy_pending:
+            self._schedule_history_worker()
+        return ready
+
+    def _history_entry(self, conn, event_id, *, wait=False):
+        if wait:
+            self._wait_for_history()
+        self._history_available(conn)
+        item = self._event_cache.get(event_id)
+        if item is None:
+            raise HistoryPreparing()
+        return item[1]
+
+    @staticmethod
+    def _event_reversals(conn):
+        return [tuple(row) for row in conn.execute('''
+            SELECT r.target_event_id, r.undo_event_id, r.at, e.after_rev
+            FROM reversals r LEFT JOIN events e ON e.id = r.undo_event_id
+            ORDER BY r.target_event_id
+        ''')]
+
+    def _advance_legacy_defaults(self, position, at, action, payload, state):
+        previous = position[0] - 1, position[1] - 1
+        containers = {c['id']: c for c in state['containers']}
+        encoded = encode(payload)
+        for key, (covered, event_id, _) in self._legacy_defaults.items():
+            if event_id or covered != previous:
+                continue
+            field, cid, created_at = key
+            wells = containers.get(cid, {}).get('wells', {})
+            if field == 'well_defaults':
+                if action == 'wells' and payload.get('id') == cid:
+                    for selected in payload.get('wells', ()):
+                        default = metadata_defaults(wells.get(selected))
+                        if default:
+                            self._legacy_defaults[key] = (position, position[1], default)
+                            break
+                    else:
+                        self._legacy_defaults[key] = (position, 0, None)
+                else:
+                    self._legacy_defaults[key] = (position, 0, None)
+            else:
+                default = next((w['medium'] for w in wells.values() if w.get('medium')), None)
+                if action == 'undo' or default is None:
+                    self._legacy_defaults[key] = (position, 0, None)
+                elif encode(cid) in encoded or (action == 'create' and at == created_at):
+                    self._legacy_defaults[key] = (position, position[1], deepcopy(default))
+                elif not payload.get('transfer_id'):
+                    self._legacy_defaults[key] = (position, 0, None)
+
+    def _remember_committed_event(self, conn, event_id, at, action, payload, before, after, undo_target):
         from workday import event_entry, event_metadata
-        count, newest = conn.execute(
-            'SELECT (SELECT COUNT(*) FROM events), COALESCE(MAX(id), 0) FROM events'
-        ).fetchone()
-        cursor = self._event_cursor
-        rebuild = newest < cursor or count != len(self._event_cache) + newest - cursor
-        if rebuild:
-            cursor = 0
-        if newest > cursor or rebuild:
-            current_state = json.loads(conn.execute('SELECT body FROM current_state').fetchone()[0])
-            # Historical name changes carry their target IDs in the command payload.
-            # Include reverted commands so a batch spanning an undo uses their historical names.
-            changed_names = {row[0] for row in conn.execute("""
-                WITH name_changes AS (
-                    SELECT action, payload FROM events
-                    WHERE id > ? AND action IN ('rename','merge_groups','unmerge_groups','transfer')
-                    UNION ALL
-                    SELECT e.action, e.payload FROM reversals r JOIN events e ON e.id=r.target_event_id
-                    WHERE r.undo_event_id > ? AND e.action IN ('rename','merge_groups','unmerge_groups','transfer')
-                )
-                SELECT json_extract(payload, '$.id') FROM name_changes WHERE action != 'transfer'
-                UNION
-                SELECT json_extract(u.value, '$.id') FROM name_changes,
-                    json_each(name_changes.payload, '$.target_updates') u WHERE action='transfer'
-            """, (cursor, cursor))}
-            stable_names = {item['id']: item['name'] for item in
-                            current_state['containers'] + current_state.get('display_groups', [])
-                            if item['id'] not in changed_names}
-            history = {} if rebuild else self._event_cache
-            additions = {}
 
-            def projected_entry(event_id):
-                item = additions.get(event_id) or history.get(event_id)
-                return item[1] if item is not None else None
+        def projected_entry(event_id):
+            item = self._event_cache.get(event_id)
+            return item[1] if item is not None else None
 
-            for row in conn.execute("""SELECT id, at, action, payload,
-                       COALESCE(after_rev, CASE WHEN typeof(after_state)='text'
-                           THEN json_extract(after_state, '$.revision') END) AS revision
-                       FROM events WHERE id > ? ORDER BY id""", (cursor,)):
-                payload = json.loads(row['payload'])
-                record_terms = []
-                entry = event_entry(conn, row, projected_entry, payload, stable_names, record_terms)
-                additions[row['id']] = (row['revision'], entry, *event_metadata(entry, payload, record_terms))
-            history.update(additions)
-            self._event_cache = history
-            self._event_cursor = newest
+        try:
+            if undo_target is not None and projected_entry(undo_target) is None:
+                self._history_available(conn)
+                return
+            terms = []
+            row = {'id': event_id, 'at': at, 'action': action, 'payload': None}
+            entry = event_entry(conn, row, projected_entry, payload, record_terms=terms,
+                                snapshots={'before_state': before, 'after_state': after})
+            self._event_cache[event_id] = (after['revision'], entry, *event_metadata(entry, payload, terms))
+            if self._recipe_may_change(action, payload):
+                previous = {item['id']: item for item in before['containers']}
+                changed = [item for item in after['containers'] if any(
+                    item.get(field) != previous.get(item['id'], {}).get(field)
+                    for field in ('wells', 'medium_defaults'))]
+                self._recipe_live = None
+                self._recipe_generation += 1
+                recipes = self._recipes_from_containers(changed)
+                if action == 'cryo_withdraw_vials' and payload.get('medium'):
+                    recipe = merge_medium(None, payload['medium'])
+                    recipes.setdefault(recipe_key(recipe), recipe)
+                if recipes:
+                    self._recipe_events[event_id] = recipes
+            if undo_target is not None:
+                self._recipe_live = None
+                self._recipe_generation += 1
 
+            position = self._history_position(conn)
+            if self._legacy_defaults and position[1] == event_id:
+                self._advance_legacy_defaults(position, at, action, payload, after)
+            count, cursor = self._history_cursor
+            if position == (count + 1, event_id) and event_id == cursor + 1:
+                self._history_cursor = position
+            else:
+                self._history_available(conn)
+        except Exception:
+            logging.getLogger(__name__).exception('Could not project committed Lab Note event')
+            self._history_available(conn)
+
+    @staticmethod
+    def _indexed_revision(conn):
+        if hasattr(conn, 'blobopen'):
+            with closing(conn.blobopen('current_state', 'body', 1, readonly=True)) as blob:
+                prefix = blob.read(128)
+        else:
+            prefix = conn.execute('SELECT substr(CAST(body AS BLOB),1,128) FROM current_state WHERE id=1').fetchone()[0]
+        match = re.match(rb'\s*\{\s*"revision"\s*:\s*(\d+)\s*[,}]', prefix)
+        if match:
+            return int(match[1])
+        # Older imports can store top-level fields in a different order.
+        return conn.execute("SELECT json_extract(body,'$.revision') FROM current_state WHERE id=1").fetchone()[0]
+
+    def pulse(self, *, desktop=True, revision=None):
+        with self.connect() as conn:
+            conn.execute('BEGIN')
+            if revision is None:
+                revision = self._indexed_revision(conn)
+            count, newest = conn.execute("SELECT count(*), (SELECT id FROM snapshots ORDER BY rowid DESC LIMIT 1) FROM snapshots").fetchone()
+            ready = self._history_available(conn) and not self._legacy_pending
+        status = self.backup_status(marker_only=True) if desktop else {}
+        return {'revision': revision, 'today': current_time().date().isoformat(), 'snapshot_marker': f'{count}:{newest or ""}',
+                'history_ready': ready, **status}
+
+    def start_history_warmup(self):
+        with self.connect() as conn:
+            self._history_available(conn)
+
+    def stop_history_warmup(self):
+        with self._history_condition:
+            self._maintenance_stop.set()
+            worker = self._history_worker
+            self._history_condition.notify_all()
+        if worker and worker is not threading.current_thread():
+            worker.join()
+
+    def _schedule_history_worker(self):
+        if self._history_worker is None and not self._maintenance_stop.is_set():
+            self._history_error = False
+            self._history_worker = threading.Thread(target=self._warm_history, args=(self._cache_epoch,),
+                                                    name='lab-note-history', daemon=True)
+            self._history_worker.start()
+
+    def _wait_for_history(self):
+        with self._history_condition:
+            while True:
+                with self.connect() as conn:
+                    if self._history_available(conn):
+                        return
+                if self._maintenance_stop.is_set():
+                    raise HistoryPreparing()
+                self._history_condition.wait()
+                if self._history_error or self._maintenance_stop.is_set():
+                    raise HistoryPreparing()
+
+    def _warm_history(self, epoch):
+        from workday import event_entry, event_metadata
+        try:
+            while True:
+                # Use short connections so imports can replace files on Windows.
+                with self.connect() as conn:
+                    if epoch is not self._cache_epoch or self._maintenance_stop.is_set():
+                        return
+                    count, cursor = self._history_cursor
+                    position = self._history_position(conn)
+                    if position == (count, cursor):
+                        break
+                    if position[1] < cursor or (position[1] - cursor != position[0] - count and position[0] - count != conn.execute(
+                            'SELECT count(*) FROM events WHERE id>?', (cursor,)).fetchone()[0]):
+                        self._event_cache.clear()
+                        self._recipe_events.clear()
+                        self._recipe_generation += 1
+                        count = cursor = 0
+                    row = conn.execute('SELECT id,at,action,payload,after_rev FROM events WHERE id>? ORDER BY id LIMIT 1', (cursor,)).fetchone()
+                    if row is None:
+                        self._history_cursor = position
+                        break
+                    eid, _, action, raw, revision = row
+                    if eid not in self._event_cache:
+                        payload, snapshots, terms = json.loads(raw), {}, []
+                        if revision is None or self._recipe_may_change(action, payload):
+                            after = loads_state_blob(conn.execute('SELECT after_state FROM events WHERE id=?', (eid,)).fetchone()[0])
+                            snapshots['after_state'] = after
+                            revision = after['revision']
+                            if self._recipe_may_change(action, payload):
+                                recipes = self._recipes_from_containers(after['containers'])
+                                if action == 'cryo_withdraw_vials' and payload.get('medium'):
+                                    recipe = merge_medium(None, payload['medium'])
+                                    recipes.setdefault(recipe_key(recipe), recipe)
+                                if recipes:
+                                    self._recipe_events[eid] = recipes
+                                    self._recipe_generation += 1
+                        def lookup(event_id):
+                            entry = self._event_cache.get(event_id)
+                            return entry[1] if entry else None
+                        entry = event_entry(conn, row, lookup, payload, record_terms=terms, snapshots=snapshots)
+                        self._event_cache[eid] = (revision, entry, *event_metadata(entry, payload, terms))
+                    self._history_cursor = count + 1, eid
+                    self._recipe_live = None
+                time.sleep(0)
+            self._warm_legacy_defaults(epoch)
+        except Exception:
+            with self.lock:
+                if epoch is self._cache_epoch and not self._maintenance_stop.is_set():
+                    self._history_error = True
+                    logging.getLogger(__name__).exception('Could not prepare Lab Note history')
+        finally:
+            with self._history_condition:
+                if epoch is self._cache_epoch:
+                    self._history_worker = None
+                    if self._legacy_pending and not self._history_error:
+                        self._schedule_history_worker()
+                self._history_condition.notify_all()
+
+    def _warm_legacy_defaults(self, epoch):
+        with self.lock:
+            pending = self._legacy_pending.copy()
+            previous = {key: self._legacy_defaults.get(key) for key in pending}
+        if not pending or self._maintenance_stop.is_set() or epoch is not self._cache_epoch:
+            return
+
+        with self.connect() as conn:
+            conn.execute('BEGIN')
+            position = self._history_position(conn)
+            requests = {'well_defaults': {}, 'medium_defaults': {}}
+            for key, cached in previous.items():
+                field, cid, at = key
+                cursor = 0
+                if cached is not None:
+                    covered, event_id, _ = cached
+                    if not event_id and position[0] - covered[0] == position[1] - covered[1] and covered[1] <= position[1]:
+                        cursor = covered[1]
+                requests[field][cid] = (key, {'id': cid, 'at': at, 'after_id': cursor})
+
+            well_requests = requests['well_defaults']
+            well_rows = {}
+            if well_requests:
+                well_rows = {row['id']: json.loads(row['payload']) for row in conn.execute('''
+                    SELECT e.id,e.payload FROM events e JOIN json_each(?) j
+                        ON json_extract(e.payload,'$.id')=json_extract(j.value,'$.id')
+                    WHERE e.action='wells' AND e.id>json_extract(j.value,'$.after_id')
+                        AND NOT EXISTS (SELECT 1 FROM reversals WHERE target_event_id=e.id)
+                    ''', (encode([item[1] for item in well_requests.values()]),))}
+
+            medium_requests = requests['medium_defaults']
+            medium_rows = {}
+            if medium_requests:
+                medium_rows = {row['id']: json.loads(row['containers']) for row in conn.execute('''
+                    WITH requested AS (
+                        SELECT json_extract(value,'$.id') AS cid, json_extract(value,'$.at') AS created_at,
+                               json_extract(value,'$.after_id') AS after_id
+                        FROM json_each(?)
+                    )
+                    SELECT e.id,json_group_array(requested.cid) AS containers
+                    FROM events e LEFT JOIN transfers t ON t.id=json_extract(e.payload,'$.transfer_id')
+                    JOIN requested ON e.id>requested.after_id AND (
+                        instr(e.payload,json_quote(requested.cid))>0
+                        OR (t.id IS NOT NULL AND instr(t.body,json_quote(requested.cid))>0)
+                        OR (e.action='create' AND e.at=requested.created_at))
+                    WHERE e.action!='undo' AND NOT EXISTS (SELECT 1 FROM reversals WHERE target_event_id=e.id)
+                    GROUP BY e.id
+                    ''', (encode([item[1] for item in medium_requests.values()]),))}
+            conn.commit()
+
+        found = {}
+        for event_id in sorted(well_rows.keys() | medium_rows.keys()):
+            if self._maintenance_stop.is_set() or epoch is not self._cache_epoch:
+                return
+            well_payload = well_rows.get(event_id)
+            well_id = well_payload['id'] if well_payload is not None else None
+            well_key = well_requests[well_id][0] if well_id is not None else None
+            medium_keys = {cid: medium_requests[cid][0] for cid in medium_rows.get(event_id, ())
+                           if medium_requests[cid][0] not in found}
+            if (well_key is None or well_key in found) and not medium_keys:
+                continue
+            with self.connect() as conn:
+                if epoch is not self._cache_epoch:
+                    return
+                body = conn.execute('SELECT after_state FROM events WHERE id=?', (event_id,)).fetchone()
+            if body is None:
+                continue
+            for c in loads_state_blob(body[0])['containers']:
+                cid = c['id']
+                if cid == well_id and well_key not in found:
+                    for well in well_payload.get('wells', ()):
+                        default = metadata_defaults(c['wells'].get(well))
+                        if default:
+                            found[well_key] = (position, event_id, default)
+                            break
+                if cid in medium_keys:
+                    default = next((w['medium'] for w in c['wells'].values() if w.get('medium')), None)
+                    if default:
+                        found[medium_keys[cid]] = (position, event_id, default)
+
+        with self._history_condition:
+            if epoch is not self._cache_epoch:
+                return
+            for key, requested_at in pending.items():
+                current = self._legacy_defaults.get(key)
+                if current is None or current[0][1] <= position[1]:
+                    self._legacy_defaults[key] = found.get(key, (position, 0, None))
+                if self._legacy_pending.get(key) == requested_at:
+                    self._legacy_pending.pop(key)
+            self._history_condition.notify_all()
+
+    def _undo_candidate(self, conn, *, with_state=False):
+        columns = 'e.id, e.at, e.action'
+        if with_state:
+            columns += ', e.before_state, e.after_state'
+        return conn.execute(f"""
+            SELECT {columns} FROM events e LEFT JOIN reversals r ON r.target_event_id=e.id
+            WHERE e.action!='undo' AND r.target_event_id IS NULL ORDER BY e.id DESC LIMIT 1
+        """).fetchone()
+
+    def undo_info(self, *, wait=True):
+        if wait:
+            self._wait_for_history()
+        with self.lock, self.connect() as conn:
+            row = self._undo_candidate(conn)
+            if row is None:
+                return None
+            try:
+                entry = self._history_entry(conn, row['id'])
+            except HistoryPreparing:
+                return None
+            return {'event_id':row['id'],'action':row['action'],'title':entry['title'],'at':row['at'],
+                    'containers':deepcopy(entry['containers']),'summary':entry['summary']}
+
+    def _event_entries(self, conn, max_revision, *, require_complete=True, position=None, reversals=None):
+        """Read cached event projections with reversal metadata from this transaction."""
+        position = self._history_position(conn) if position is None else position
+        ready = self._history_available(conn, position)
+        if require_complete and not ready:
+            raise HistoryPreparing()
         undone = {}
-        for row in conn.execute('SELECT target_event_id, undo_event_id, at FROM reversals'):
-            undo_event = self._event_cache.get(row['undo_event_id'])
-            undo_revision = undo_event[0] if undo_event is not None else None
+        reversals = self._event_reversals(conn) if reversals is None else reversals
+        for target_id, undo_id, at, undo_revision in reversals:
+            if undo_revision is None and undo_id in self._event_cache:
+                undo_revision = self._event_cache[undo_id][0]
             if max_revision is None or undo_revision is None or undo_revision <= max_revision:
-                undone[row['target_event_id']] = row['at']
+                undone[target_id] = at
         entries = []
-        for event_id in reversed(self._event_cache):
+        for event_id in sorted(self._event_cache, reverse=True):
             revision, entry, *_ = self._event_cache[event_id]
-            if max_revision is None or revision is None or revision <= max_revision:
+            if event_id <= position[1] and (max_revision is None or revision is None or revision <= max_revision):
                 undone_at = undone.get(event_id)
                 entries.append({**entry, 'undone': bool(undone_at), 'undone_at': undone_at})
-        return entries
+        return entries, entries[0]['event_id'] if entries else None
 
-    def workday(self,now=None):
-        from workday import build_workday
+    def workday(self, now=None, *, state=None, wait=True):
+        from workday import build_workday, snapshot_headers
+        if wait:
+            self._wait_for_history()
+        now = now or current_time()
+        day = now.astimezone(TZ).date().isoformat()
         with self.lock, self.connect() as conn:
             conn.execute('BEGIN')
-            state=json.loads(conn.execute('SELECT body FROM current_state').fetchone()[0])
-            entries = self._event_entries(conn, state['revision'])
-            return build_workday(conn, state, now or current_time(), entries)
+            revision = self._indexed_revision(conn) if state is None else state['revision']
+            position = self._history_position(conn)
+            ready = self._history_available(conn, position)
+            if wait and not ready:
+                raise HistoryPreparing()
+            headers = snapshot_headers(conn, day)
+            reversals = self._event_reversals(conn)
+            key = (day, revision, position, self._history_cursor, ready,
+                   tuple(tuple(row) if row is not None else None for row in headers), tuple(reversals))
+            if key == self._workday_key:
+                return deepcopy(self._workday_result)
+            if state is None:
+                state = json.loads(conn.execute('SELECT body FROM current_state WHERE id=1').fetchone()[0])
+            entries, _ = self._event_entries(conn, revision, require_complete=wait,
+                                             position=position, reversals=reversals)
+            result = build_workday(conn, state, now, preloaded_entries=entries,
+                                   snapshot_revisions=self._snapshot_revisions, headers=headers)
+            result['history_ready'] = ready
+            self._workday_key, self._workday_result = key, result
+            return deepcopy(result)
 
-    def activities(self,container_id=None,day=None,max_revision=None):
+    def activities(self,container_id=None,day=None,max_revision=None,*,state=None,wait=True,
+                   limit=None,before_id=None,paged=False):
+        if wait:
+            self._wait_for_history()
         with self.lock, self.connect() as conn:
             conn.execute('BEGIN')
-            entries = self._event_entries(conn, max_revision)
-            if max_revision is not None and entries:
-                state = loads_state_blob(conn.execute('SELECT after_state FROM events WHERE id=?',
-                                                (entries[0]['event_id'],)).fetchone()[0])
-            else:
-                state = json.loads(conn.execute('SELECT body FROM current_state').fetchone()[0])
-            group = get_display_group(state, container_id)
+            entries, latest_id = self._event_entries(conn, max_revision)
+            group = None
+            if container_id is not None:
+                if state is None and max_revision is not None and latest_id is not None:
+                    state = loads_state_blob(conn.execute('SELECT after_state FROM events WHERE id=?', (latest_id,)).fetchone()[0])
+                elif state is None:
+                    groups = json.loads(conn.execute("SELECT COALESCE(json_extract(body,'$.display_groups'),'[]') FROM current_state").fetchone()[0])
+                    state = {'display_groups': groups}
+                group = get_display_group(state, container_id)
             related_ids = {container_id, *(group['container_ids'] if group else [])}
+        if before_id is not None:
+            anchor = next((e for e in entries if e['event_id'] == before_id), None)
+            entries = [e for e in entries if anchor and (e['occurred_at'], e['event_id']) < (anchor['occurred_at'], before_id)]
         entries=[e for e in entries if (e['is_operation'] or e['action'] in ['check','confirm','word_issue','word_archive'])
                  and (not container_id or related_ids.intersection(e['container_ids'])) and (not day or e['occurred_at'][:10]==day)]
         entries.sort(key=lambda e:(e['occurred_at'],e['event_id']),reverse=True)
-        return deepcopy(entries[:200] if day is None else entries)
+        if limit is None and day is None:
+            limit = 200
+        selected = entries[:limit + 1] if limit is not None else entries
+        return _list_page([(e['event_id'], deepcopy(e)) for e in selected], limit, paged)
 
     def backup(self):
         from word_templates import snapshot_templates

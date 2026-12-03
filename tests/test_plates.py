@@ -20,6 +20,18 @@ class PlateTests(unittest.TestCase):
     def plate(self, kind='Transwell 6孔板'):
         return self.cmd('create', name='Synthetic plate', type=kind)['containers'][-1]['id']
 
+    def test_flow_branches_keep_separate_drafts_for_the_same_plate(self):
+        plate = self.plate('6孔板')
+        day = current_time().date().isoformat()
+        def declare(branch):
+            return self.cmd('plate_experiment_today', id=plate, date=day, kind='flow/'+branch)['lab_records']
+        analysis = declare('assay')[0]
+        sorting = declare('sorting')[1]
+        self.assertEqual([analysis['variant'], sorting['variant']], ['assay', 'sorting'])
+        self.assertEqual(analysis['plate_context'], sorting['plate_context'])
+        self.assertEqual(declare('assay'), [analysis, sorting])
+        self.assertEqual(declare('sorting'), [analysis, sorting])
+
     def test_transwell_sizes_and_low_attachment(self):
         for kind, count in [('Transwell 6孔板', 6), ('Transwell 12孔板', 12),
                             ('Transwell 24孔板', 24), ('低吸附U底96孔板', 96)]:

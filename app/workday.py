@@ -5,7 +5,8 @@ from copy import deepcopy
 from datetime import datetime
 
 from cell_count import normalize_count, count_summary
-from state_codec import loads_state_blob, unpack_state_blob
+from state_codec import loads_state_blob, unpack_state_blob, ZLIB_PREFIX
+from record_evidence import source_containers
 from medium import merge_medium, medium_summary, number, text
 from transfer_cultivation import CULTURE_ACTIONS
 from store import TZ, current_time, layout_only_plate
@@ -97,7 +98,7 @@ def apply_activity(state,payload,now=None):
 EVENT_DOMAINS = ('culture', 'cryo', 'labs', 'animals', 'system')
 LAB_EVENT_ACTIONS = {'lab_record_save', 'lab_well_observations', 'lab_record_merge', 'lab_archive_merge',
                      'word_issue', 'word_archive', 'plate_experiment_today', 'plate_contents',
-                     'pbmc_day0', 'pbmc_correct_well'}
+                     'pbmc_day0', 'pbmc_correct_well', 'flow_sort_destination'}
 SYSTEM_EVENT_ACTIONS = {'undo', 'event_annotation', 'confirm', 'medium_concentration_correct'}
 SETTINGS_EVENT_ACTIONS = {'check', 'confirm', 'cryo_setup_preset', 'cryo_device_save', 'cryo_device_delete',
                           'cryo_rack_save', 'cryo_rack_delete', 'cryo_box_save', 'cryo_box_delete',
@@ -138,13 +139,13 @@ def event_metadata(entry, payload, record_terms=()):
     return search_text, domain, settings
 
 
-def event_entry(conn, row, cache=None, payload=None, stable_names=None, record_terms=None):
+def event_entry(conn, row, cache=None, payload=None, stable_names=None, record_terms=None, snapshots=None):
     row = dict(row)
     p = json.loads(row['payload']) if payload is None else payload
     action = row['action']
     occurred=row['at'];summary='';title=ACTION_NAMES.get(action,action);operation=False
     containers=[];keys=p.get('wells',[])
-    snapshots = {}
+    snapshots = {} if snapshots is None else snapshots
     snapshot_text = {}
     post_endings = None
 
@@ -168,16 +169,25 @@ def event_entry(conn, row, cache=None, payload=None, stable_names=None, record_t
         # Infection saves can also retain an earlier layout when a client omits it.
         if record_terms is None and p.get('container_ids') == [] and p.get('record_type') != 'infection':
             return {}
-        result = conn.execute("""
-            SELECT json_extract(value, '$.all_cell_sources', '$.plate_context', '$.infection_layout', '$.experiment')
-            FROM json_each(?, '$.lab_records') WHERE json_extract(value, '$.id')=? LIMIT 1
-        """, (raw_state('after_state'), p['record_id'])).fetchone()
-        if result is None:
-            return {}
-        sources, context, layout, experiment = json.loads(result[0])
+        if 'after_state' in snapshots:
+            record = next((r for r in snapshots['after_state'].get('lab_records', []) if r['id'] == p['record_id']), {})
+            containers = source_containers(record)
+            context, layout, experiment = (record.get(key) for key in ('plate_context','infection_layout','experiment'))
+        else:
+            result = conn.execute("""
+                SELECT json_extract(value, '$.source_containers', '$.plate_context', '$.infection_layout', '$.experiment'),
+                    CASE WHEN json_type(value, '$.source_containers') IS NULL
+                         THEN json_extract(value, '$.all_cell_sources') END
+                FROM json_each(?, '$.lab_records') WHERE json_extract(value, '$.id')=? LIMIT 1
+            """, (raw_state('after_state'), p['record_id'])).fetchone()
+            if result is None:
+                return {}
+            containers, context, layout, experiment = json.loads(result[0])
+            if containers is None:
+                containers = source_containers({'all_cell_sources':json.loads(result[1]) if result[1] else []})
         if record_terms is not None and experiment:
             record_terms.append(str(experiment))
-        return {'all_cell_sources': sources or [], 'plate_context': context, 'infection_layout': layout or {}}
+        return {'source_containers': containers, 'plate_context': context, 'infection_layout': layout or {}}
 
     def names(ids):
         ids = list(dict.fromkeys(ids))
@@ -202,13 +212,20 @@ def event_entry(conn, row, cache=None, payload=None, stable_names=None, record_t
         containers=names([p['id'], *p.get('container_ids',[]), *p.get('previous_container_ids',[])])
         if action=='merge_groups' and p.get('change')=='update':title='编辑显示分组'
         summary=p['name']+'；原始瓶/皿记录与历史保留'
+    elif action == 'flow_sort_destination':
+        operation = p['mode'] == 'plant'
+        title = '分选回收样本铺板' if operation else '关联分选回收样本去向'
+        containers = [{'id': p['container_id'], 'name': p['container_name']}]
+        sample = ' / '.join(filter(None, (p['sample'], p.get('population'), p.get('collection'))))
+        summary = (f"{p['record_id']} · {sample} → {p['container_name']} / "
+                   + '、'.join(keys) + f" · 回铺日期 {p['date']}")
     elif action=='lab_record_save':
         from lab_records import load_schema
         module=load_schema()['modules'][p['record_type']]
         title=('新增' if p['change']=='create' else '更新')+module['label']+'记录'
         summary=p['title']+' · '+dict(module['statuses'])[p['status']]+' · 记录日期 '+p['record_date']+' · v'+str(p['version'])
         record=lab_record()
-        containers=list({s['container_id']:{'id':s['container_id'],'name':s['container_name']} for s in record.get('all_cell_sources',[])}.values())
+        containers=list(record.get('source_containers', []))
     elif action=='cryo_setup_preset':
         title='初始化冻存设备与盒位'
         summary=f"{p['device_name']}{(' / '+p['rack_name']) if p.get('rack_name') else ''} · {p['box_count']} 盒（{p['grid']}）"
@@ -385,24 +402,45 @@ def event_entry(conn, row, cache=None, payload=None, stable_names=None, record_t
             **({'post_operation_endings':post_endings} if post_endings else {})}
 
 
-def event_rows(conn,max_revision=None):
-    rows=conn.execute("""SELECT e.id,e.at,e.action,e.payload,
-        COALESCE(e.after_rev, json_extract(e.after_state,'$.revision')) AS revision,
-        r.at AS undone_at, COALESCE(u.after_rev, json_extract(u.after_state,'$.revision')) AS undo_revision
-        FROM events e LEFT JOIN reversals r ON r.target_event_id=e.id
-        LEFT JOIN events u ON u.id=r.undo_event_id ORDER BY e.id DESC""")
-    for row in rows:
-        row=dict(row)
-        if max_revision is not None:
-            if row['revision'] > max_revision:continue
-            if row['undo_revision'] is not None and row['undo_revision'] > max_revision:row['undone_at']=None
-        yield row
+def snapshot_revision(conn, snapshot_id):
+    from zlib import decompressobj
+
+    # Locally encoded snapshots start with revision. Legacy imports can put it elsewhere.
+    if hasattr(conn, 'blobopen'):
+        from contextlib import closing
+        rowid = conn.execute('SELECT rowid FROM snapshots WHERE id=?', (snapshot_id,)).fetchone()[0]
+        with closing(conn.blobopen('snapshots', 'state', rowid, readonly=True)) as blob:
+            prefix = blob.read(4096)
+    else:
+        prefix = conn.execute('SELECT substr(CAST(state AS BLOB), 1, 4096) FROM snapshots WHERE id=?',
+                              (snapshot_id,)).fetchone()[0]
+    if prefix.startswith(ZLIB_PREFIX):
+        prefix = decompressobj().decompress(prefix[len(ZLIB_PREFIX):], 512)
+    fields = prefix.decode('utf-8', errors='ignore').lstrip()[1:].lstrip()
+    decoder = json.JSONDecoder()
+    try:
+        key, end = decoder.raw_decode(fields)
+        if key == 'revision':
+            rest = fields[end:].lstrip()[1:].lstrip()
+            value, end = decoder.raw_decode(rest)
+            if type(value) is int and rest[end:].lstrip()[:1] in (',', '}'):
+                return value
+    except ValueError:
+        pass
+    return loads_state_blob(conn.execute('SELECT state FROM snapshots WHERE id=?', (snapshot_id,)).fetchone()[0]).get('revision')
 
 
-def build_workday(conn,state,now,entries=None):
+def snapshot_headers(conn, day):
+    snapshot = conn.execute('''SELECT id,date,at,verified FROM snapshots
+        WHERE date=? ORDER BY at DESC,rowid DESC LIMIT 1''', (day,)).fetchone()
+    baseline = conn.execute('''SELECT id,date,at FROM snapshots
+        WHERE date<? ORDER BY date DESC,at DESC,rowid DESC LIMIT 1''', (day,)).fetchone()
+    return snapshot, baseline
+
+
+def build_workday(conn,state,now,preloaded_entries,snapshot_revisions=None,headers=None):
     day=now.astimezone(TZ).date().isoformat()
-    if entries is None:
-        entries=[event_entry(conn,row) for row in event_rows(conn,state['revision'])]
+    entries=preloaded_entries
     entries=[e for e in entries if e['occurred_at'][:10]==day]
     entries.sort(key=lambda e:(e['occurred_at'],e['event_id']),reverse=True)
     rows=[]
@@ -420,10 +458,17 @@ def build_workday(conn,state,now,entries=None):
                      'active_treatment_count':sum(len(w.get('active_treatments',[])) for w in active_members)})
     active=[c for c in rows if c['status']=='active']
     reviewable=[c for c in active if not c['layout_only']]
-    snapshot=conn.execute("SELECT id,date,at,verified,state FROM snapshots WHERE date=? ORDER BY at DESC LIMIT 1",(day,)).fetchone()
+    snapshot, baseline = snapshot_headers(conn, day) if headers is None else headers
     if snapshot:
-        snapshot=dict(snapshot);snapshot['revision']=loads_state_blob(snapshot.pop('state'))['revision'];snapshot['up_to_date']=snapshot['revision']==state['revision']
-    baseline=conn.execute('SELECT id,date,at FROM snapshots WHERE date<? ORDER BY date DESC,at DESC LIMIT 1',(day,)).fetchone()
+        snapshot_id = snapshot['id']
+        if snapshot_revisions is not None and snapshot_id in snapshot_revisions:
+            snap_rev = snapshot_revisions[snapshot_id]
+        else:
+            snap_rev = snapshot_revision(conn, snapshot_id)
+            if snapshot_revisions is not None:
+                snapshot_revisions[snapshot_id] = snap_rev
+        snapshot={'id':snapshot['id'],'date':snapshot['date'],'at':snapshot['at'],'verified':snapshot['verified'],
+                  'revision':snap_rev,'up_to_date':snap_rev==state['revision']}
     return {'date':day,'revision':state['revision'],'counts':{'active':len(active),'pending':sum(not c['checked'] for c in reviewable),
             'checked':sum(c['checked'] for c in reviewable),'operations':sum(e['is_operation'] and not e['undone'] for e in entries),
             'edits':sum(not e['is_operation'] and not e['undone'] and e['action'] not in ['check','confirm','undo'] for e in entries)},

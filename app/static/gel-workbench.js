@@ -474,7 +474,7 @@ window.GelWorkbench = (() => {
     if(b)paintSlot(editor.record,g,l,b);
   }
   function animalOrigin(rec,current,t,row) {
-    const rows=(record,table)=>record?.tables?.[table] || [];
+    const rows=labCaptureRows;
     const animalOf=(record,specimen)=>rows(record,'animals').find(a=>a.animal_id===specimen?.animal_id);
     if(t==='animals' || t==='specimens') {
       const owner=t==='animals'?row:animalOf(rec,row);
@@ -503,7 +503,7 @@ window.GelWorkbench = (() => {
       const tables=rec.type==='animal' && rec.variant==='study' ? (wb(r)?['specimens']:['specimens','animals']) :
         wb(r) && rec.type==='western' && ['protein','bca'].includes(rec.variant) ? ['samples'] :
         !wb(r) && rec.type==='pcr' && rec.variant==='extraction' ? ['samples'] : [];
-      for (const t of tables) for (const row of dataRows(rec,t)) {
+      for (const t of tables) for (const row of labCaptureRows(rec,t)) {
         const sample=row.sample || row.sample_id || row.animal_id;
         if (!sample || !row.row_id) continue;
         const link={record_id:rec.id,version:rec.version,table:t,row_id:row.row_id};
