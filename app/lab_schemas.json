@@ -608,7 +608,8 @@
                 {
                   "key": "source",
                   "label": "细胞来源",
-                  "type": "source"
+                  "type": "source",
+                  "accepts_animal_specimens": true
                 },
                 {
                   "key": "group",
@@ -839,7 +840,8 @@
                 {
                   "key": "source",
                   "label": "细胞来源",
-                  "type": "source"
+                  "type": "source",
+                  "accepts_animal_specimens": true
                 },
                 {
                   "key": "group",
@@ -969,7 +971,8 @@
                 {
                   "key": "source",
                   "label": "细胞来源",
-                  "type": "source"
+                  "type": "source",
+                  "accepts_animal_specimens": true
                 },
                 {
                   "key": "well",
@@ -1076,7 +1079,8 @@
                 {
                   "key": "source",
                   "label": "细胞来源",
-                  "type": "source"
+                  "type": "source",
+                  "accepts_animal_specimens": true
                 },
                 {
                   "key": "lane",
@@ -1300,7 +1304,8 @@
                 {
                   "key": "source",
                   "label": "细胞来源",
-                  "type": "source"
+                  "type": "source",
+                  "accepts_animal_specimens": true
                 },
                 {
                   "key": "volume",
@@ -1440,7 +1445,8 @@
                 {
                   "key": "source",
                   "label": "细胞来源",
-                  "type": "source"
+                  "type": "source",
+                  "accepts_animal_specimens": true
                 },
                 {
                   "key": "position",
@@ -1581,7 +1587,8 @@
                 {
                   "key": "source",
                   "label": "细胞来源",
-                  "type": "source"
+                  "type": "source",
+                  "accepts_animal_specimens": true
                 },
                 {
                   "key": "plate",
@@ -1783,7 +1790,8 @@
                 {
                   "key": "source",
                   "label": "细胞来源",
-                  "type": "source"
+                  "type": "source",
+                  "accepts_animal_specimens": true
                 },
                 {
                   "key": "well",
@@ -2028,7 +2036,8 @@
                 {
                   "key": "source",
                   "label": "细胞来源",
-                  "type": "source"
+                  "type": "source",
+                  "accepts_animal_specimens": true
                 },
                 {
                   "key": "plate",
@@ -2836,6 +2845,454 @@
                   "key": "notes",
                   "label": "备注",
                   "type": "text"
+                }
+              ]
+            }
+          ]
+        }
+      }
+    },
+    "animal": {
+      "label": "动物实验",
+      "prefix": "ANIM",
+      "statuses": [
+        [
+          "draft",
+          "草稿"
+        ],
+        [
+          "planned",
+          "计划"
+        ],
+        [
+          "running",
+          "进行中"
+        ],
+        [
+          "completed",
+          "已完成"
+        ],
+        [
+          "cancelled",
+          "已取消"
+        ]
+      ],
+      "variants": {
+        "study": {
+          "label": "动物实验记录",
+          "sections": [
+            {
+              "fields": [
+                "species",
+                "strain",
+                "model",
+                "approval_id",
+                "operator",
+                "objective"
+              ]
+            },
+            {
+              "tables": [
+                "animals",
+                "observations",
+                "specimens"
+              ]
+            },
+            {
+              "label": "终点和本轮总结",
+              "fields": [
+                "endpoint_notes",
+                "result_notes"
+              ],
+              "collapsed": true
+            }
+          ],
+          "fields": [
+            {
+              "key": "objective",
+              "label": "实验目的",
+              "type": "textarea"
+            },
+            {
+              "key": "species",
+              "label": "物种",
+              "type": "text"
+            },
+            {
+              "key": "strain",
+              "label": "品系",
+              "type": "text"
+            },
+            {
+              "key": "model",
+              "label": "动物模型",
+              "type": "text"
+            },
+            {
+              "key": "approval_id",
+              "label": "伦理批准编号",
+              "type": "text"
+            },
+            {
+              "key": "operator",
+              "label": "记录人",
+              "type": "text"
+            },
+            {
+              "key": "endpoint_notes",
+              "label": "终点记录",
+              "type": "textarea"
+            },
+            {
+              "key": "result_notes",
+              "label": "结果与本轮总结",
+              "type": "textarea"
+            }
+          ],
+          "tables": [
+            {
+              "key": "animals",
+              "label": "动物个体与分组",
+              "add_label": "＋ 登记动物",
+              "primary_columns": [
+                "animal_id",
+                "group",
+                "cage",
+                "status",
+                "source"
+              ],
+              "columns": [
+                {
+                  "key": "animal_id",
+                  "label": "动物编号",
+                  "type": "text",
+                  "required": true
+                },
+                {
+                  "key": "group",
+                  "label": "实验组别",
+                  "type": "text"
+                },
+                {
+                  "key": "cage",
+                  "label": "笼号",
+                  "type": "text"
+                },
+                {
+                  "key": "sex",
+                  "label": "性别",
+                  "type": "text"
+                },
+                {
+                  "key": "status",
+                  "label": "个体状态",
+                  "type": "text"
+                },
+                {
+                  "key": "source",
+                  "label": "关联培养来源",
+                  "type": "source"
+                },
+                {
+                  "key": "notes",
+                  "label": "备注",
+                  "type": "text"
+                },
+                {
+                  "key": "birth_date",
+                  "label": "出生日期",
+                  "type": "date",
+                  "room_detail": true
+                },
+                {
+                  "key": "arrival_date",
+                  "label": "入房 / 到货日",
+                  "type": "date",
+                  "room_detail": true
+                },
+                {
+                  "key": "arrival_age_weeks",
+                  "label": "到货周龄",
+                  "type": "number",
+                  "room_detail": true
+                },
+                {
+                  "key": "baseline_weight_g",
+                  "label": "基线体重（g）",
+                  "type": "number",
+                  "room_detail": true
+                },
+                {
+                  "key": "baseline_date",
+                  "label": "基线日期",
+                  "type": "date",
+                  "room_detail": true
+                },
+                {
+                  "key": "ear_code",
+                  "label": "耳标编码",
+                  "type": "text",
+                  "room_detail": true
+                },
+                {
+                  "key": "tail_mark",
+                  "label": "尾标备注",
+                  "type": "text",
+                  "room_detail": true
+                },
+                {
+                  "key": "coat",
+                  "label": "自定义毛色",
+                  "type": "text",
+                  "room_detail": true
+                },
+                {
+                  "key": "genotype",
+                  "label": "基因型标记",
+                  "type": "text",
+                  "room_detail": true
+                },
+                {
+                  "key": "exit_date",
+                  "label": "退出日期",
+                  "type": "date",
+                  "room_detail": true
+                },
+                {
+                  "key": "exit_kind",
+                  "label": "退出类型",
+                  "type": "text",
+                  "room_detail": true
+                },
+                {
+                  "key": "species",
+                  "label": "个体物种",
+                  "type": "text",
+                  "room_detail": true
+                },
+                {
+                  "key": "strain",
+                  "label": "个体品系",
+                  "type": "text",
+                  "room_detail": true
+                },
+                {
+                  "key": "model_day0",
+                  "label": "造模 Day 0",
+                  "type": "date",
+                  "room_detail": true
+                },
+                {
+                  "key": "treatment_day0",
+                  "label": "治疗 Day 0",
+                  "type": "date",
+                  "room_detail": true
+                }
+              ]
+            },
+            {
+              "key": "observations",
+              "label": "逐只观察记录",
+              "add_label": "＋ 添加随访",
+              "primary_columns": [
+                "animal_id",
+                "observed_on",
+                "weight_g",
+                "tumor_volume_mm3",
+                "event"
+              ],
+              "columns": [
+                {
+                  "key": "animal_id",
+                  "label": "动物编号",
+                  "type": "text",
+                  "required": true
+                },
+                {
+                  "key": "observed_on",
+                  "label": "观察日期",
+                  "type": "date",
+                  "required": true
+                },
+                {
+                  "key": "event",
+                  "label": "当日处理或事件",
+                  "type": "text"
+                },
+                {
+                  "key": "weight_g",
+                  "label": "体重（g）",
+                  "type": "number",
+                  "min": 0
+                },
+                {
+                  "key": "tumor_volume_mm3",
+                  "label": "肿瘤体积（mm³）",
+                  "type": "number",
+                  "min": 0
+                },
+                {
+                  "key": "imaging_readout",
+                  "label": "影像读数（含单位）",
+                  "type": "text"
+                },
+                {
+                  "key": "clinical_readout",
+                  "label": "临床表现",
+                  "type": "text"
+                },
+                {
+                  "key": "notes",
+                  "label": "观察备注",
+                  "type": "text"
+                },
+                {
+                  "key": "length_mm",
+                  "label": "长径（mm）",
+                  "type": "number",
+                  "room_detail": true
+                },
+                {
+                  "key": "width_mm",
+                  "label": "宽径（mm）",
+                  "type": "number",
+                  "room_detail": true
+                },
+                {
+                  "key": "volume_method",
+                  "label": "体积记录方式",
+                  "type": "text",
+                  "room_detail": true
+                },
+                {
+                  "key": "operation_kind",
+                  "label": "操作类型",
+                  "type": "text",
+                  "room_detail": true
+                },
+                {
+                  "key": "operation_id",
+                  "label": "操作凭据",
+                  "type": "text",
+                  "room_detail": true
+                },
+                {
+                  "key": "drug_id",
+                  "label": "药物记录编号",
+                  "type": "text",
+                  "room_detail": true
+                },
+                {
+                  "key": "drug_version",
+                  "label": "药物记录版本",
+                  "type": "number",
+                  "room_detail": true
+                },
+                {
+                  "key": "drug_name",
+                  "label": "药物名称",
+                  "type": "text",
+                  "room_detail": true
+                },
+                {
+                  "key": "drug_lot",
+                  "label": "药物批号",
+                  "type": "text",
+                  "room_detail": true
+                },
+                {
+                  "key": "dose_mg_kg",
+                  "label": "剂量（mg/kg）",
+                  "type": "number",
+                  "room_detail": true
+                },
+                {
+                  "key": "dose_weight_g",
+                  "label": "计算用体重（g）",
+                  "type": "number",
+                  "room_detail": true
+                },
+                {
+                  "key": "dose_weight_date",
+                  "label": "计算用体重日期",
+                  "type": "date",
+                  "room_detail": true
+                },
+                {
+                  "key": "concentration_mg_ml",
+                  "label": "浓度（mg/mL）",
+                  "type": "number",
+                  "room_detail": true
+                },
+                {
+                  "key": "volume_ml",
+                  "label": "逐只体积（mL）",
+                  "type": "number",
+                  "room_detail": true
+                }
+              ]
+            },
+            {
+              "key": "specimens",
+              "label": "取样与保存记录",
+              "add_label": "＋ 登记样本",
+              "primary_columns": [
+                "sample_id",
+                "animal_id",
+                "collected_on",
+                "material",
+                "site"
+              ],
+              "columns": [
+                {
+                  "key": "sample_id",
+                  "label": "样本编号",
+                  "type": "text",
+                  "required": true
+                },
+                {
+                  "key": "animal_id",
+                  "label": "动物编号",
+                  "type": "text",
+                  "required": true
+                },
+                {
+                  "key": "collected_on",
+                  "label": "取样日期",
+                  "type": "date",
+                  "required": true
+                },
+                {
+                  "key": "material",
+                  "label": "样本类型",
+                  "type": "text"
+                },
+                {
+                  "key": "site",
+                  "label": "取样部位",
+                  "type": "text"
+                },
+                {
+                  "key": "storage",
+                  "label": "保存位置",
+                  "type": "text"
+                },
+                {
+                  "key": "notes",
+                  "label": "样本备注",
+                  "type": "text"
+                },
+                {
+                  "key": "category",
+                  "label": "冻存样本类别",
+                  "type": "text",
+                  "room_detail": true
+                },
+                {
+                  "key": "frozen_batch_id",
+                  "label": "冻存批次",
+                  "type": "text",
+                  "room_detail": true
                 }
               ]
             }

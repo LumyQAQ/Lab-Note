@@ -191,6 +191,7 @@ def _collect_sections_content(r, schema, *, header_fill='F0F0F0'):
         sources[source.get('table_key', source['key'])] = label
     for g in r.get('all_source_groups', []):
         sources[g.get('table_key', g['key'])] = g['name'] + '（' + '、'.join(s['well'] for s in g['sources']) + '）'
+    sources.update(r.get('animal_source_labels', {}))
     plate = r.get('plate_context')
     if plate:
         add('steps', '关联孔板：' + plate['container_name'] + ' · ' + plate['container_id'], norm=False)
@@ -198,7 +199,20 @@ def _collect_sections_content(r, schema, *, header_fill='F0F0F0'):
         add('steps', '关联来源：' + '；'.join(dict.fromkeys(sources.values())), norm=False)
 
     if r.get('record_refs'):
-        add('steps', '关联上游：' + '；'.join(f"{a['title']} · v{a['version']}" for a in r['record_refs']), norm=False)
+        upstream = []
+        for ref in r['record_refs']:
+            frozen = ref.get('snapshot', {})
+            inherited = frozen.get('animal_source_labels', {})
+            if (frozen.get('type'), frozen.get('variant')) == ('animal', 'study') or inherited:
+                line = f"{ref['title']} · {ref['id']} · v{ref['version']}"
+                if ref.get('captured_at'):
+                    line += ' · 关联于 ' + ref['captured_at']
+                if inherited:
+                    line += '\n该版本使用的动物样本\n' + '\n'.join(inherited.values())
+                upstream.append(line)
+            else:
+                upstream.append(f"{ref['title']} · v{ref['version']}")
+        add('steps', '关联上游：' + '；'.join(upstream), norm=False)
     for t in v['tables']:
         rows = r['tables'].get(t['key'], [])
         if rows:
@@ -210,7 +224,9 @@ def _collect_sections_content(r, schema, *, header_fill='F0F0F0'):
                     for c in t['columns']) for row in rows))
     files = r.get('files', [])
     adopted = [f for f in files if f.get('adopted')]
-    add('results', '最终采用的原始文件：' + ('' if adopted else '尚未标明'), norm=False)
+    gel_images = any(g.get('images') for g in (r.get('gel_workbench') or {}).get('gels', []))
+    if files or not gel_images:
+        add('results', '最终采用的原始文件：' + ('' if adopted else '尚未标明'), norm=False)
     for f in adopted:
         add('results', ' · '.join(x for x in (f['label'], f['path'], f['description']) if x), norm=False)
     for f in files:
@@ -223,7 +239,7 @@ def _collect_sections_content(r, schema, *, header_fill='F0F0F0'):
     return blocks, plain
 
 
-def _render_placeholder_docx(template_path, r, plain):
+def _render_placeholder_docx(template_path, r, plain, *, gels=False):
     """Clone user's uploaded .docx template and replace {{...}} placeholders in-place."""
     d = r.get('data') or {}
     mapping = {
@@ -241,13 +257,20 @@ def _render_placeholder_docx(template_path, r, plain):
         'section:results': '\n'.join(plain.get('results') or []) or '待补',
         'section:conclusion': '\n'.join(plain.get('conclusion') or []) or '待补',
     }
+    if gels:
+        for section in ('steps', 'results'):
+            if not plain.get(section):
+                mapping['section:' + section] = ''
     ET.register_namespace('w', _W_NS)
     raw_bytes = Path(template_path).read_bytes()
     out_buf = io.BytesIO()
     with zipfile.ZipFile(io.BytesIO(raw_bytes), 'r') as zin, zipfile.ZipFile(out_buf, 'w', zipfile.ZIP_DEFLATED) as zout:
         for item in zin.infolist():
             content = zin.read(item.filename)
-            if item.filename == 'word/document.xml' or re.fullmatch(r'word/(?:header|footer)\d+\.xml', item.filename):
+            if gels and item.filename == 'word/document.xml':
+                from gel_word import placeholder_xml
+                content = placeholder_xml(content, mapping, _PLACEHOLDER_RE)
+            elif item.filename == 'word/document.xml' or re.fullmatch(r'word/(?:header|footer)\d+\.xml', item.filename):
                 namespaces = {}
                 for _, pair in ET.iterparse(io.BytesIO(content), events=['start-ns']):
                     prefix, uri = pair
@@ -389,12 +412,16 @@ def make_blank_standard_template(title='Lab Note 标准实验记录模版 V1.0�
     return _package_ooxml(body)
 
 
-def make_word(r, schema, chosen=None, *, template=None):
+def make_word(r, schema, chosen=None, *, template=None, attachment_loader=None):
+    gels = (r.get('gel_workbench') or {}).get('gels') or []
+    if gels:
+        from gel_word import embed_gels
     style = (template or {}).get('style') or {}
     header_fill = style.get('header_fill') or 'F0F0F0'
     blocks, plain = _collect_sections_content(r, schema, header_fill=header_fill)
     if template and template.get('mode') == 'placeholder' and template.get('file_path') and Path(template['file_path']).is_file() and chosen is None:
-        return _render_placeholder_docx(template['file_path'], r, plain)
+        blob = _render_placeholder_docx(template['file_path'], r, plain, gels=bool(gels))
+        return embed_gels(blob, gels, attachment_loader, {'steps', 'results'}, colony_origin=r.get('colony_pcr')) if gels else blob
 
     selected = layout(chosen, template=template)
     d = r['data']
@@ -407,8 +434,15 @@ def make_word(r, schema, chosen=None, *, template=None):
     )
     for idx, (section, title) in enumerate(selected):
         body += para(_section_prefix(idx) + title, bold=True, size=heading_size, keep=True, style='Heading1')
-        body += ''.join(blocks.get(section['key']) or []) or para('未记录')
-    return _package_ooxml(body, margins=style)
+        gel_section = gels and section['key'] in ('steps', 'results')
+        body += ''.join(blocks.get(section['key']) or []) or ('' if gel_section else para('未记录'))
+        if gel_section:
+            body += '<?lab-gel-block ' + section['key'] + '?>'
+    included = {section['key'] for section, _ in selected} if chosen is not None else {'steps', 'results'}
+    blob = _package_ooxml(body, margins=style)
+    if not gels:
+        return blob
+    return embed_gels(blob, gels, attachment_loader, included & {'steps', 'results'}, colony_origin=r.get('colony_pcr'))
 
 
 def edition_meta(record, blob):

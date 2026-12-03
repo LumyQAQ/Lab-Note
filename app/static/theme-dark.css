@@ -104,7 +104,8 @@
 :root[data-theme="dark"] .home-check-track i { background: #59a87e; }
 :root[data-theme="dark"] .home-tabs { background: #1a231f; border: 1px solid var(--line); border-radius: 11px; }
 :root[data-theme="dark"] .home-tabs button { color: var(--muted); }
-:root[data-theme="dark"] .home-tabs button[aria-pressed=true] { background: #263830; color: #a8e6c4; box-shadow: none; }
+:root[data-theme="dark"] .home-tabs button[aria-pressed=true],
+:root[data-theme="dark"] .home-tabs button[aria-selected=true] { background: #263830; color: #a8e6c4; box-shadow: none; }
 :root[data-theme="dark"] .home-container,
 :root[data-theme="dark"] .home-experiment { background: var(--surface); border-color: var(--line); }
 :root[data-theme="dark"] .home-status { background: #222c27; color: #a7b8ae; border-color: #34433b; }

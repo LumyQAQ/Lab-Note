@@ -29,6 +29,13 @@
   <link rel="stylesheet" href="/workday.css">
   <link rel="stylesheet" href="/home.css">
   <link rel="stylesheet" href="/experiments.css">
+  <link rel="stylesheet" href="/animal-room-shell.css">
+  <link rel="stylesheet" href="/animal-room.css">
+  <link rel="stylesheet" href="/animal-room-actions.css">
+  <link rel="stylesheet" href="/animal-room-reports.css">
+  <link rel="stylesheet" href="/animal-colony.css">
+  <link rel="stylesheet" href="/gel-workbench.css">
+  <link rel="stylesheet" href="/gel-images.css">
   <link rel="stylesheet" href="/archived-cultures.css">
   <link rel="stylesheet" href="/theme-dark.css">
 </head>
@@ -39,6 +46,7 @@
   <symbol id="icon-work" viewBox="0 0 18 18"><path d="M6.5 3.5H4A1.5 1.5 0 0 0 2.5 5v9A1.5 1.5 0 0 0 4 15.5h10a1.5 1.5 0 0 0 1.5-1.5V5A1.5 1.5 0 0 0 14 3.5h-2.5"/><rect x="6.5" y="2" width="5" height="3" rx="1"/><path d="m5.8 10 2.1 2.1 4.3-4.3"/></symbol>
   <symbol id="icon-culture" viewBox="0 0 18 18"><ellipse cx="9" cy="7" rx="7" ry="3.6"/><path d="M2 7v4c0 2 3.1 3.6 7 3.6s7-1.6 7-3.6V7M5.9 6.5h.6m3.2 1.3h.6"/></symbol>
   <symbol id="icon-records" viewBox="0 0 18 18"><rect x="4" y="2" width="11" height="14" rx="1.4"/><path d="M2 5h4m-4 4h4m-4 4h4m2.8-6.6h3.4m-3.4 3.3h3.4"/></symbol>
+  <symbol id="icon-animals" viewBox="0 0 18 18"><circle cx="5.2" cy="5.5" r="2.2"/><circle cx="12.8" cy="5.5" r="2.2"/><path d="M4.2 9.2a4.8 4.6 0 0 1 9.6 0c0 2.6-2.1 5.3-4.8 5.3S4.2 11.8 4.2 9.2Z"/><circle cx="7.4" cy="9.4" r=".6"/><circle cx="10.6" cy="9.4" r=".6"/><path d="M8.5 11.4h1"/></symbol>
   <symbol id="icon-cryo" viewBox="0 0 18 18"><path d="M9 1.5v15M2.5 5.25l13 7.5m-13 0 13-7.5M7 2.8l2 2 2-2m-4 12.4 2-2 2 2M2.6 7.6l2.7-.7L4.6 4.2m8.8 9.6-.7-2.7 2.7-.7m-12.8 0 2.7.7-.7 2.7m8.8-9.6-.7 2.7 2.7.7"/></symbol>
   <symbol id="icon-drugs" viewBox="0 0 18 18"><path d="M6.2 2h5.6m-4.7.2v4.4l-4.4 7.2a1.3 1.3 0 0 0 1.1 2h10.4a1.3 1.3 0 0 0 1.1-2l-4.4-7.2V2.2M5.4 10.6h7.2"/></symbol>
   <symbol id="icon-history" viewBox="0 0 18 18"><rect x="2" y="3.6" width="14" height="12.4" rx="1.6"/><path d="M5.7 1.8v3.4m6.6-3.4v3.4M2 7.4h14m-10.5 3h1m3 0h1m-5 2.9h1"/></symbol>
@@ -60,6 +68,7 @@
     <button type="button" data-view="work" class="nav" title="今日工作"><svg class="shell-icon" aria-hidden="true" focusable="false"><use href="#icon-work"/></svg>今日工作</button>
     <button type="button" data-view="today" class="nav" title="当前培养"><svg class="shell-icon" aria-hidden="true" focusable="false"><use href="#icon-culture"/></svg>当前培养</button>
     <button type="button" data-view="labs" class="nav" title="实验记录"><svg class="shell-icon" aria-hidden="true" focusable="false"><use href="#icon-records"/></svg>实验记录</button>
+    <button type="button" data-view="animals" class="nav" title="动物实验"><svg class="shell-icon" aria-hidden="true" focusable="false"><use href="#icon-animals"/></svg>动物实验</button>
     <button type="button" data-view="cryo" class="nav" title="冻存库存"><svg class="shell-icon" aria-hidden="true" focusable="false"><use href="#icon-cryo"/></svg>冻存库存</button>
     <button type="button" data-view="drugs" class="nav" title="药物配制 / 存储"><svg class="shell-icon" aria-hidden="true" focusable="false"><use href="#icon-drugs"/></svg>药物配制 / 存储</button>
     <button type="button" data-view="history" class="nav" title="历史日记"><svg class="shell-icon" aria-hidden="true" focusable="false"><use href="#icon-history"/></svg>历史日记</button>
@@ -106,6 +115,17 @@
 <dialog id="journal-dialog" aria-label="操作日志"></dialog>
 <dialog id="undo-dialog" aria-label="撤销上次修改"></dialog>
 <dialog id="lab-record-dialog" aria-label="实验记录"></dialog>
+<dialog id="lab-recovery-dialog" aria-label="实验恢复稿"></dialog>
+<dialog id="lab-conflict-dialog" class="transfer-dialog" aria-label="版本冲突需核对"></dialog>
+<dialog id="colony-dialog" class="transfer-dialog" aria-label="繁育建系"></dialog>
+<dialog id="colony-pcr-review-dialog" class="transfer-dialog" aria-labelledby="colony-pcr-review-title"></dialog>
+<dialog id="gel-workbench-dialog" aria-label="跑胶工作台"></dialog>
+<dialog id="gel-lane-dialog" aria-label="编辑泳道"></dialog>
+<dialog id="gel-image-dialog" aria-label="结果图与泳道对齐"></dialog>
+<dialog id="animal-room-cage-dialog" aria-labelledby="animal-room-cage-title"></dialog>
+<dialog id="animal-room-action-dialog" aria-labelledby="animal-room-action-title"></dialog>
+<dialog id="animal-room-report-dialog" aria-label="动物实验曲线与导出"></dialog>
+<dialog id="animal-assay-dialog" aria-label="用取材样本新建检测"></dialog>
 <script src="/groups.js"></script>
 <script src="/manual-groups.js"></script>
 <script src="/well-groups.js"></script>
@@ -125,7 +145,17 @@
 <script src="/home.js"></script>
 <dialog id="result-paste-dialog" class="transfer-dialog" aria-label="结果粘贴预览"></dialog>
 <script src="/result-paste.js"></script>
+<script src="/lab-drafts.js"></script>
 <script src="/experiments.js"></script>
+<script src="/animal-studies.js"></script>
+<script src="/animal-room.js"></script>
+<script src="/animal-room-cards.js"></script>
+<script src="/animal-room-actions.js"></script>
+<script src="/animal-room-reports.js"></script>
+<script src="/animal-colony.js"></script>
+<script src="/colony-pcr.js"></script>
+<script src="/gel-workbench.js"></script>
+<script src="/gel-images.js"></script>
 <script src="/word-editions.js"></script>
 <script src="/plate-today.js"></script>
 <dialog id="word-format-dialog" aria-label="Word 栏目设置"></dialog>
@@ -147,6 +177,7 @@
     <div class="mobile-more-head"><h2 id="mobile-more-title">更多功能</h2><button type="button" class="icon-button" id="mobile-more-close" aria-label="关闭更多功能" autofocus><svg class="shell-icon" aria-hidden="true" focusable="false"><use href="#icon-close"/></svg></button></div>
     <div class="mobile-more-grid">
       <button type="button" class="m-sheet-item" data-mobile-view="labs"><svg class="shell-icon" aria-hidden="true" focusable="false"><use href="#icon-records"/></svg>实验记录</button>
+      <button type="button" class="m-sheet-item" data-mobile-view="animals"><svg class="shell-icon" aria-hidden="true" focusable="false"><use href="#icon-animals"/></svg>动物实验</button>
       <button type="button" class="m-sheet-item" data-mobile-view="drugs" aria-label="药物配制 / 存储"><svg class="shell-icon" aria-hidden="true" focusable="false"><use href="#icon-drugs"/></svg>药物配制</button>
       <button type="button" class="m-sheet-item" data-mobile-view="history"><svg class="shell-icon" aria-hidden="true" focusable="false"><use href="#icon-history"/></svg>历史日记</button>
       <button type="button" class="m-sheet-item" data-mobile-view="events"><svg class="shell-icon" aria-hidden="true" focusable="false"><use href="#icon-events"/></svg>操作记录</button>

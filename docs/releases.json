@@ -27,6 +27,27 @@
     }
   },
   {
+    "version": "1.7.4",
+    "date": "2026-12-03",
+    "title": "可视化动物房、基因型繁育建系、PCR / WB 排胶对齐与首页四标签",
+    "highlights": [
+      "新增可视化动物房：笼位实况卡片区分小鼠 / 大鼠与多品系毛色，自动计算实时周龄与饲养 / 造模 / 治疗第几日，支持卡尺算瘤、按体重 mg/kg 给药配液、分层随机分组、红黄标人道终点预警、纯 SVG 生长与生存曲线、GraphPad Prism CSV 导出、A4 笼卡打印及终点取材双向入冻存库。",
+      "新增基因型动物繁育建系：支持多等位基因品系维护、繁育笼配对与逐母见栓（自动估算胚龄）、按胎次产仔、一键分性别离乳继承亲本与世代、简化系谱溯源、近交与超龄提醒，以及繁育 ↔ 实验双向转笼（含给药 / 造模史返繁确认）。",
+      "新增 PCR / WB 可视化排胶与结果图泳道对齐工作台：内置 10 孔 / 15 孔等常用及双排梳模板，允许空孔占道；支持上传多张整膜或裁膜结果图、局部泳道映射、水平镜像翻转、拖拽标尺对齐与导出带标注 PNG，并在 Word 记录中自动附带泳道表与对齐胶图；离乳待鉴笼可一键发起基因型鉴定 PCR 并回写动物房。",
+      "首页分段切换栏升级为「细胞与容器 / 实验分组 / 动物实验进展 / 繁殖笼状态」四标签，支持待办与预警徽章提示及移动端 2×2 自适应排布；同步提升工作台深浅主题对比度、键盘聚焦导航与完整备份中的胶图附件迁移恢复。"
+    ],
+    "mac": {
+      "tag": "v1.7.4",
+      "release_url": "https://github.com/LumyQAQ/Lab-Note/releases/tag/v1.7.4",
+      "download_url": "downloads/lab-note-v1.7.4.zip"
+    },
+    "win": {
+      "tag": "v1.7.4-preview.1",
+      "release_url": "https://github.com/LumyQAQ/Lab-Note/releases/tag/v1.7.4-preview.1",
+      "download_url": "https://github.com/LumyQAQ/Lab-Note/releases/download/v1.7.4-preview.1/Lab-Note-1.7.4-preview.1-Windows-x64.zip"
+    }
+  },
+  {
     "version": "1.7.3",
     "date": "2026-12-01",
     "title": "WorkBuddy 可通过随包脚本连接本机工作台",

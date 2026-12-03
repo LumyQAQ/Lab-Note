@@ -236,6 +236,23 @@ def event_entry(conn,row,cache=None):
                 summary+='\n取样后结束培养（'+post_endings['at']+'）：'+'；'.join(details)
                 if post_endings['experiment_ids']:summary+='\n关联实验记录：'+'、'.join(post_endings['experiment_ids'])
                 if post_endings['notes']:summary+='\n'+post_endings['notes']
+    elif action == 'animal_room':
+        op = p.get('op', '')
+        title = {'cage_save': '维护动物笼位', 'animal_save': '登记动物个体', 'measure': '动物测瘤 / 称重',
+                 'dose': '动物给药', 'move': '动物移笼', 'stratify': '分层随机分组',
+                 'endpoint': '终点取材', 'specimen_freeze': '动物样本入冻存',
+                 'schedule': '登记动物排期', 'schedule_cancel': '取消动物排期',
+                 'thresholds': '调整伦理预警阈值',
+                 'colony_strain_save': '维护建系与位点', 'colony_profile_save': '维护个体谱系',
+                 'colony_pair': '登记亲本合笼', 'colony_plug': '登记见栓', 'colony_separate': '登记拆公',
+                 'colony_litter': '登记产仔', 'colony_wean': '登记离乳分笼', 'colony_route': '登记动物去向',
+                 'colony_call': '登记个体位点判定', 'colony_settings': '调整繁育提醒',
+                 'colony_pcr_start': '建立基因型鉴定 PCR', 'colony_pcr_apply': '回写 PCR 基因型判定'}.get(op, '动物房记录')
+        operation = op in {'measure', 'dose', 'move', 'stratify', 'endpoint', 'specimen_freeze',
+                           'colony_pair', 'colony_plug', 'colony_separate', 'colony_litter', 'colony_wean', 'colony_route'}
+        summary = p.get('summary', '')
+        if p.get('date') and len(p['date']) == 10 and p['date'] != occurred[:10]:
+            occurred = p['date'] + 'T12:00:00+08:00'
     elif action=='create':
         b,a=states();old={c['id'] for c in b['containers']};containers=names([c['id'] for c in a['containers'] if c['id'] not in old]);summary=p.get('name','')
     elif action=='confirm':

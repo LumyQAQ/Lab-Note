@@ -1,0 +1,76 @@
+#animal-room-action-dialog {
+  width: min(780px, 95vw);
+  max-height: 90vh;
+  max-height: 90dvh;
+  padding: clamp(16px, 3vw, 30px);
+  overflow: auto;
+  overscroll-behavior: contain;
+  background: var(--surface, #fff);
+  color: var(--ink);
+}
+#animal-room-action-dialog [hidden] { display: none !important; }
+#animal-room-action-dialog form, #animal-room-action-dialog fieldset { min-width: 0; }
+#animal-room-action-dialog form:focus { outline: none; }
+#animal-room-action-dialog .dialog-head { gap: 16px; align-items: flex-start; }
+#animal-room-action-dialog .dialog-head h2 { margin: 0; }
+#animal-room-action-dialog .dialog-head .icon-button { flex: none; }
+#animal-room-action-dialog .room-action-meta, #animal-room-action-dialog .room-action-hint {
+  color: var(--muted); font-size: 12px; font-weight: 400; line-height: 1.65; margin: 6px 0 10px; overflow-wrap: anywhere;
+}
+#animal-room-action-dialog .room-action-editor { border: 0; padding: 0; margin: 12px 0; }
+#animal-room-action-dialog .room-action-subform { border: 0; border-top: 1px solid var(--line); padding: 10px 0 0; margin: 12px 0; }
+#animal-room-action-dialog label { min-width: 0; margin: 7px 0; }
+#animal-room-action-dialog :is(input:not([type=checkbox]), select, textarea) { width: 100%; min-width: 0; }
+#animal-room-action-dialog .room-action-rows { display: grid; gap: 12px; margin: 12px 0; }
+#animal-room-action-dialog .room-action-animal, #animal-room-action-dialog .room-action-targets {
+  margin: 0; border: 1px solid var(--line); border-radius: 10px; padding: 8px 14px 13px;
+}
+#animal-room-action-dialog legend { max-width: 100%; padding: 0 6px; font-size: 14px; font-weight: 600; overflow-wrap: anywhere; }
+#animal-room-action-dialog .room-action-fields, #animal-room-action-dialog .room-action-pair {
+  display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); align-items: start; gap: 0 14px;
+}
+#animal-room-action-dialog .room-action-pair { grid-column: 1 / -1; }
+#animal-room-action-dialog .room-action-reading { margin: 3px 0 7px; font-size: 13px; color: var(--secondary, var(--green)); font-variant-numeric: tabular-nums; }
+#animal-room-action-dialog .room-action-rowfoot { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 0 12px; }
+#animal-room-action-dialog .room-action-flag { margin: 5px 0 8px; padding: 5px 9px; border-radius: 6px; font-size: 12px; font-weight: 600; }
+#animal-room-action-dialog .room-action-flag:empty { display: none; }
+#animal-room-action-dialog .room-action-flag[data-level="yellow"] { color: var(--pending-fg, #684510); background: var(--pending-bg, #fff0c2); }
+#animal-room-action-dialog .room-action-flag[data-level="red"], #animal-room-action-dialog .room-action-error {
+  color: var(--danger-fg, #83341f); background: var(--danger-bg, #fae4da);
+}
+#animal-room-action-dialog .room-action-error, #animal-room-action-dialog .room-action-discard { margin: 12px 0; padding: 10px 12px; border-radius: 8px; font-size: 13px; line-height: 1.65; overflow-wrap: anywhere; }
+#animal-room-action-dialog .room-action-check { display: flex; gap: 9px; align-items: center; font-weight: 500; line-height: 1.5; overflow-wrap: anywhere; }
+#animal-room-action-dialog .room-action-check input { flex: none; width: 17px; height: 17px; margin: 0; accent-color: var(--green); }
+#animal-room-action-dialog .room-action-selection { display: flex; gap: 6px 12px; flex-wrap: wrap; margin: 0 0 12px; padding: 0; list-style: none; font-size: 13px; }
+#animal-room-action-dialog .room-action-selection li { border-left: 2px solid var(--green); padding-left: 7px; overflow-wrap: anywhere; }
+#animal-room-action-dialog .room-action-target { display: grid; grid-template-columns: 3fr 2fr; gap: 12px; align-items: center; }
+#animal-room-action-dialog .room-action-target + .room-action-target, #animal-room-action-dialog .room-action-sample + .room-action-sample { border-top: 1px solid var(--line); padding-top: 8px; margin-top: 8px; }
+#animal-room-action-dialog .room-action-sample-head { display: flex; gap: 10px; justify-content: space-between; align-items: center; }
+#animal-room-action-dialog .room-action-sample-head h4 { margin: 6px 0; font-size: 13px; }
+#animal-room-action-dialog .room-action-freeze-choice { border: 0; border-left: 2px solid var(--line); margin: 6px 0 10px 8px; padding: 0 0 0 12px; }
+#animal-room-action-dialog .room-action-freeze-choice legend { padding: 0; font-size: 12px; }
+#animal-room-action-dialog .room-action-review { border: 1px solid var(--line); background: var(--surface-2, var(--paper)); border-radius: 10px; padding: 14px; margin: 12px 0; }
+#animal-room-action-dialog .room-action-review h3 { margin: 0 0 10px; font-size: 16px; }
+#animal-room-action-dialog .room-action-table { max-width: 100%; overflow-x: auto; border: 1px solid var(--line); border-radius: 7px; }
+#animal-room-action-dialog .room-action-table table { margin: 0; font-variant-numeric: tabular-nums; }
+#animal-room-action-dialog .room-action-table :is(td,th) { padding: 8px 10px; color: var(--ink); }
+#animal-room-action-dialog .room-action-table th { background: var(--surface-2, var(--paper)); }
+#animal-room-action-dialog .room-action-totals { display: flex; flex-wrap: wrap; gap: 10px 28px; margin: 14px 0 0; }
+#animal-room-action-dialog .room-action-totals dt { color: var(--muted); font-size: 12px; }
+#animal-room-action-dialog .room-action-totals dd { margin: 4px 0 0; font-weight: 600; font-variant-numeric: tabular-nums; }
+#animal-room-action-dialog .dialog-actions { flex-wrap: wrap; }
+#animal-room-action-dialog .room-action-discard { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; background: var(--pending-bg, #fff0c2); color: var(--pending-fg, #684510); }
+@media (min-width: 700px) {
+  #animal-room-action-dialog [data-room-action="measure"] .room-action-fields { grid-template-columns: minmax(65px, .65fr) minmax(126px, 1.25fr) minmax(144px, 1.5fr) minmax(95px, 1fr); gap: 0 9px; }
+  #animal-room-action-dialog [data-room-action="measure"] .room-action-pair { grid-column: auto; gap: 0 8px; }
+}
+@media (max-width: 560px) {
+  #animal-room-action-dialog { width: 96vw; padding: 15px; }
+  #animal-room-action-dialog .room-action-animal { padding: 6px 10px 12px; }
+  #animal-room-action-dialog .room-action-fields, #animal-room-action-dialog .room-action-target { grid-template-columns: 1fr; gap: 0; }
+  #animal-room-action-dialog .room-action-pair { gap: 10px; }
+  #animal-room-action-dialog .room-action-check { min-height: 36px; }
+  #animal-room-action-dialog :is(.button, .icon-button, .text-button, select, input:not([type=checkbox])) { min-height: 40px; }
+  #animal-room-action-dialog .dialog-actions { gap: 6px; }
+  #animal-room-action-dialog .dialog-head h2 { font-size: 20px; }
+}

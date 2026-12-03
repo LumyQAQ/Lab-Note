@@ -1,0 +1,65 @@
+.animal-room-page { display:grid; gap:var(--space-4,16px); min-width:0; }
+.animal-room-page > .section-head {margin:0}
+.animal-room-summary { display:grid; grid-template-columns:repeat(5,minmax(0,1fr)); border-block:1px solid var(--line); padding-block:.85rem; }
+.animal-room-summary > div { display:grid; gap:.25rem; border-inline-end:1px solid var(--line); padding-inline:clamp(.5rem,2vw,1.4rem); }
+.animal-room-summary > div:first-child {padding-inline-start:0}
+.animal-room-summary > div:last-child {border-inline-end:0}
+.animal-room-summary strong {font:600 1.55rem var(--numeric); color:var(--ink)}
+.animal-room-summary span,.animal-room-task small {color:var(--secondary);font-size:.87rem}
+.animal-room-nav,.animal-room-today .section-head,.animal-room-task {display:flex;align-items:center;justify-content:space-between;gap:.65rem;flex-wrap:wrap}
+.animal-room-nav [role=group] {display:inline-flex;flex-wrap:wrap;gap:.22rem;padding:.2rem;background:var(--sidebar);border-radius:.6rem}
+.animal-room-nav [data-animal-view] {background:transparent;color:var(--secondary);font:inherit;font-weight:600;border:0;border-radius:.42rem;padding:.52rem .85rem;cursor:pointer}
+.animal-room-nav [aria-pressed=true] {background:var(--surface);color:var(--ink);box-shadow:0 1px 3px #0002}
+.animal-room-today {padding:1rem;border:1px solid var(--line);border-radius:var(--radius);background:var(--surface);margin-block:.75rem;min-width:0}
+.animal-room-today[hidden] {display:none}
+.animal-room-today h3 {margin:0}
+.animal-room-task {border-top:1px solid var(--line);padding-block:.55rem}
+.animal-room-task small {display:block}
+.animal-room-alert {margin-top:.5rem;border-inline-start:3px solid var(--pending-fg);padding:.45rem .7rem;background:var(--pending-bg);color:var(--pending-fg);border-radius:3px}
+.animal-room-alert[data-level=red] {color:var(--pal-danger-fg,#9d3931);background:var(--pal-danger-bg,#fbe9e5);border-color:currentColor}
+:root[data-theme="dark"] .animal-room-alert[data-level=red] {color:var(--pal-danger-fg,#ffc0b5);background:var(--pal-danger-bg,#482b27)}
+.animal-room-alert summary {cursor:pointer}
+@media (max-width:620px) {
+  .animal-room-summary {grid-template-columns:repeat(3,minmax(0,1fr));row-gap:.9rem}
+  .animal-room-summary > div:nth-child(3) {border-inline-end:0}
+  .animal-room-summary > div:nth-child(4) {padding-inline-start:0}
+  .animal-room-summary strong {font-size:1.25rem}
+}
+
+.animal-home-panel { display:grid; gap:.85rem; min-width:0; color:var(--ink); }
+.animal-home-tools,.animal-home-study-head,.animal-home-cage-links,.animal-room-warning {
+  display:flex; align-items:center; flex-wrap:wrap; gap:.35rem .75rem; min-width:0;
+}
+.animal-home-tools { justify-content:flex-end; }
+.animal-home-grid { display:grid; grid-template-columns:repeat(auto-fill,minmax(min(100%,17rem),1fr)); gap:.75rem; align-items:start; }
+.animal-home-study,.animal-home-stock {
+  min-width:0; padding:.85rem .95rem; border:1px solid var(--line); border-radius:var(--radius); background:var(--surface);
+}
+.animal-home-study-head { justify-content:space-between; }
+.animal-home-study-head h3 { min-width:0; margin:0; font-size:1rem; }
+.animal-home-study-head button {
+  max-width:100%; padding:0; color:var(--ink); text-align:start; font:inherit; font-weight:650; overflow-wrap:anywhere;
+}
+.animal-home-study-head button:hover { color:var(--green); text-decoration:underline; text-underline-offset:3px; }
+.animal-home-study-facts,.animal-home-stock,.animal-home-empty,.animal-home-more > summary,.animal-home-pair,.animal-home-panel time {
+  font-size:.88rem; color:var(--secondary); overflow-wrap:anywhere;
+}
+.animal-home-study-facts { display:grid; gap:.25rem; margin-top:.45rem; }
+.animal-home-stock { margin-top:.75rem; }
+.animal-home-more { margin-top:.65rem; }
+.animal-home-more > .animal-home-grid { margin-top:.55rem; }
+.animal-home-panel summary { cursor:pointer; }
+.animal-home-cage-links button { max-width:100%; overflow-wrap:anywhere; text-align:start; }
+.animal-home-empty { margin:0; padding:1rem 0; }
+.animal-home-pair,.animal-home-card-actions { margin-top:.65rem; padding-top:.5rem; border-top:1px solid var(--line); }
+.animal-home-pair p { margin:0; }
+.animal-home-dams { margin:.35rem 0 0; padding-inline-start:1.15rem; }
+.animal-home-dams li + li { margin-top:.25rem; }
+.animal-home-panel .animal-room-today { margin:0; }
+.animal-room-warning { margin:.35rem 0; overflow-wrap:anywhere; }
+.animal-room-warning .animal-room-alert { flex:1 1 11rem; min-width:0; margin-top:0; }
+.animal-room-task > div { min-width:0; overflow-wrap:anywhere; }
+@media (max-width:620px) {
+  .animal-home-tools { justify-content:flex-start; }
+  .animal-home-study,.animal-home-stock,.animal-home-panel .animal-room-today { padding:.75rem; }
+}

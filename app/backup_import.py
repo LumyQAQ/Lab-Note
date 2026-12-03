@@ -85,6 +85,9 @@ def recover_pending_import(directory):
         _copy_file(journal / 'culture.sqlite3', directory / 'culture.sqlite3')
         for suffix in ('-wal', '-shm', '-journal'):
             Path(str(directory / 'culture.sqlite3') + suffix).unlink(missing_ok=True)
+        with closing(sqlite3.connect(directory / 'culture.sqlite3')) as conn:
+            from lab_attachments import restore_backup_images
+            restore_backup_images(conn, directory)
         _replace_templates(journal / 'word_templates', directory)
         marker.unlink()
         _sync_dir(journal)
@@ -213,9 +216,30 @@ def _validate_database(directory):
     legacy[('table', 'events')] = legacy[('table', 'events')].replace(',after_revinteger)', ')')
     earliest = {key: value for key, value in legacy.items()
                 if key not in {('table', 'command_requests'), ('index', 'sqlite_autoindex_command_requests_1')}}
+    attachment_refs_schema = {
+        ('table', 'lab_attachment_refs'): 'createtablelab_attachment_refs(sha256textprimarykeynotnull)',
+        ('index', 'sqlite_autoindex_lab_attachment_refs_1'): '',
+    }
+    backup_images_schema = {
+        ('table', 'lab_backup_images'): 'createtablelab_backup_images(sha256textprimarykeynotnull,contentblobnotnull)',
+        ('index', 'sqlite_autoindex_lab_backup_images_1'): '',
+    }
+    def _strip_optional_attachment_tables(found, allow_backup_images):
+        cleaned = dict(found)
+        if ('table', 'lab_attachment_refs') in cleaned:
+            for k, v in attachment_refs_schema.items():
+                if cleaned.get(k) != v:
+                    return None
+                cleaned.pop(k, None)
+        if allow_backup_images and ('table', 'lab_backup_images') in cleaned:
+            for k, v in backup_images_schema.items():
+                if cleaned.get(k) != v:
+                    return None
+                cleaned.pop(k, None)
+        return cleaned
     with closing(sqlite3.connect(db.as_uri() + '?mode=ro&immutable=1', uri=True)) as conn:
         conn.execute('PRAGMA trusted_schema=OFF')
-        if _schema(conn) not in (expected_schema, legacy, earliest):
+        if _strip_optional_attachment_tables(_schema(conn), True) not in (expected_schema, legacy, earliest):
             raise ValueError('备份数据库结构不兼容或包含未知 SQL 对象，请使用对应版本导出完整备份')
         if conn.execute('PRAGMA integrity_check').fetchall() != [('ok',)]:
             raise ValueError('备份数据库完整性校验失败')
@@ -227,7 +251,7 @@ def _validate_database(directory):
         _state(rows[0][1], **state_opts)
     staged = Store(directory)  # Only exact known SQL has passed preflight.
     with staged.connect() as conn:
-        if _schema(conn) != expected_schema:
+        if _strip_optional_attachment_tables(_schema(conn), False) != expected_schema:
             raise ValueError('备份数据库升级后结构不兼容')
         rows = conn.execute('SELECT id, body FROM current_state').fetchall()
         if len(rows) != 1 or rows[0][0] != 1:
@@ -425,6 +449,14 @@ class BackupImporter:
                     state['revision'] = max(current, item['maximum']) + 1
                     conn.execute('UPDATE current_state SET body=? WHERE id=1', (encode(state),))
                     conn.commit()
+                staged_attachments = item['directory'] / 'lab-attachments'
+                if staged_attachments.is_dir():
+                    from lab_attachments import _folder, _key, _store_bytes
+                    with _folder(self.store.directory, create=True) as dst_fd:
+                        for img_file in sorted(staged_attachments.iterdir()):
+                            if img_file.is_file() and not img_file.is_symlink():
+                                digest = _key(img_file.name)
+                                _store_bytes(dst_fd, digest, img_file.read_bytes())
                 _copy_file(staged_db, self.store.db)
                 _replace_templates(item['directory'] / 'word_templates', self.store.directory)
                 self.store._import_generation += 1

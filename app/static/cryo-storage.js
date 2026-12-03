@@ -1990,6 +1990,7 @@ function cryoInspectorMarkup(box, lotsById, risks, groupRemMap = null, m80Alerts
       ${isCell ? `<button type="button" class="button danger" id="cryo-slot-discard" ${!sameBatch || !rem ? 'disabled' : ''}>污染弃置</button>` : ''}
     </div>
     ${lot.sources?.length ? `<p class="muted">来源：${lot.sources.map(s => `${esc(s.name + ' / ' + s.well)} ${typeof lineageUnitButton === 'function' ? lineageUnitButton(s.id, s.well) : ''}`).join('；')}</p>` : ''}
+    ${cryoAnimalOrigin(lot)}
     ${(() => {
       const exps = cryoLinkedExperiments(lot);
       if (!exps.length) return '';
@@ -2314,6 +2315,23 @@ function bindCryoMap(root) {
   root.querySelectorAll('[data-jump-box]').forEach(b => b.onclick = () => cryoJumpToSlot(b.dataset.jumpBox, b.dataset.jumpSlot));
   if (typeof bindLineageButtons === 'function') bindLineageButtons(root);
   if (typeof bindLabRecordLinks === 'function') bindLabRecordLinks(root);
+  root.querySelectorAll('[data-room-animal-origin]').forEach(b => b.onclick = () => AnimalRoom.showAnimalOrigin(b.dataset.roomAnimalOrigin));
+}
+
+function cryoOpenLinkedAnimalBatch(id) {
+  if (!(state.frozen_batches || []).some(lot => lot.id === id)) return toast('当前冻存库中找不到该批次。', true);
+  Object.assign(cryoUi, {tab:'batches', query:id, categoryFilter:'', kindFilter:'', cellFilter:'',
+    treatmentFilter:'', resistanceFilter:'', lowStockOnly:false, minus80AlertOnly:false, batchStageFilter:'all'});
+  renderCryoWorkspace();
+  const card = document.querySelector(`[data-batch-card="${CSS.escape(id)}"]`);
+  if (card) { card.open = true; card.scrollIntoView({block:'nearest'}); }
+}
+
+function cryoAnimalOrigin(lot) {
+  const origin = lot.animal_specimen;
+  if (!origin) return '';
+  const label = [origin.animal_id, origin.sample_id, origin.material, origin.collected_on].filter(Boolean).join(' · ');
+  return `<p class="muted">动物取材 · ${esc(label)} <button type="button" class="text-button" data-room-animal-origin="${esc(origin.animal_key)}">查看来源笼位</button></p>`;
 }
 
 function cryoBatchesMarkup() {
@@ -2383,6 +2401,7 @@ function cryoBatchesMarkup() {
         <button type="button" class="text-button" data-flag-withdrawal="${esc(w.id)}">${w.contamination ? '查看 / 修改污染标记' : '标记污染'}</button></p>`).join('')}
       <p>冻存管编号：${esc(f.labels || '未记录')}</p>
       ${f.sources?.length ? `<p>来源：${esc(f.sources.map(src => [src.name, src.well].join(' / ')).join('、'))}</p>${f.sources.map(s => `<p>${esc(s.name + ' / ' + s.well)}${s.group_name ? ' · ' + esc(s.group_name) : ''} · Day 0 ${esc(s.snapshot?.day0 || '未记录')}　${typeof lineageUnitButton === 'function' ? lineageUnitButton(s.id, s.well) : ''}</p>`).join('')}` : '<p class="muted">直接盘点录入的历史冻存库存</p>'}
+      ${cryoAnimalOrigin(f)}
       ${f.transfer_id ? `<button type="button" class="text-button" data-lineage="${esc(f.transfer_id)}">查看同次培养流转</button>` : ''}
       ${(() => {
         const exps = cryoLinkedExperiments(f);
@@ -2420,6 +2439,7 @@ function bindCryoBatches(root) {
   });
   if (typeof bindLineageButtons === 'function') bindLineageButtons(root);
   if (typeof bindLabRecordLinks === 'function') bindLabRecordLinks(root);
+  root.querySelectorAll('[data-room-animal-origin]').forEach(b => b.onclick = () => AnimalRoom.showAnimalOrigin(b.dataset.roomAnimalOrigin));
   root.querySelectorAll('[data-withdraw-lot]').forEach(b => b.onclick = () => {
     const lot = (state.frozen_batches || []).find(x => x.id === b.dataset.withdrawLot);
     if (lot) openCryoRemovalDialog(lot, [], {mode: 'take'});

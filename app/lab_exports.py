@@ -17,6 +17,7 @@ def _body(record,schema):
     for group in record.get('all_source_groups', record.get('source_groups', [])):
         members='；'.join(s['container_name']+' / '+s['well'] for s in group['sources'])
         source_names[group.get('table_key', group['key'])]=group['name']+'（'+members+'）'
+    source_names.update(record.get('animal_source_labels', {}))
     def field_block(keys):
         fields=[next(f for f in variant['fields'] if f['key']==key) for key in keys]
         return '<table>'+''.join(f'<tr><th>{esc(f["label"])}</th><td>{esc(record.get("data",{}).get(f["key"],""))}</td></tr>' for f in fields)+'</table>'

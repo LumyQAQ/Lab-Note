@@ -1,6 +1,6 @@
 'use strict';
 
-const cacheName = 'lab-note-shell-v1.6.0';
+const cacheName = 'lab-note-shell-v1.7.4';
 // Only public files in the distributed application. Navigations (including / and /pair)
 // and data requests always reach the server and its authentication checks.
 const shell = new Set([
@@ -11,6 +11,11 @@ const shell = new Set([
   '/transfer.js', '/relocation.js', '/relocation.css', '/autocomplete.js', '/medium.js',
   '/medium.css', '/quick-medium.js', '/quick-medium.css', '/count.js', '/count.css',
   '/workday.js', '/workday.css', '/home.js', '/home.css', '/experiments.js', '/experiments.css',
+  '/lab-drafts.js', '/animal-studies.js', '/animal-room.js', '/animal-room-cards.js',
+  '/animal-room-actions.js', '/animal-room-reports.js', '/animal-colony.js', '/colony-pcr.js',
+  '/gel-workbench.js', '/gel-images.js', '/animal-room-shell.css', '/animal-room.css',
+  '/animal-room-actions.css', '/animal-room-reports.css', '/animal-colony.css',
+  '/gel-workbench.css', '/gel-images.css',
   '/result-paste.js', '/lineage-links.js', '/archived-cultures.js', '/archived-cultures.css',
   '/cryo-storage.js', '/cryo-storage.css', '/notebook.webmanifest', '/notebook-256.png',
   '/notebook-512.png',

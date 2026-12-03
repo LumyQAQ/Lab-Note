@@ -611,3 +611,52 @@ class BackupImportHttpTests(unittest.TestCase):
                 release.set()
                 worker.join(5)
         self.assertEqual(preview_result[0][0], 200)
+
+    def test_gel_attachment_backup_import_roundtrip(self):
+        import struct, zlib
+        from lab_attachments import put_attachment
+
+        def valid_png(w=8, h=8):
+            def chunk(kind, data):
+                return struct.pack('>I', len(data)) + kind + data + struct.pack('>I', zlib.crc32(kind + data) & 0xffffffff)
+            ihdr = struct.pack('>IIBBBBB', w, h, 8, 2, 0, 0, 0)
+            raw_rows = b''.join(b'\x00' + b'\x90\xa0\xb0' * w for _ in range(h))
+            return b'\x89PNG\r\n\x1a\n' + chunk(b'IHDR', ihdr) + chunk(b'IDAT', zlib.compress(raw_rows)) + chunk(b'IEND', b'')
+
+        source_dir = tempfile.TemporaryDirectory()
+        self.addCleanup(source_dir.cleanup)
+        source_store = Store(source_dir.name)
+        png = valid_png()
+        uploaded = put_attachment(source_store.directory, png, 'image/png')
+        digest = uploaded['id']
+        from gel_image_model import default_alignment
+        gel_spec = {'id': 'gel-1', 'name': '10孔胶', 'rows': 1, 'columns': 10}
+        source_store.mutate('lab_record_save', {
+            'type': 'western', 'variant': 'blot', 'title': 'WB 备份附件测试',
+            'record_date': '2026-12-01', 'status': 'draft',
+            'gel_workbench': {
+                'version': 1,
+                'gels': [{
+                    **gel_spec,
+                    'lanes': [
+                        {'id': 'physical-1', 'row': 1, 'column': 1, 'role': 'marker', 'sample': 'Marker'},
+                        {'id': 'physical-2', 'row': 1, 'column': 2, 'role': 'sample', 'sample': 'Ctrl'},
+                    ],
+                    'images': [{
+                        'id': 'img-1', 'original_id': digest, 'filename': 'actin.png',
+                        'label': 'Beta-Actin', 'antibody': 'ACTB',
+                        'alignment': default_alignment(gel_spec),
+                    }],
+                }],
+            },
+        }, 0)
+        blob = bundle(source_store)
+        status, preview = self.request('POST', '/api/backup-import/preview', blob, content_type='application/zip')
+        self.assertEqual(status, 200, preview)
+        status, committed = self.request('POST', '/api/backup-import/commit', {
+            'import_id': preview['import_id'],
+            'revision': preview['current_revision'],
+            'confirm_replace': True,
+        })
+        self.assertEqual(status, 200, committed)
+        self.assertEqual(self.server.store.word_attachment(digest), png)

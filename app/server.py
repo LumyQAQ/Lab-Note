@@ -195,6 +195,7 @@ def make_server(data_dir=DEFAULT_DATA, port=8875, *, mobile_port=8876):
     from backup_import import BackupImporter, ImportUnavailableError, MAX_ARCHIVE_BYTES
     backup_importer = BackupImporter(store)
     token = secrets.token_urlsafe(32)
+    boot_id = secrets.token_hex(8)
     sharing = MobileAccess(store.directory, mobile_port)
     from automation import AutomationScheduler
     automation_scheduler = AutomationScheduler(store)
@@ -224,7 +225,7 @@ def make_server(data_dir=DEFAULT_DATA, port=8875, *, mobile_port=8876):
             self.send_header('Content-Length', str(len(body)))
             self.send_header('Cache-Control', 'no-store')
             self.send_header('X-Content-Type-Options', 'nosniff')
-            self.send_header('Content-Security-Policy', "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; frame-ancestors 'none'; base-uri 'none'; form-action 'self'")
+            self.send_header('Content-Security-Policy', "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; frame-ancestors 'none'; base-uri 'none'; form-action 'self'")
             self.send_header('Referrer-Policy','same-origin')
             self.send_header('Cross-Origin-Resource-Policy','same-origin')
             for key, value in (headers or {}).items():
@@ -414,7 +415,7 @@ def make_server(data_dir=DEFAULT_DATA, port=8875, *, mobile_port=8876):
                     if not self.mobile:
                         desktop = {'github_repo': configured_repo(), 'download_url': configured_download_url(),
                                    'data_dir': str(store.directory), 'automation': store.automation.status(), **store.backup_dir_info()}
-                    self.send(200, {'app':'lab-culture-v1', 'state':store.state(), 'token':csrf,
+                    self.send(200, {'app':'lab-culture-v1', 'state':store.state(), 'token':csrf, 'boot_id':boot_id,
                                     'app_version':read_app_version(), 'mobile_client':self.mobile,
                                     'today':current_time().date().isoformat(), 'types':TYPES, 'layouts':LAYOUTS,
                                     'cell_names':store.cell_names(),
@@ -424,6 +425,16 @@ def make_server(data_dir=DEFAULT_DATA, port=8875, *, mobile_port=8876):
                                     'count_history':store.count_history(),
                                     'undo':store.undo_info(),'workday':store.workday(),
                                     'lab_schema':load_schema(), 'word_format':word_config(), 'plate_contents_version':2, **desktop})
+                elif path == '/api/animal-room':
+                    self.send(200, store.animal_room_view())
+                elif path.startswith('/api/lab-attachments/'):
+                    from lab_attachments import AttachmentNotFound, read_attachment
+                    attachment_id = path[len('/api/lab-attachments/'):]
+                    try:
+                        receipt, content = read_attachment(store.directory, attachment_id)
+                    except AttachmentNotFound:
+                        return self.send(404, {'error':'找不到该图片附件。'})
+                    self.send(200, content, receipt['mime'])
                 elif path == '/api/command-status':
                     request_id = parse_qs(parsed.query).get('request_id', [''])[0]
                     self.send(200, store.command_status(request_id))
@@ -518,7 +529,7 @@ def make_server(data_dir=DEFAULT_DATA, port=8875, *, mobile_port=8876):
                         archive.writestr('original-file.sha256', backup.with_suffix('.sha256').read_text().split()[0]+'  culture.sqlite3\n')
                         archive.writestr('恢复说明.txt', '数据库含完整当前记录、操作历史和每日快照。若包含 word_templates 文件夹，请一并复制到恢复目录以恢复个人模板和默认模板设置。\n将 culture.sqlite3 放入新的恢复目录；运行 python3 server.py --data-dir /恢复目录 --port 8890 验证。不要覆盖正在使用的数据库。完整步骤见程序 README.md。')
                     self.send(200, buffer.getvalue(), 'application/zip', name.replace('.sqlite3','.zip'))
-                elif path in ['/', '/index.html', '/theme.js', '/theme-dark.css', '/cryo-print.js', '/groups.js', '/well-groups.js', '/well-groups.css', '/assay-groups.js', '/manual-groups.js', '/manual-groups.css', '/app.js', '/style.css', '/selection.js', '/source-picker.js', '/source-picker.css', '/replate.js', '/replate.css', '/quick-medium.js', '/quick-medium.css', '/transfer.js', '/transfer-cards.js', '/occupied-targets.js', '/occupied-targets.css', '/archived-cultures.js', '/archived-cultures.css', '/lineage-links.js', '/relocation.js', '/relocation.css', '/autocomplete.js', '/medium.js', '/medium.css','/count.js','/count.css','/workday.js','/workday.css','/home.js','/home.css','/experiments.js','/experiments.css','/result-paste.js', '/word-editions.js', '/plate-today.js', '/cryo-storage.js', '/cryo-storage.css', '/backup-import.js', '/backup-import.css', '/automation.js', '/automation.css']:
+                elif path in ['/', '/index.html', '/theme.js', '/theme-dark.css', '/cryo-print.js', '/groups.js', '/well-groups.js', '/well-groups.css', '/assay-groups.js', '/manual-groups.js', '/manual-groups.css', '/app.js', '/style.css', '/selection.js', '/source-picker.js', '/source-picker.css', '/replate.js', '/replate.css', '/quick-medium.js', '/quick-medium.css', '/transfer.js', '/transfer-cards.js', '/occupied-targets.js', '/occupied-targets.css', '/archived-cultures.js', '/archived-cultures.css', '/lineage-links.js', '/relocation.js', '/relocation.css', '/autocomplete.js', '/medium.js', '/medium.css','/count.js','/count.css','/workday.js','/workday.css','/home.js','/home.css','/experiments.js','/experiments.css','/result-paste.js', '/word-editions.js', '/plate-today.js', '/cryo-storage.js', '/cryo-storage.css', '/backup-import.js', '/backup-import.css', '/automation.js', '/automation.css', '/lab-drafts.js', '/animal-studies.js', '/animal-room.js', '/animal-room-cards.js', '/animal-room-actions.js', '/animal-room-reports.js', '/animal-colony.js', '/colony-pcr.js', '/gel-workbench.js', '/gel-images.js', '/animal-room-shell.css', '/animal-room.css', '/animal-room-actions.css', '/animal-room-reports.css', '/animal-colony.css', '/gel-workbench.css', '/gel-images.css']:
                     file = ROOT / 'static' / ('index.html' if path == '/' else path[1:])
                     self.send(200, index if path in ('/','/index.html') else file.read_bytes(), STATIC_MIME[file.suffix] + '; charset=utf-8')
                 else:
@@ -537,7 +548,7 @@ def make_server(data_dir=DEFAULT_DATA, port=8875, *, mobile_port=8876):
                     return self.send(403, {'error':'请从此设备的工作台操作。'})
                 if self.path == '/pair':
                     return self.submit_pairing()
-                if self.path not in ('/api/command', '/api/snapshot', '/api/lab/word'):
+                if self.path not in ('/api/command', '/api/snapshot', '/api/lab/word', '/api/animal-room/preview', '/api/lab-attachments'):
                     return self.send(403, {'error':'请在电脑上管理工作台。'})
             elif origins and origins != ['http://' + self.headers['Host']]:
                 return self.send(403, {'error':'请求来源无效，请重新打开工作台。'})
@@ -568,15 +579,36 @@ def make_server(data_dir=DEFAULT_DATA, port=8875, *, mobile_port=8876):
                         return self.send(200, backup_importer.preview(blob))
                     except ImportUnavailableError:
                         return self.send(503, {'error':'导入恢复尚未完成，已暂停读写；请检查磁盘后重启工作台'})
+                if self.path == '/api/lab-attachments':
+                    from lab_attachments import MAX_BYTES, put_attachment
+                    lengths = self.headers.get_all('Content-Length', [])
+                    if len(lengths) != 1 or self.headers.get('Transfer-Encoding'):
+                        raise ValueError('图片上传长度无效')
+                    size = int(lengths[0])
+                    if not 0 < size <= MAX_BYTES:
+                        return self.send(413, {'error':'图片为空或超过附件大小上限。'})
+                    content = self.rfile.read(size)
+                    if len(content) != size:
+                        raise ValueError('图片传输不完整，请重新上传。')
+                    with self.defer_response(), store.lock:
+                        if store._import_unavailable:
+                            return self.send(503, {'error':'导入恢复尚未完成，已暂停读写；请检查磁盘后重启工作台'})
+                        return self.send(201, put_attachment(store.directory, content, self.headers.get_content_type()))
                 if self.headers.get_content_type() != 'application/json':
                     return self.send(415, {'error':'需要 JSON 请求'})
                 size = int(self.headers.get('Content-Length', '0'))
-                max_size = 14 * 1024 * 1024 if self.path == '/api/word-templates/import' else 1000000
+                max_size = {'/api/word-templates/import': 14 * 1024 * 1024, '/api/command': 8 * 1024 * 1024}.get(self.path, 1000000)
                 if not 0 < size <= max_size:
                     raise ValueError('请求为空或过大')
                 data = json.loads(self.rfile.read(size))
                 if not isinstance(data, dict):
                     raise ValueError('无效请求')
+                if self.path == '/api/command' and size > 1000000:
+                    record = data.get('payload')
+                    if (data.get('action') != 'lab_record_save' or not isinstance(record, dict)
+                            or (record.get('type'), record.get('variant')) not in (('pcr', 'pcr'), ('western', 'blot'))
+                            or not isinstance(record.get('gel_workbench'), dict)):
+                        raise ValueError('请求过大')
                 if self.path == '/api/sharing':
                     action = data.get('action')
                     if action == 'start':
@@ -630,12 +662,14 @@ def make_server(data_dir=DEFAULT_DATA, port=8875, *, mobile_port=8876):
                 return self.send(200, store.automation.save(data))
             if self.path == '/api/backup-import/commit':
                 return self.send(200, backup_importer.commit(data.get('import_id'), data.get('revision'), data.get('confirm_replace')))
+            if self.path == '/api/animal-room/preview':
+                return self.send(200, store.animal_room_view(preview=data))
             if self.path=='/api/lab/word':
                 rec=store.get_lab_record(data.get('record_id'),data.get('snapshot'))
                 if rec['version']!=data.get('version') or rec['updated_at']!=data.get('record_updated_at'):raise Conflict('版本已变化，请重新打开记录')
                 if word_config().get('confirm_before_export') and data.get('format_confirmed') is not True:raise ValueError('请先确认文档格式')
                 tpl=word_templates.resolve_active_template(store.directory, data.get('template_id'))
-                blob=make_word(rec,load_schema(),data.get('format'),template=tpl);ed=edition_meta(rec,blob)
+                blob=make_word(rec,load_schema(),data.get('format'),template=tpl,attachment_loader=store.word_attachment);ed=edition_meta(rec,blob)
                 result={'edition':ed,'document':base64.b64encode(blob).decode('ascii'),'template_id':tpl['id'],'template_name':tpl['name']}
                 if not data.get('snapshot'):
                     result['state']=store.mutate('word_issue',{'edition':ed},data.get('revision'));result['undo']=store.undo_info()

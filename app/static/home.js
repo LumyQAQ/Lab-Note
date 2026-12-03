@@ -140,39 +140,131 @@ function homeExperimentMarkup(group) {
     return `<button type="button" data-home-member="${esc(c.id)}" data-home-experiment="${esc(group.id)}"><strong>${esc(c.name)}</strong><span>${esc(members.map(m => groupMemberLabel(c,m.key)).join(' · '))}</span><small>${esc(groupTypeLabel(homeStatus==='active'?homeActiveSummary(c):c))} · ${members.some(homeMemberActive)?'在培养':'已结束'} ↗</small></button>`;
   }).join('')}</div><button type="button" class="home-open" data-home-group="${esc(group.id)}">打开实验相关记录 <span aria-hidden="true">↗</span></button></article>`;
 }
+const homeViews = [
+  ['containers', '细胞与容器'],
+  ['experiments', '实验分组'],
+  ['animal_studies', '动物实验进展'],
+  ['breeding_cages', '繁殖笼状态']
+];
+const homeAnimalFilters = {animal_studies:'open', breeding_cages:'active'};
+
+function homeFilterOptions(mode) {
+  if (mode === 'animal_studies') return [
+    ['open','未结束（含计划、草稿）'], ['running','进行中'], ['closed','已结束'], ['all','全部']
+  ];
+  if (mode === 'breeding_cages') return [['active','在养'],['archived','已归档'],['all','全部']];
+  return [
+    ['active',mode === 'experiments' ? '有培养进行中' : '在培养'],
+    ['archived',mode === 'experiments' ? '相关培养均已结束' : '已结束'], ['all','全部']
+  ];
+}
+
+function homeCultureContent() {
+  const all = displayContainers();
+  const reviewable = all.filter(c => c.status === 'active' && !layoutOnlyPlate(c));
+  const checked = reviewable.filter(c => c.checked_date === boot.today).length;
+  const pending = reviewable.length - checked;
+  const check = reviewable.length ? `<button type="button" class="home-check-inline ${pending ? '' : 'is-done'}" id="home-check-inline" title="打开今日工作核对">
+    <span>今日核对</span><b>${checked}/${reviewable.length}</b><span class="home-check-mini-track" aria-hidden="true"><i style="width:${Math.round(checked / reviewable.length * 100)}%"></i></span>
+    <small>${pending ? '待核对 '+pending : '已全部核对'}</small></button>` : '';
+  const byContainer = homeMode === 'containers';
+  let groups = [], list;
+  if (byContainer) {
+    list = sortCulturesByCheck(all.filter(c => homeStatus === 'all' || c.status === homeStatus));
+  } else {
+    groups = homeExperimentGroups(all);
+    list = groups.map(g => homeStatus === 'active' ? {...g,members:g.members.filter(homeMemberActive)} : g)
+      .filter(g => g.members.length && (homeStatus !== 'archived' || g.members.every(m => !homeMemberActive(m))));
+  }
+  const html = list.length ? `<div class="${byContainer ? 'home-container-grid' : 'home-experiment-grid'}">
+    ${list.map(byContainer ? homeContainerMarkup : homeExperimentMarkup).join('')}</div>`
+    : `<div class="home-empty"><h3>${!all.length ? '从第一个培养容器开始' : byContainer ? '暂无符合条件的培养容器' : '暂无符合条件的实验分组'}</h3>
+      <p>${!all.length ? '新增培养瓶或孔板，填写后即可在首页查看细胞与培养记录。' : byContainer ? '可以切换显示范围，查看已保存的其他容器。' : '可在培养记录中填写“关联实验编号”，相关细胞将归入同一实验。'}</p>
+      ${!all.length ? '<button type="button" class="button primary" id="home-first">＋ 新增容器</button>' : ''}</div>`;
+  return {all, groups, check, html};
+}
+
+function bindHomeCultures(root, {all, groups}) {
+  bindHomeActions(root);
+  const check = root.querySelector('#home-check-inline');
+  if (check) check.onclick = () => switchView('work');
+  root.querySelector('#home-create').onclick = showCreate;
+  root.querySelector('#home-merge').onclick = () => openManualGroup();
+  const first = root.querySelector('#home-first');
+  if (first) first.onclick = showCreate;
+  root.querySelectorAll('[data-home-well]').forEach(b => b.onclick = () => openHomeTarget(b.dataset.homeContainer,[b.dataset.homeWell]));
+  root.querySelectorAll('[data-home-vessel]').forEach(b => b.onclick = () => {
+    const c = all.find(c => c.id === b.dataset.homeVessel);
+    openHomeTarget(c.id,groupDefaultSelection(c));
+  });
+  root.querySelectorAll('[data-home-open],[data-home-empty-open]').forEach(b => b.onclick = () => {
+    const c = all.find(c => c.id === (b.dataset.homeOpen || b.dataset.homeEmptyOpen));
+    openHomeTarget(c.id,groupType(c.type) ? groupDefaultSelection(c) : homeOccupied(c).map(([key]) => key));
+  });
+  root.querySelectorAll('[data-home-group]').forEach(b => b.onclick = () => openHomeExperiment(b.dataset.homeGroup));
+  root.querySelectorAll('[data-home-member]').forEach(b => b.onclick = () => {
+    const group = groups.find(g => g.id === b.dataset.homeExperiment);
+    const members = group.members.filter(m => m.container.id === b.dataset.homeMember);
+    const active = members.filter(homeMemberActive);
+    openHomeTarget(b.dataset.homeMember,(active.length ? active : members).map(m => m.key));
+  });
+}
+
+function selectHomeMode(next) {
+  if (homeMode !== next) {
+    homeMode = next;
+    renderHome();
+  }
+  document.getElementById('home-tab-'+next)?.focus({preventScroll:true});
+}
+
 function renderHome() {
-  const compact = true;
-  const all = displayContainers(), active = all.filter(c => c.status === 'active');
-  const reviewable = active.filter(c => !layoutOnlyPlate(c));
-  const checked = reviewable.filter(c => c.checked_date === boot.today).length, pending = reviewable.length - checked;
-  const checkPct = reviewable.length ? Math.round((checked / reviewable.length) * 100) : 100;
-  const groups = homeExperimentGroups(all);
-  const containers = sortCulturesByCheck(all.filter(c => homeStatus === 'all' || c.status === homeStatus));
-  const visibleGroups = groups.map(g=>homeStatus==='active'?{...g,members:g.members.filter(homeMemberActive)}:g).filter(g => g.members.length&&(homeStatus === 'all' || (homeStatus === 'active' ? g.members.some(homeMemberActive) : g.members.every(m => !homeMemberActive(m)))));
-  const list = homeMode === 'containers' ? containers : visibleGroups;
-  const checkInline = reviewable.length
-    ? `<button type="button" class="home-check-inline ${pending === 0 ? 'is-done' : ''}" id="home-check-inline" title="打开今日工作核对"><span>今日核对</span><b>${checked}/${reviewable.length}</b><span class="home-check-mini-track" aria-hidden="true"><i style="width:${checkPct}%"></i></span><small>${pending ? `待核对 ${pending}` : '已全部核对'}</small></button>`
-    : '';
-  $('#content').innerHTML = `<section class="home-page home-page-compact"><div class="home-heading"><div><h2>培养与实验总览</h2></div><div class="actions"><button type="button" class="button secondary" id="home-merge">手动合并培养组</button><button type="button" class="button secondary" id="home-work">今日工作 ↗</button><button type="button" class="button primary" id="home-create">＋ 新增容器</button></div></div><div class="home-toolbar"><div class="home-tabs" role="group" aria-label="总览方式"><button type="button" data-home-mode="containers" aria-pressed="${homeMode==='containers'}">细胞与容器</button><button type="button" data-home-mode="experiments" aria-pressed="${homeMode==='experiments'}">实验分组</button></div><div class="home-toolbar-options">${checkInline}<label class="home-filter">显示<select id="home-status" aria-label="首页培养状态筛选"><option value="active" ${homeStatus==='active'?'selected':''}>${homeMode==='experiments'?'有培养进行中':'在培养'}</option><option value="archived" ${homeStatus==='archived'?'selected':''}>${homeMode==='experiments'?'相关培养均已结束':'已结束'}</option><option value="all" ${homeStatus==='all'?'selected':''}>全部</option></select></label></div></div>${list.length?`<div class="${homeMode==='containers'?'home-container-grid':'home-experiment-grid'}">${homeMode==='containers'?containers.map(homeContainerMarkup).join(''):visibleGroups.map(homeExperimentMarkup).join('')}</div>`:`<div class="home-empty"><h3>${!all.length?'从第一个培养容器开始':homeMode==='experiments'?'暂无符合条件的实验分组':'暂无符合条件的培养容器'}</h3><p>${!all.length?'新增培养瓶或孔板，填写后即可在首页查看细胞与培养记录。':homeMode==='experiments'?'可在培养记录中填写“关联实验编号”，相关细胞将归入同一实验。':'可以切换显示范围，查看已保存的其他容器。'}</p>${!all.length?'<button type="button" class="button primary" id="home-first">＋ 新增容器</button>':''}</div>`}</section>`;
-  bindHomeActions($('#content'));
-  if ($('#home-check-inline')) $('#home-check-inline').onclick = () => switchView('work');
-  $('#home-create').onclick = showCreate;
-  $('#home-merge').onclick = () => openManualGroup();
-  if ($('#home-first')) $('#home-first').onclick = showCreate;
-  $('#home-work').onclick = () => switchView('work');
-  $('#home-status').onchange = e => { homeStatus=e.target.value;renderHome(); };
-  document.querySelectorAll('[data-home-mode]').forEach(b => b.onclick = () => { homeMode=b.dataset.homeMode;renderHome(); });
-  document.querySelectorAll('[data-home-well]').forEach(b => b.onclick = () => openHomeTarget(b.dataset.homeContainer,[b.dataset.homeWell]));
-  document.querySelectorAll('[data-home-vessel]').forEach(b=>b.onclick=()=>{const c=all.find(c=>c.id===b.dataset.homeVessel);openHomeTarget(c.id,groupDefaultSelection(c));});
-  document.querySelectorAll('[data-home-open],[data-home-empty-open]').forEach(b => b.onclick = () => {
-    const id=b.dataset.homeOpen||b.dataset.homeEmptyOpen;
-    const c=all.find(c => c.id === id);
-    openHomeTarget(c.id,groupType(c.type)?groupDefaultSelection(c):homeOccupied(c).map(([key]) => key));
+  const root = $('#content'), activeElement = document.activeElement;
+  const restoreFocus = activeElement && root.contains(activeElement) && (activeElement.id === 'home-status' || activeElement.dataset?.homeMode) ? activeElement.id : '';
+  const animalMode = Object.hasOwn(homeAnimalFilters, homeMode);
+  const cell = animalMode ? null : homeCultureContent();
+  const filter = animalMode ? homeAnimalFilters[homeMode] : homeStatus;
+  const filterLabel = homeViews.find(([key])=>key===homeMode)[1] + '状态筛选';
+  const tabs = homeViews.map(([key, label])=>{
+    const current = key === homeMode;
+    return `<button type="button" id="home-tab-${key}" role="tab" aria-selected="${current}" aria-controls="home-panel-${key}" tabindex="${current ? 0 : -1}" data-home-mode="${key}">
+      ${label}${Object.hasOwn(homeAnimalFilters,key) ? `<span class="home-tab-badge" data-home-badge="${key}" hidden></span>` : ''}</button>`;
+  }).join('');
+  const panels = homeViews.map(([key])=>{
+    const current = key === homeMode;
+    return `<section class="home-tab-panel" role="tabpanel" id="home-panel-${key}" aria-labelledby="home-tab-${key}" ${current ? 'tabindex="0"' : 'hidden'}>
+      ${current ? animalMode ? '<div data-home-animal-content></div>' : cell.html : ''}</section>`;
+  }).join('');
+  root.innerHTML = `<section class="home-page home-page-compact">
+    <div class="home-heading"><h2>培养与实验总览</h2><div class="actions">
+      ${cell ? '<button type="button" class="button secondary" id="home-merge">手动合并培养组</button>' : ''}
+      <button type="button" class="button secondary" id="home-work">今日工作 ↗</button>
+      ${cell ? '<button type="button" class="button primary" id="home-create">＋ 新增容器</button>' : ''}
+    </div></div>
+    <div class="home-toolbar"><div class="home-tabs" role="tablist" aria-label="首页总览">${tabs}</div>
+      <div class="home-toolbar-options">${cell?.check || ''}<label class="home-filter">显示
+        <select id="home-status" aria-label="${esc(filterLabel)}">${homeFilterOptions(homeMode).map(([value,label])=>
+          `<option value="${value}"${filter===value ? ' selected' : ''}>${label}</option>`).join('')}</select>
+      </label></div></div>${panels}</section>`;
+  if (cell) bindHomeCultures(root, cell);
+  root.querySelector('#home-work').onclick = () => switchView('work');
+  root.querySelector('#home-status').onchange = event => {
+    if (animalMode) homeAnimalFilters[homeMode] = event.target.value;
+    else homeStatus = event.target.value;
+    renderHome();
+  };
+  const buttons = [...root.querySelectorAll('[data-home-mode]')];
+  buttons.forEach((b, index)=>{
+    b.onclick = () => selectHomeMode(b.dataset.homeMode);
+    b.onkeydown = e => {
+      if (e.ctrlKey || e.metaKey || e.altKey || e.isComposing) return;
+      const last = buttons.length - 1;
+      const destinations = {ArrowRight:(index+1)%buttons.length, ArrowLeft:(index+last)%buttons.length, Home:0, End:last};
+      if (!Object.hasOwn(destinations,e.key)) return;
+      e.preventDefault();
+      selectHomeMode(buttons[destinations[e.key]].dataset.homeMode);
+    };
   });
-  document.querySelectorAll('[data-home-group]').forEach(b => b.onclick = () => openHomeExperiment(b.dataset.homeGroup));
-  document.querySelectorAll('[data-home-member]').forEach(b => b.onclick = () => {
-    const group=groups.find(g => g.id === b.dataset.homeExperiment);
-    const members=group.members.filter(m=>m.container.id===b.dataset.homeMember),active=members.filter(homeMemberActive);
-    openHomeTarget(b.dataset.homeMember,(active.length?active:members).map(m=>m.key));
-  });
+  if (restoreFocus) document.getElementById(restoreFocus)?.focus({preventScroll:true});
+  window.AnimalRoom?.home?.(root, {mode:homeMode, filter});
 }

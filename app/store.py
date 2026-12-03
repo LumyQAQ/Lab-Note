@@ -12,7 +12,7 @@ from copy import deepcopy
 from datetime import date, datetime
 from pathlib import Path
 from platform_config import TZ
-from state_codec import loads_state_blob, pack_state_blob
+from state_codec import loads_state_blob, pack_state_blob, unpack_state_blob
 from medium import merge_medium, recipe_catalogue, recipe_key, saved_media
 from cell_count import normalize_count, cells_per_well
 from group_units import ASSAY_CELL_LABELS, ASSAY_VOLUME_LABELS, assay_kind, documented_assay_identities, DISH_TYPES, GROUP_TYPES, group_keys, group_quantity, member_active, normalize_quantity, resize_members
@@ -266,6 +266,51 @@ def _diagnose_scoped_conflict(conn, state, action, payload, revision):
             'changed_containers': changes[0], 'changed_records': changes[1]}
 
 
+_CONFLICT_MAX_TRANSITIONS = 250
+_CONFLICT_MAX_HISTORY_CHARS = 64 * 1024 * 1024
+
+
+def _source_snapshot(conn, snapshot_id):
+    row = conn.execute('SELECT * FROM snapshots WHERE id=?', (snapshot_id,)).fetchone()
+    if not row:
+        raise ValueError('来源快照不存在')
+    result = dict(row)
+    result['state'] = loads_state_blob(result['state'])
+    return result
+
+
+def _record_history(conn, current_body, current_revision, base_revision):
+    """Stream the verified opening state and all subsequent committed states in order."""
+    distance = current_revision - base_revision
+    if distance > _CONFLICT_MAX_TRANSITIONS:
+        raise ValueError('打开时的版本超过单次历史核验范围，必须重新核对关联')
+    start = conn.execute('SELECT id,before_state FROM events ORDER BY id DESC LIMIT 1 OFFSET ?',
+                         (distance - 1,)).fetchone()
+    if not start:
+        raise ValueError('找不到打开时的版本基线')
+    body = unpack_state_blob(start['before_state'])
+    baseline = json.loads(body)
+    if baseline['revision'] != base_revision:
+        raise ValueError('找不到连续的打开时版本基线')
+    yield None, baseline
+    revision = base_revision
+    examined = len(body)
+    for row in conn.execute('SELECT at,before_state,after_state FROM events WHERE id>=? ORDER BY id', (start['id'],)):
+        row_before = unpack_state_blob(row['before_state'])
+        row_after = unpack_state_blob(row['after_state'])
+        examined += len(row_before) + len(row_after)
+        if examined > _CONFLICT_MAX_HISTORY_CHARS:
+            raise ValueError('版本历史过大，不能在此事务内完整核验，请重新核对关联')
+        if row_before != body:
+            raise ValueError('事件历史不连续')
+        body = row_after
+        state = json.loads(body)
+        revision += 1
+        if state['revision'] != revision:
+            raise ValueError('事件历史缺少连续版本')
+        yield row['at'], state
+
+
 def _request_id(value):
     if not isinstance(value, str) or not 1 <= len(value.strip()) <= 128:
         raise ValueError('请求编号无效')
@@ -298,6 +343,8 @@ class Store:
         self._event_cursor = 0
     def _initialize_database(self):
         with self.connect() as conn:
+            from lab_attachments import restore_backup_images
+            restore_backup_images(conn, self.directory)
             conn.executescript('''
                 CREATE TABLE IF NOT EXISTS current_state (
                     id INTEGER PRIMARY KEY CHECK(id=1), body TEXT NOT NULL);
@@ -449,6 +496,21 @@ class Store:
             self.add_medium_defaults(conn, state)
             self.add_biobank_defaults(state)
             return state
+
+    def word_attachment(self, attachment_id):
+        from lab_attachments import read_attachment
+        return read_attachment(self.directory, attachment_id)[1]
+
+    def animal_room_view(self, preview=None):
+        from animal_room import preview_command, room_view
+        with self.connect() as conn:
+            state = json.loads(conn.execute('SELECT body FROM current_state WHERE id=1').fetchone()[0])
+        today = current_time().date().isoformat()
+        if preview is None:
+            return room_view(state, today)
+        if type(preview.get('revision')) is not int or preview['revision'] != state['revision']:
+            raise Conflict('动物房记录已更新，请重新核对所选动物。', {'current_revision': state['revision']})
+        return preview_command(state, preview, today)
 
     @staticmethod
     def add_biobank_defaults(state):
@@ -706,10 +768,20 @@ class Store:
                     self.add_well_defaults(conn, state)
                     self.add_medium_defaults(conn, state)
                     return state
-            if state['revision'] != revision:
+            stale = state['revision'] != revision
+            conflict = None
+            if action == 'lab_record_save' and (stale or 'base_revision' in payload or
+                    'base_version' in payload or 'base_updated_at' in payload):
+                from lab_records import diagnose_record_conflict
+                base = payload.get('base_revision', revision)
+                conflict = diagnose_record_conflict(state, payload, base, revision,
+                    _record_history(conn, before, state['revision'], base),
+                    lambda sid: _source_snapshot(conn, sid))
+            elif stale:
                 conflict = _diagnose_scoped_conflict(conn, state, action, payload, revision)
+            if stale or (conflict and conflict['level'] != 'unrelated'):
                 raise Conflict('另一窗口已更新记录。请刷新后重新操作；本次修改未写入。', conflict)
-            if action not in ['merge_groups', 'unmerge_groups', 'well_group_save', 'well_group_remove', 'plate_contents', 'plate_experiment_today', 'word_issue', 'word_archive'] and not get_display_group(state, payload.get('id')):
+            if action not in ['animal_room', 'merge_groups', 'unmerge_groups', 'well_group_save', 'well_group_remove', 'plate_contents', 'plate_experiment_today', 'word_issue', 'word_archive'] and not get_display_group(state, payload.get('id')):
                 self.add_plate_defaults(conn, state)
                 self.add_well_defaults(conn, state)
                 self.add_medium_defaults(conn, state)
@@ -797,6 +869,13 @@ class Store:
                     if not saved or saved.get('archived_at'):raise ValueError('该稿未生成或已经确认归档')
                     saved['archived_at']=now
                 payload={'record_id':rec['id'],'title':rec['title'],'version':rec['version'],'edition_id':ed['id']}
+            elif action == 'animal_room':
+                from animal_room import apply_room_command
+                payload = apply_room_command(state, payload, now)
+                if payload.get('op') in ('colony_pcr_apply', 'colony_pcr_start'):
+                    from lab_attachments import validate_record_attachments
+                    record = next(r for r in state['lab_records'] if r['id'] == payload['record_id'])
+                    validate_record_attachments(self.directory, record, conn=conn)
             elif action == 'lab_record_save':
                 from lab_records import apply_lab_record
                 def source_snapshot(snapshot_id):
@@ -804,6 +883,10 @@ class Store:
                     if not row:raise ValueError('来源快照不存在')
                     result=dict(row);result['state']=loads_state_blob(result['state']);return result
                 payload=apply_lab_record(state,payload,source_snapshot)
+                saved_record = next(r for r in state['lab_records'] if r['id'] == payload['record_id'])
+                if saved_record.get('gel_workbench') or saved_record.get('record_refs'):
+                    from lab_attachments import validate_record_attachments
+                    validate_record_attachments(self.directory, saved_record, conn=conn)
             elif action == 'check':
                 reason=payload.get('reason')
                 if 'reason' in payload and reason not in ['no_operation','experiment']:
@@ -1186,8 +1269,11 @@ class Store:
             template_tmp = target.with_suffix('.templates.tmp')
             checksum_path = target.with_suffix('.sha256')
             try:
+                from lab_attachments import embed_backup_images
                 with self.connect() as source, closing(sqlite3.connect(temporary)) as destination:
                     source.backup(destination)
+                    with destination:
+                        embed_backup_images(destination, self.directory)
                     if destination.execute('PRAGMA integrity_check').fetchone()[0] != 'ok':
                         raise RuntimeError('备份完整性校验失败')
                 os.chmod(temporary, 0o600)

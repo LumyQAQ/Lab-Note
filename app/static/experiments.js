@@ -3,6 +3,32 @@
 let labModuleFilter = 'all', labStatusFilter = 'unfinished', labSearch = '';
 let drugStatusFilter = '', drugSearch = '';
 let labEditor = null;
+const labSearchIndex = new Map();
+let labSearchScope = '';
+function labRecoveryApi(){return typeof window!=='undefined'?window.LabRecovery:null;}
+function labRefreshSearchIndex(records) {
+  const scope = JSON.stringify([boot?.data_dir, boot?.boot_id, frozen?.id]);
+  if (scope !== labSearchScope) { labSearchIndex.clear(); labSearchScope = scope; }
+  const liveIds = new Set();
+  for (const record of records || []) {
+    const {id, version, updated_at} = record;
+    liveIds.add(id);
+    const cached = labSearchIndex.get(id);
+    if (cached && (version != null || updated_at != null) && version === cached.version && updated_at === cached.updated_at) continue;
+    const cells = (record.all_cell_sources || record.cell_sources || []).map(s => [s.container_name, s.well, s.snapshot?.cell]);
+    const searchable = [id, record.title, record.experiment, record.data, cells];
+    if (record.type === 'animal') searchable.push(record.tables);
+    labSearchIndex.set(id, {version, updated_at, text: JSON.stringify(searchable).toLowerCase()});
+  }
+  for (const id of [...labSearchIndex.keys()]) if (!liveIds.has(id)) labSearchIndex.delete(id);
+  return labSearchIndex;
+}
+function labSetEditorDirty(value = true) {
+  dirty = value;
+  const badge = $('#lab-editor-dirty');
+  if (badge) badge.hidden = !value;
+  if (labEditor) labRecoveryApi()?.change(labEditor);
+}
 const labClone = value => JSON.parse(JSON.stringify(value));
 const labModules = () => boot.lab_schema?.modules || {};
 const labRecords = (source = state) => source?.lab_records || [];
@@ -223,8 +249,8 @@ function openNewLabRecord(type, sourceRefs = [], preset = {}) {
   if(!type)return toast('实验模块定义尚未载入。',true);
   const variant=labModules()[type].variants[preset.variant]?preset.variant:Object.keys(labModules()[type].variants)[0];
   if(!Object.hasOwn(preset,'source_groups')&&!preset.tables)preset={...preset,...labBoundSourcePreset(type,variant,sourceRefs)};
-  const opened=labBeginEditor({type,variant,title:preset.title||'',record_date:preset.record_date||boot.today,status:'draft',experiment:preset.experiment||'',notes:preset.notes||'',data:{},tables:preset.tables||{},files:[],cell_sources:sourceRefs,record_refs:[],...(preset.source_groups?.length?{source_groups:preset.source_groups}:{})});
-  if(opened){labEditor.onClose=preset.onClose;if(preset.revision!==undefined)labEditor.revision=preset.revision;}
+  const opened=labBeginEditor({type,variant,title:preset.title||'',record_date:preset.record_date||boot.today,status:'draft',experiment:preset.experiment||'',notes:preset.notes||'',data:preset.data||{},tables:preset.tables||{},files:[],cell_sources:sourceRefs,record_refs:preset.record_refs||[],...(preset.source_groups?.length?{source_groups:preset.source_groups}:{}),...(preset.gel_workbench?{gel_workbench:preset.gel_workbench}:{})});
+  if(opened){labEditor.onClose=preset.onClose;labEditor.fixedStage=!!preset.fixedStage;if(preset.revision!==undefined)labEditor.revision=preset.revision;}
   return opened;
 }
 function openExistingLabRecordFromTransfer(id, sourceRefs = [], preset = {}) {
@@ -272,14 +298,22 @@ function labCloseEditor(force = false) {
   if(onClose)onClose({savedId});
   return true;
 }
+function labSourceOptions(field) {
+  const cells = labEffectiveSourceChoices().map(s=>[labTableSourceKey(s),labSourceLabel(s)+(s.observed_at?' · 观察 '+s.observed_at:' · 当前关联')]);
+  return field?.accepts_animal_specimens && globalThis.AnimalStudies
+    ? cells.concat(globalThis.AnimalStudies.sourceOptions(labEditor)) : cells;
+}
+function labOptionsMarkup(options, value) {
+  const choices = value && !options.some(([key]) => key === value) ? [...options, [value, `${value}（需核对来源）`]] : options;
+  return '<option value="">未填写</option>' + choices.map(([key, text]) => `<option value="${esc(key)}" ${String(key) === String(value) ? 'selected' : ''}>${esc(text)}</option>`).join('');
+}
 function labControl(field, value, attrs = '') {
   value=value??'';
   const label=esc(field.label), common=`aria-label="${label}" ${attrs}`;
   if(field.type==='textarea')return `<textarea ${common}>${esc(value)}</textarea>`;
   if(field.type==='select'||field.type==='source'){
-    let options=field.type==='source'?labEffectiveSourceChoices().map(s=>[labTableSourceKey(s),labSourceLabel(s)+(s.observed_at?' · 观察 '+s.observed_at:' · 当前关联')]):(field.options||[]).map(v=>Array.isArray(v)?v:[v,field.option_labels?.[v]||v]);
-    if(value&&!options.some(([key])=>key===value))options=[...options,[value,`${value}（需核对来源）`]];
-    return `<select ${common}><option value="">未填写</option>${options.map(([key,text])=>`<option value="${esc(key)}" ${String(key)===String(value)?'selected':''}>${esc(text)}</option>`).join('')}</select>`;
+    const options=field.type==='source'?labSourceOptions(field):(field.options||[]).map(v=>Array.isArray(v)?v:[v,field.option_labels?.[v]||v]);
+    return `<select ${common} ${field.accepts_animal_specimens?'data-animal-sample-source':''}>${labOptionsMarkup(options,value)}</select>`;
   }
   const type=field.type==='datetime'?'datetime-local':field.type||'text';
   return `<input ${common} type="${esc(type)}" value="${esc(type==='datetime-local'?labDateTimeDisplay(value):value)}" ${type==='datetime-local'?`step="any" data-lab-original-time="${esc(value)}"`:''} ${type==='number'?`step="${field.integer?'1':'any'}" ${field.min!==undefined?`min="${field.min}"`:''}`:''}>`;
@@ -292,6 +326,8 @@ function labDateTimeDisplay(value){
   return display+(fraction?'.'+fraction:'');
 }
 function labTableControl(table, row, field) {
+  const animal = globalThis.AnimalStudies?.animalControl(table, row, field);
+  if (animal) return animal;
   const input=labControl(field,row[field.key],`data-lab-column="${esc(field.key)}"`);
   const units=labTableUnitChoices(table.key)[field.key];
   if(units){
@@ -301,16 +337,66 @@ function labTableControl(table, row, field) {
   }
   return labFormUnitChoice(field,input);
 }
+function labRowMarkup(table, row) {
+  const animalActions = labEditor?.record?.type === 'animal' && table.key === 'animals'
+    ? '<button type="button" class="text-button" data-animal-add-observation>记随访</button><button type="button" class="text-button" data-animal-add-specimen>记取样</button>' : '';
+  return `<tr data-lab-table="${esc(table.key)}" data-row-id="${esc(row.row_id)}">${table.columns.filter(f=>!f.room_detail).map(f=>`<td>${labTableControl(table,row,f)}</td>`).join('')}<td><div class="lab-row-actions">${animalActions}<button type="button" class="text-button" data-lab-remove-row="${esc(row.row_id)}" aria-label="删除${esc(table.label)}此行">删除</button></div></td></tr>`;
+}
+function labBindCellControls(root) {
+  const form = $('#lab-record-form'), editor = labEditor;
+  if (!form || !editor) return;
+  root.querySelectorAll('[data-lab-column="source"]').forEach(control=>control.addEventListener('change',()=>{
+    labCollectEditor();form.querySelectorAll('[data-lab-remove-group]').forEach(button=>{button.disabled=Object.values(editor.record.tables||{}).flat().some(row=>row.source==='GROUP|'+button.dataset.labRemoveGroup);});
+  }));
+  root.querySelectorAll('[data-lab-column]').forEach(input=>{
+    const key=input.dataset.labColumn,table=input.closest('[data-lab-table]')?.dataset.labTable;
+    if(!table)return;
+    const units=labTableUnitChoices(table)[key];
+    if(!units)return;
+    attachHistoryAutocomplete(input,document.getElementById(input.getAttribute('aria-controls')),()=>units,{label:'单位',filter:filterTreatments});
+    if(!labTableUnits(table)[key])return;
+    const inherit=()=>{
+      const row=input.closest('[data-lab-table]'),rows=[...form.querySelectorAll('[data-lab-table]')].filter(r=>r.dataset.labTable===table);
+      editor.unitOverrides.add(labUnitOverrideKey(table,row.dataset.rowId,key));
+      let previous=input.value;
+      for(const next of rows.slice(rows.indexOf(row)+1)){
+        const control=next.querySelector(`[data-lab-column="${key}"]`);
+        if(control && !editor.unitOverrides.has(labUnitOverrideKey(table,next.dataset.rowId,key)))control.value=previous;
+        if(control)previous=control.value;
+      }
+    };
+    for(const event of ['input','change'])input.addEventListener(event,inherit);
+  });
+  root.querySelectorAll('[data-lab-original-time]').forEach(input=>{for(const name of ['input','change'])input.addEventListener(name,()=>input.dataset.labTimeEdited='true');});
+  root.querySelectorAll('[data-lab-remove-row]').forEach(button=>button.onclick=()=>{
+    const tr=button.closest('[data-lab-table]'),key=tr.dataset.labTable,rowId=button.dataset.labRemoveRow;
+    if(window.GelWorkbench && !window.GelWorkbench.canDelete(labEditor,key,rowId))return;
+    labCollectEditor();editor.record.tables[key]=editor.record.tables[key].filter(row=>row.row_id!==rowId);
+    window.GelWorkbench?.onRows(editor);labSetEditorDirty(true);labDrawEditor();
+  });
+}
+function labMountRow(section, table, row, after = null) {
+  const body = section.querySelector('tbody');
+  if (after) after.insertAdjacentHTML('afterend', labRowMarkup(table, row));
+  else body.insertAdjacentHTML('beforeend', labRowMarkup(table, row));
+  const node = after ? after.nextElementSibling : body.lastElementChild;
+  const empty = section.querySelector('.lab-table-empty');
+  if (empty) empty.hidden = true;
+  labBindCellControls(node);
+  return node;
+}
 
 function labFormUnitChoice(field,input) {
   if(field.key==='volume_unit' || field.key.endsWith('_volume_unit'))return unitChoice(input,unitPresets.volume,field.label);
   const units={weighed_unit:unitPresets.mass, stock_unit:unitPresets.concentration, aliquot_unit:labAmountUnits,
-    reaction_volume:unitPresets.volume, working:unitPresets.concentration, template:labAmountUnits}[field.key];
+    reaction_volume:unitPresets.volume, working:unitPresets.concentration, template:labAmountUnits,
+    imaging_readout:['p/s','p/s/cm²/sr','RLU','a.u.','SUV']}[field.key];
   if(!units)return input;
   return unitChoice(input,units,field.label,!field.key.endsWith('_unit'));
 }
 function labTableMarkup(table, rows) {
-  return `<section class="lab-table-section"><div class="section-head"><h3>${esc(table.label)}</h3><button type="button" class="button secondary" data-lab-add-row="${esc(table.key)}">＋ 添加一行</button></div><div class="lab-table-scroll"><table><thead><tr>${table.columns.map(f=>`<th>${esc(f.label)}${f.required?' *':''}</th>`).join('')}<th>操作</th></tr></thead><tbody>${rows.map(row=>`<tr data-lab-table="${esc(table.key)}" data-row-id="${esc(row.row_id)}">${table.columns.map(f=>`<td>${labTableControl(table,row,f)}</td>`).join('')}<td><button type="button" class="text-button" data-lab-remove-row="${esc(row.row_id)}" aria-label="删除${esc(table.label)}此行">删除</button></td></tr>`).join('')}</tbody></table>${rows.length?'':'<p class="muted lab-table-empty">尚未填写数据，点击“添加一行”开始。</p>'}</div></section>`;
+  const visibleCols = table.columns.filter(f => !f.room_detail);
+  return `<section class="lab-table-section" data-lab-table-section="${esc(table.key)}"><div class="section-head"><h3>${esc(table.label)}</h3><button type="button" class="button secondary" data-lab-add-row="${esc(table.key)}">${esc(table.add_label || '＋ 添加一行')}</button></div><div class="lab-table-scroll"><table><thead><tr>${visibleCols.map(f=>`<th>${esc(f.label)}${f.required?' *':''}</th>`).join('')}<th>操作</th></tr></thead><tbody>${rows.map(row=>labRowMarkup(table,row)).join('')}</tbody></table><p class="muted lab-table-empty"${rows.length?' hidden':''}>尚未填写数据，点击“${esc(table.add_label ? table.add_label.replace(/^＋\s*/, '') : '添加一行')}”开始。</p></div></section>`;
 }
 function labCapturedSourceMarkup(source, inherited = false) {
   const w=source.snapshot||{}, date=(source.observed_at||source.captured_at||'').slice(0,10)||boot.today;
@@ -322,13 +408,14 @@ function labFilePathMarkup(path) {
 function labStructuredDataMarkup(record,readonly=false) {
   const variant=labVariant(record), sources=new Map((record.all_cell_sources||record.cell_sources||[]).map(s=>[labTableSourceKey(s),labSourceLabel(s)+(s.observed_at?' · 观察 '+s.observed_at:'')]));
   for(const group of record.all_source_groups||record.source_groups||[]){const choice=labGroupChoice(group);sources.set(choice.table_key,labSourceLabel(choice));}
+  for(const [k,v] of Object.entries(record.animal_source_labels||{}))sources.set(k,v);
   const valueText=(field,value)=>field.type==='source'?(sources.get(value)||value):(field.option_labels?.[value]||value);
   const sections=variant.sections||[{fields:variant.fields.map(f=>f.key),tables:variant.tables.map(t=>t.key)}];
   return sections.map(section=>{
     const fields=(section.fields||[]).map(key=>variant.fields.find(f=>f.key===key));
     const tables=(section.tables||[]).map(key=>variant.tables.find(t=>t.key===key));
     const fieldMarkup=!fields.length?'':readonly?`<dl class="lab-read-fields">${fields.map(f=>`<div><dt>${esc(f.label)}</dt><dd>${esc(record.data?.[f.key]||'—')}</dd></div>`).join('')}</dl>`:`<div class="lab-editor-grid">${fields.map(f=>`<label class="${f.type==='textarea'?'lab-span-two':''}">${esc(f.label)}${f.required?' *':''}${labFormUnitChoice(f,labControl(f,record.data[f.key],`data-lab-field="${esc(f.key)}"`))}</label>`).join('')}</div>`;
-    const tableMarkup=tables.map(t=>!readonly?labTableMarkup(t,record.tables?.[t.key]||[]):`<section class="lab-table-section"><h3>${esc(t.label)}</h3><div class="lab-table-scroll"><table><thead><tr>${t.columns.map(f=>`<th>${esc(f.label)}</th>`).join('')}</tr></thead><tbody>${(record.tables?.[t.key]||[]).map(row=>`<tr>${t.columns.map(f=>`<td>${esc(valueText(f,row[f.key])??'—')}</td>`).join('')}</tr>`).join('')}</tbody></table>${record.tables?.[t.key]?.length?'':'<p class="muted">尚未填写</p>'}</div></section>`).join('');
+    const tableMarkup=tables.map(t=>!readonly?labTableMarkup(t,record.tables?.[t.key]||[]):`<section class="lab-table-section"><h3>${esc(t.label)}</h3><div class="lab-table-scroll"><table><thead><tr>${t.columns.filter(f=>!f.room_detail).map(f=>`<th>${esc(f.label)}</th>`).join('')}</tr></thead><tbody>${(record.tables?.[t.key]||[]).map(row=>`<tr>${t.columns.filter(f=>!f.room_detail).map(f=>`<td>${esc(valueText(f,row[f.key])??'—')}</td>`).join('')}</tr>`).join('')}</tbody></table>${record.tables?.[t.key]?.length?'':'<p class="muted">尚未填写</p>'}</div></section>`).join('');
     if(section.collapsed)return `<details class="lab-optional-section"><summary>${esc(section.label)}</summary>${fieldMarkup}${tableMarkup}</details>`;
     return `${section.label?`<h3 class="lab-field-heading">${esc(section.label)}</h3>`:''}${fieldMarkup}${tableMarkup}`;
   }).join('');
@@ -363,7 +450,7 @@ function labVisibleSourceChoices() {
 function labDrawEditor() {
   const editor=labEditor,r=editor.record,module=labModules()[r.type],variant=labVariant(r),readonly=editor.readonly;
   const exportSuffix=editor.context?.id?`?snapshot=${encodeURIComponent(editor.context.id)}`:'';
-  $('#lab-record-dialog').innerHTML=`<form id="lab-record-form" novalidate><div class="dialog-head"><div><span class="eyebrow">${esc(r.id||'NEW LAB RECORD')}${r.version?' · V'+esc(r.version):''}</span><h2>${readonly?'查看实验记录':r.id?'编辑实验记录':'新建实验记录'}</h2></div><button type="button" id="lab-close" class="icon-button" aria-label="关闭实验记录">×</button></div>${readonly?'<div class="history-banner">历史快照只读 · 以下为保存时的记录及关联版本。</div>':''}${editor.transferNotice?`<p id="lab-transfer-notice" class="muted" role="status">${esc(editor.transferNotice)}</p>`:''}${r.id?`<div class="actions"><a class="button secondary" href="/api/lab/records/${encodeURIComponent(r.id)}.html${exportSuffix}" target="_blank" rel="noopener">导出 HTML</a><a class="button secondary" href="/api/lab/records/${encodeURIComponent(r.id)}.json${exportSuffix}">导出 JSON</a></div>`:''}<div class="lab-editor-grid"><label>模块<select id="lab-type" ${r.id||readonly?'disabled':''}>${Object.entries(labModules()).filter(([key])=>r.type==='drug'?key==='drug':key!=='drug').map(([key,m])=>`<option value="${esc(key)}" ${key===r.type?'selected':''}>${esc(m.label)}</option>`).join('')}</select></label><label>阶段<select id="lab-variant" ${r.id||readonly?'disabled':''}>${Object.entries(module.variants).map(([key,v])=>`<option value="${esc(key)}" ${key===r.variant?'selected':''}>${esc(v.label)}</option>`).join('')}</select></label><label class="lab-span-two">标题<input data-lab-common="title" value="${esc(r.title)}" ${readonly?'readonly':''}></label><label>记录日期<input type="date" data-lab-common="record_date" value="${esc(r.record_date)}" ${readonly?'readonly':''}></label><label>状态<select data-lab-common="status" ${readonly?'disabled':''}>${module.statuses.map(([key,label])=>`<option value="${esc(key)}" ${key===r.status?'selected':''}>${esc(label)}</option>`).join('')}</select></label><label class="lab-span-two">实验分组 / 编号<input data-lab-common="experiment" value="${esc(r.experiment)}" ${readonly?'readonly':''}></label><label class="lab-span-two">备注<textarea data-lab-common="notes" ${readonly?'readonly':''}>${esc(r.notes)}</textarea></label></div>${readonly?labReadonlyDataMarkup(editor.original):`<p class="muted">* 标记非草稿记录所需的信息。空白草稿可先保存，记录日期与状态按实际情况填写。</p>${labStructuredDataMarkup(r)}<section class="lab-table-section"><div class="section-head"><h3>原始文件索引</h3><button type="button" class="button secondary" id="lab-add-file">＋ 添加文件路径</button></div><p class="muted">仅保存路径/链接；原文件不随备份复制</p><div class="lab-file-edit-list">${r.files.map((file,index)=>`<div class="lab-file-edit" data-lab-file="${index}"><label>文件标签<input data-file-part="label" value="${esc(file.label)}"></label><label>路径 / 链接<input data-file-part="path" value="${esc(file.path)}" placeholder="本机路径或 https:// 链接"></label><label>说明<input data-file-part="description" value="${esc(file.description)}"></label><button type="button" class="text-button" data-lab-remove-file="${index}">删除</button></div>`).join('')}</div></section>`}${!readonly?labSourceGroupsMarkup(r):''}${labRelationsMarkup()}<p id="lab-save-error" class="lab-error" role="alert" hidden></p><div class="dialog-actions lab-editor-actions"><button type="button" class="button secondary" id="lab-cancel">${readonly?'关闭':'取消'}</button>${readonly?'':'<button type="submit" class="button primary" id="lab-save">保存记录</button>'}</div></form>`;
+  $('#lab-record-dialog').innerHTML=`<form id="lab-record-form" novalidate><div class="dialog-head"><div><span class="eyebrow">${esc(r.id||'NEW LAB RECORD')}${r.version?' · V'+esc(r.version):''}</span><h2>${readonly?'查看实验记录':r.id?'编辑实验记录':'新建实验记录'}</h2></div><button type="button" id="lab-close" class="icon-button" aria-label="关闭实验记录">×</button></div>${readonly?'<div class="history-banner">历史快照只读 · 以下为保存时的记录及关联版本。</div>':''}${editor.transferNotice?`<p id="lab-transfer-notice" class="muted" role="status">${esc(editor.transferNotice)}</p>`:''}${r.id?`<div class="actions"><a class="button secondary" href="/api/lab/records/${encodeURIComponent(r.id)}.html${exportSuffix}" target="_blank" rel="noopener">导出 HTML</a><a class="button secondary" href="/api/lab/records/${encodeURIComponent(r.id)}.json${exportSuffix}">导出 JSON</a></div>`:''}<div class="lab-editor-grid"><label>模块<select id="lab-type" ${r.id||readonly||editor.fixedStage?'disabled':''}>${Object.entries(labModules()).filter(([key])=>r.type==='drug'?key==='drug':key!=='drug').map(([key,m])=>`<option value="${esc(key)}" ${key===r.type?'selected':''}>${esc(m.label)}</option>`).join('')}</select></label><label>阶段<select id="lab-variant" ${r.id||readonly||editor.fixedStage?'disabled':''}>${Object.entries(module.variants).map(([key,v])=>`<option value="${esc(key)}" ${key===r.variant?'selected':''}>${esc(v.label)}</option>`).join('')}</select></label><label class="lab-span-two">标题<input data-lab-common="title" value="${esc(r.title)}" ${readonly?'readonly':''}></label><label>记录日期<input type="date" data-lab-common="record_date" value="${esc(r.record_date)}" ${readonly?'readonly':''}></label><label>状态<select data-lab-common="status" ${readonly?'disabled':''}>${module.statuses.map(([key,label])=>`<option value="${esc(key)}" ${key===r.status?'selected':''}>${esc(label)}</option>`).join('')}</select></label><label class="lab-span-two">实验分组 / 编号<input data-lab-common="experiment" value="${esc(r.experiment)}" ${readonly?'readonly':''}></label><label class="lab-span-two">备注<textarea data-lab-common="notes" ${readonly?'readonly':''}>${esc(r.notes)}</textarea></label></div><div data-animal-links>${window.AnimalStudies?.linkedRecordsMarkup(editor) || ''}</div>${window.GelWorkbench?.markup(editor) || ''}${readonly?labReadonlyDataMarkup(editor.original):`<p class="muted">* 标记非草稿记录所需的信息。空白草稿可先保存，记录日期与状态按实际情况填写。</p>${labStructuredDataMarkup(r)}<section class="lab-table-section"><div class="section-head"><h3>原始文件索引</h3><button type="button" class="button secondary" id="lab-add-file">＋ 添加文件路径</button></div><p class="muted">仅保存路径/链接；原文件不随备份复制</p><div class="lab-file-edit-list">${r.files.map((file,index)=>`<div class="lab-file-edit" data-lab-file="${index}"><label>文件标签<input data-file-part="label" value="${esc(file.label)}"></label><label>路径 / 链接<input data-file-part="path" value="${esc(file.path)}" placeholder="本机路径或 https:// 链接"></label><label>说明<input data-file-part="description" value="${esc(file.description)}"></label><button type="button" class="text-button" data-lab-remove-file="${index}">删除</button></div>`).join('')}</div></section>`}${!readonly?labSourceGroupsMarkup(r):''}${labRelationsMarkup()}<p id="lab-save-error" class="lab-error" role="alert" hidden></p><div class="dialog-actions lab-editor-actions"><button type="button" class="button secondary" id="lab-cancel">${readonly?'关闭':'取消'}</button>${readonly?'':'<button type="submit" class="button primary" id="lab-save">保存记录</button>'}</div></form>`;
   labBindEditor();
 }
 function labReadValue(control, descriptor) {
@@ -385,6 +472,7 @@ function labCollectEditor() {
   r.record_refs=[...new Set([...r.record_refs.filter(id=>!visibleRefs.has(id)||selectedRefs.includes(id)),...selectedRefs])];
   labEditor.refreshSources=!!$('#lab-refresh-sources')?.checked;
   labEditor.refreshRefs=!!$('#lab-refresh-refs')?.checked;
+  if(typeof window!=='undefined')window.GelWorkbench?.sync(labEditor);
 }
 function labBindEditor() {
   const form=$('#lab-record-form'), editor=labEditor;
@@ -400,44 +488,27 @@ function labBindEditor() {
     }else if(onClose)onClose({});
   });
   if(typeof bindPhaseThreeEditor==='function')bindPhaseThreeEditor(editor);
+  window.AnimalStudies?.bindEditor(form, editor);
+  window.GelWorkbench?.bind(form, editor);
   if(editor.readonly){form.onsubmit=e=>e.preventDefault();return;}
   bindPasteButtons(editor);
-  form.oninput=()=>{dirty=true;};
-  form.onchange=()=>{dirty=true;};
-  form.querySelectorAll('[data-lab-column="source"]').forEach(control=>control.addEventListener('change',()=>{
-    labCollectEditor();form.querySelectorAll('[data-lab-remove-group]').forEach(button=>{button.disabled=Object.values(editor.record.tables||{}).flat().some(row=>row.source==='GROUP|'+button.dataset.labRemoveGroup);});
-  }));
-  form.querySelectorAll('[data-lab-column]').forEach(input=>{
-    const key=input.dataset.labColumn,table=input.closest('[data-lab-table]').dataset.labTable;
-    const units=labTableUnitChoices(table)[key];
-    if(!units)return;
-    attachHistoryAutocomplete(input,document.getElementById(input.getAttribute('aria-controls')),()=>units,{label:'单位',filter:filterTreatments});
-    if(!labTableUnits(table)[key])return;
-    const inherit=()=>{
-      const row=input.closest('[data-lab-table]'),rows=[...form.querySelectorAll('[data-lab-table]')].filter(row=>row.dataset.labTable===table);
-      editor.unitOverrides.add(labUnitOverrideKey(table,row.dataset.rowId,key));
-      let previous=input.value;
-      for(const next of rows.slice(rows.indexOf(row)+1)){
-        const control=next.querySelector(`[data-lab-column="${key}"]`);
-        if(!editor.unitOverrides.has(labUnitOverrideKey(table,next.dataset.rowId,key)))control.value=previous;
-        previous=control.value;
-      }
-    };
-    for(const event of ['input','change'])input.addEventListener(event,inherit);
-  });
-  form.querySelectorAll('[data-lab-original-time]').forEach(input=>{for(const name of ['input','change'])input.addEventListener(name,()=>input.dataset.labTimeEdited='true');});
-  const rerender=action=>{labCollectEditor();action();dirty=true;labDrawEditor();};
+  form.oninput=event=>{labSetEditorDirty(true);window.GelWorkbench?.nativeInput(editor,event.target,'input');if(editor.record.type==='animal')window.AnimalStudies?.refreshRoster(form);};
+  form.onchange=event=>{labSetEditorDirty(true);window.GelWorkbench?.nativeInput(editor,event.target,'change');if(window.AnimalStudies&&event.target.matches('[data-lab-ref],#lab-refresh-refs')){const box=form.querySelector('[data-animal-links]');if(box)box.innerHTML=window.AnimalStudies.linkedRecordsMarkup(editor);}if(editor.record.type==='animal')window.AnimalStudies?.refreshRoster(form);};
+  labBindCellControls(form);
+  const rerender=action=>{labCollectEditor();action();labSetEditorDirty(true);labDrawEditor();};
   form.querySelectorAll('[data-lab-remove-group]').forEach(button=>button.onclick=()=>{
     const id=button.dataset.labRemoveGroup;if(Object.values(editor.record.tables||{}).flat().some(row=>row.source==='GROUP|'+id))return;
     rerender(()=>{editor.record.source_groups=editor.record.source_groups.filter(g=>g.id!==id);});
   });
   const switchVariant=(type,variant)=>{
     labCollectEditor();const r=editor.record;
-    editor.variants[r.type+'/'+r.variant]={data:r.data,tables:r.tables};
+    editor.variants[r.type+'/'+r.variant]={data:r.data,tables:r.tables,...(r.gel_workbench?{gel_workbench:r.gel_workbench,gel_editor:window.GelWorkbench?.saveDraftState?.(editor)}:{})};
     const saved=editor.variants[type+'/'+variant]||{data:{},tables:{}};
     r.type=type;r.variant=variant;r.data=saved.data;r.tables=saved.tables;
+    if(saved.gel_workbench)r.gel_workbench=saved.gel_workbench;else delete r.gel_workbench;
+    window.GelWorkbench?.restoreDraftState?.(editor,saved.gel_editor);
     if(!labModules()[type].statuses.some(([value])=>value===r.status))r.status='draft';
-    dirty=true;labDrawEditor();
+    labSetEditorDirty(true);labDrawEditor();
   };
   $('#lab-type').onchange=e=>switchVariant(e.target.value,Object.keys(labModules()[e.target.value].variants)[0]);
   $('#lab-variant').onchange=e=>switchVariant(editor.record.type,e.target.value);
@@ -445,8 +516,8 @@ function labBindEditor() {
     const key=button.dataset.labAddRow,rows=editor.record.tables[key]||=[],row={row_id:labRowId()};
     for(const unit of Object.keys(labTableUnits(key)))row[unit]=rows.at(-1)?.[unit]||'';
     rows.push(row);
+    window.GelWorkbench?.onRows(editor);
   }));
-  form.querySelectorAll('[data-lab-remove-row]').forEach(button=>button.onclick=()=>rerender(()=>{const key=button.closest('[data-lab-table]').dataset.labTable;editor.record.tables[key]=editor.record.tables[key].filter(row=>row.row_id!==button.dataset.labRemoveRow);}));
   $('#lab-add-file').onclick=()=>rerender(()=>editor.record.files.push({label:'',path:'',description:''}));
   form.querySelectorAll('[data-lab-remove-file]').forEach(button=>button.onclick=()=>rerender(()=>editor.record.files.splice(Number(button.dataset.labRemoveFile),1)));
   form.querySelectorAll('[data-lab-source],[data-lab-ref],#lab-refresh-refs').forEach(input=>input.onchange=()=>rerender(()=>{}));
@@ -464,10 +535,15 @@ function labBindEditor() {
     event.preventDefault();if(editor.saving||busy)return;labCollectEditor();
     const r=editor.record,payload={type:r.type,variant:r.variant,title:r.title,record_date:r.record_date,status:r.status,experiment:r.experiment,notes:r.notes,data:r.data,tables:r.tables,files:r.files,cell_sources:r.cell_sources,record_refs:r.record_refs,refresh_sources:editor.refreshSources,refresh_refs:editor.refreshRefs,...(r.id?{id:r.id}:{})};
     if(Object.hasOwn(r,'source_groups'))payload.source_groups=r.source_groups.map(labSourceGroupInput);
+    if(r.gel_workbench && window.GelWorkbench?.eligible(r)){
+      const issue=window.GelWorkbench.validate(editor);
+      if(issue){$('#lab-save-error').textContent=issue;$('#lab-save-error').hidden=false;toast(issue,true);return;}
+      payload.gel_workbench=r.gel_workbench;
+    }
     if(!labConfirmStatusChange(editor.original,r.status))return;
     editor.saving=true;busy=true;$('#lab-save-error').hidden=true;
     form.querySelectorAll('button,input,select,textarea').forEach(input=>{input.dataset.labWasDisabled=String(input.disabled);input.disabled=true;});
-    try{const result=await api('/api/command',{action:'lab_record_save',revision:editor.revision,payload});state=result.state;const returning=!!editor.onClose;editor.savedRecordId=r.id||state.lab_records.at(-1).id;editor.saving=false;busy=false;labCloseEditor(true);if(!returning){if(!r.id){frozen=null;view=r.type==='drug'?'drugs':'labs';if(r.type!=='drug')labModuleFilter=r.type;}render();}toast('实验记录已保存。');}
+    try{const result=await api('/api/command',{action:'lab_record_save',revision:editor.revision,payload});state=result.state;const returning=!!editor.onClose;editor.savedRecordId=r.id||state.lab_records.at(-1).id;editor.saving=false;busy=false;labCloseEditor(true);if(r.type==='animal')window.AnimalStudies?.resetFilters();if(!returning){if(!r.id){frozen=null;if(r.type==='animal')view='animals';else{view=r.type==='drug'?'drugs':'labs';if(r.type!=='drug')labModuleFilter=r.type;}}render();}toast('实验记录已保存。');}
     catch(error){editor.saving=false;busy=false;form.querySelectorAll('button,input,select,textarea').forEach(input=>{input.disabled=input.dataset.labWasDisabled==='true';});$('#lab-save-error').textContent=error.message;$('#lab-save-error').hidden=false;toast(error.message,true);}
   };
 }

@@ -1,3 +1,237 @@
+// BEGIN dialog-manager.js — also shipped in app.js on the fixed static allowlist.
+'use strict';
+(function installDialogManager(window, document) {
+  'use strict';
+  if (!window || !document || window.DialogManager) return;
+
+  const sessions = new Map(); // In native opening order, including dynamically created dialogs.
+  const probes = new WeakMap(), globalProbes = new Set();
+  const focusable = 'button:not(:disabled), input:not(:disabled), select:not(:disabled), textarea:not(:disabled), a[href], summary, [tabindex]';
+  const later = fn => Promise.resolve().then(fn);
+  let activation, nextTitle = 0;
+
+  function isOpen(dialog) { return dialog?.open || dialog?.hasAttribute?.('open'); }
+  function anyOpen() { return document.querySelectorAll('dialog[open]').length > 0; }
+  function top() {
+    const opened = [...sessions.keys()].filter(dialog => isOpen(dialog) && dialog.isConnected);
+    return opened.at(-1) || [...document.querySelectorAll('dialog[open]')].at(-1);
+  }
+  function capture(element = document.activeElement, scrollContainer) {
+    const row = element?.closest?.('[data-row-id]');
+    const well = element?.closest?.('[data-well]') || element?.closest?.('#detail')?.querySelector('[data-well][aria-pressed="true"]');
+    const scope = element?.parentElement?.closest('[id]');
+    const owner = element?.closest?.('dialog');
+    const grid = element?.closest?.('[data-infection-overview-grid], [data-infection-wells], [data-infection-plate-card]');
+    const gridKey = grid && ['data-infection-overview-grid','data-infection-wells','data-infection-plate-card'].find(key => grid.hasAttribute(key));
+    if (!scrollContainer && owner?.id === 'lab-record-dialog') scrollContainer = owner.querySelector('#lab-editor-scroll');
+    return {
+      element, owner, parentPoint: sessions.get(owner)?.point, scopeId: scope?.id, id: element?.id,
+      data: Array.from(element?.attributes || []).filter(a => a.name.startsWith('data-')).map(a => [a.name, a.value]),
+      table: row?.dataset.labTable, rowId: row?.dataset.rowId, rowIndex: row?.sectionRowIndex ?? (row && owner ? [...owner.querySelectorAll('[data-row-id]')].filter(el => el.dataset.labTable === row.dataset.labTable).indexOf(row) : undefined),
+      gridKey, gridValue: gridKey && grid.getAttribute(gridKey), editorSession: owner?._labViewOwner,
+      column: element?.dataset?.labColumn, well: well?.dataset.well,
+      scrollContainer, scrollContainerId: scrollContainer?.id, scrollTop: scrollContainer?.scrollTop, scrollLeft: scrollContainer?.scrollLeft
+    };
+  }
+  function openingPoint() {
+    // A pointer activation can remove its button before showModal, or wait for
+    // a response while the browser focuses the body.
+    let point = activation && (activation.event.eventPhase || !document.activeElement || document.activeElement === document.body)
+      ? activation.point : capture();
+    while (point?.owner && !isOpen(point.owner)) point = point.parentPoint;
+    return point || capture();
+  }
+  function available(el) {
+    return el?.isConnected && !el.disabled && !el.closest('[hidden], [inert], dialog:not([open])');
+  }
+  function equivalent(root, point) {
+    if (point.id) {
+      const element = document.getElementById(point.id);
+      if (root.contains(element) && available(element)) return element;
+    }
+    if (point.data.length) {
+      return [...root.querySelectorAll(focusable)].find(el => available(el) &&
+        el.tagName === point.element.tagName && point.data.every(([name, value]) => el.getAttribute(name) === value));
+    }
+  }
+  function restore(point) {
+    if (!point?.element || point.element === document.body || (point.owner || null) !== (top() || null)) return;
+    if (point.editorSession && point.owner?._labViewOwner !== point.editorSession) return;
+    let target = point.element;
+    const root = point.owner || document;
+    if (!available(target)) {
+      target = null;
+      if (point.rowId != null) {
+        const rows = [...root.querySelectorAll('[data-row-id]')].filter(el => el.dataset.labTable === point.table);
+        const row = rows.find(el => el.dataset.rowId === point.rowId) || rows[Math.min(point.rowIndex ?? 0, rows.length - 1)];
+        if (row) {
+          target = [...row.querySelectorAll('[data-lab-column]')].find(el => point.column && el.dataset.labColumn === point.column && available(el))
+            || equivalent(row, point) || [...row.querySelectorAll(focusable)].find(available);
+          if (!target) { row.tabIndex = -1; target = row; }
+        }
+      }
+      const grid = point.gridKey && [...root.querySelectorAll('[' + point.gridKey + ']')].find(el => el.getAttribute(point.gridKey) === point.gridValue);
+      if (!target && grid) target = equivalent(grid, point);
+      const scope = point.scopeId && document.getElementById(point.scopeId);
+      if (!target && scope && root.contains(scope)) target = equivalent(scope, point);
+      if (!target && point.well != null) {
+        target = [...root.querySelectorAll('[data-well]')].find(el => el.dataset.well === point.well && available(el));
+      }
+      target ||= equivalent(root, point);
+      // A removed button with no surviving identity returns to its surrounding controls.
+      if (!target && scope && root.contains(scope)) target = [...scope.querySelectorAll(focusable)].find(available);
+    }
+    if (target && target !== document.activeElement) target.focus?.({preventScroll: true});
+    const scroller = point.scrollContainer?.isConnected ? point.scrollContainer : point.scrollContainerId && root.querySelector('#' + point.scrollContainerId);
+    if (scroller) {
+      scroller.scrollTop = point.scrollTop;
+      scroller.scrollLeft = point.scrollLeft;
+    }
+  }
+
+  function requestClose(dialog = top()) {
+    if (!dialog || dialog !== top()) return;
+    if (typeof dialog.requestClose === 'function') { dialog.requestClose(); return; }
+    const event = new window.Event('cancel', {cancelable: true});
+    if (dialog.dispatchEvent(event) && isOpen(dialog)) dialog.close();
+  }
+  function decorate(dialog) {
+    if (!dialog.querySelector) return;
+    const title = dialog.querySelector('h2');
+    if (!title) return;
+    let header = title.closest('.dialog-head');
+    if (!header) {
+      header = document.createElement('div');
+      header.className = 'dialog-head';
+      title.before(header);
+      header.append(title);
+    }
+    if (!dialog.hasAttribute('aria-label') && !document.getElementById(dialog.getAttribute('aria-labelledby'))) {
+      if (!title.id) title.id = 'dialog-title-' + (++nextTitle);
+      dialog.setAttribute('aria-labelledby', title.id);
+    }
+    if (!header.querySelector('.icon-button, form[method="dialog"] button')) {
+      const button = document.createElement('button');
+      button.type = 'button';
+      button.className = 'icon-button';
+      button.setAttribute('aria-label', '关闭');
+      button.textContent = '×';
+      button.onclick = () => requestClose(dialog);
+      header.append(button);
+    }
+  }
+  // Compare only after an edit. Explicit model probes also cover non-DOM drafts
+  // and keep the long record table out of the generic form snapshot.
+  function formValues(dialog) {
+    return JSON.stringify([...dialog.querySelectorAll('input, select, textarea, form button[aria-pressed]')].map(el =>
+      el.matches('input[type=checkbox],input[type=radio]') ? el.checked :
+      el.matches('button') ? el.getAttribute('aria-pressed') : el.value));
+  }
+  function registerDirty(dialog, probe) {
+    if (!dialog) {
+      globalProbes.add(probe);
+      return () => globalProbes.delete(probe);
+    }
+    probes.set(dialog, probe);
+    return () => { if (probes.get(dialog) === probe) probes.delete(dialog); };
+  }
+  function hasUnsavedChanges() {
+    if ([...globalProbes].some(probe => probe())) return true;
+    return [...document.querySelectorAll('dialog[open]')].some(dialog => {
+      if (probes.has(dialog)) return probes.get(dialog)();
+      const session = sessions.get(dialog);
+      return session?.edited && formValues(dialog) !== session.baseline;
+    });
+  }
+  function remember(dialog, point) {
+    const session = {point, edited: false, baseline: probes.has(dialog) ? null : formValues(dialog)};
+    sessions.get(dialog)?.observer?.disconnect();
+    sessions.delete(dialog);
+    sessions.set(dialog, session);
+    decorate(dialog);
+    if (typeof window.MutationObserver === 'function') {
+      // Some specialized dialogs replace their heading when switching steps.
+      // Observe shell replacement only, avoiding the table's input and row mutations.
+      session.observer = new window.MutationObserver(() => { if (isOpen(dialog)) decorate(dialog); });
+      session.observer.observe(dialog, {childList: true});
+    }
+  }
+  function forget(dialog) {
+    const session = sessions.get(dialog);
+    if (!session || isOpen(dialog)) return;
+    sessions.delete(dialog);
+    session.observer?.disconnect();
+    const active = document.activeElement;
+    later(() => {
+      // A domain action can close this dialog and open a sibling or explicitly
+      // focus another control. Preserve that handoff instead of stealing focus.
+      if (sessions.has(dialog)) return;
+      const current = document.activeElement;
+      if (current && current !== active && current !== document.body) return;
+      restore(session.point);
+    });
+  }
+  function wrapNative(host) {
+    for (const method of ['showModal', 'show', 'close']) {
+      const original = host[method];
+      if (typeof original !== 'function') continue;
+      host[method] = function (...args) {
+        const openBefore = isOpen(this);
+        const point = method !== 'close' && !openBefore ? openingPoint() : null;
+        const result = original.apply(this, args);
+        if (point && isOpen(this)) remember(this, point);
+        if (method === 'close') forget(this);
+        return result;
+      };
+    }
+  }
+  const nativePrototype = window.HTMLDialogElement?.prototype;
+  if (nativePrototype?.showModal) wrapNative(nativePrototype);
+  else document.querySelectorAll('dialog').forEach(dialog => { if (dialog.querySelector) wrapNative(dialog); });
+
+  function open(dialog, point = openingPoint()) {
+    dialog.showModal();
+    const session = sessions.get(dialog);
+    if (session) session.point = point;
+    else remember(dialog, point);
+  }
+  document.addEventListener?.('click', event => {
+    const el = event.target.closest?.(focusable);
+    if (!el) return;
+    activation = {event, point: capture(el)};
+    if (el.matches('form button[aria-pressed]')) {
+      const session = sessions.get(el.closest('dialog'));
+      if (session) session.edited = true;
+    }
+  }, true);
+  for (const type of ['input', 'change']) document.addEventListener?.(type, event => {
+    const session = sessions.get(event.target.closest?.('dialog'));
+    if (session) session.edited = true;
+  }, true);
+  document.addEventListener?.('close', event => forget(event.target), true);
+  document.addEventListener?.('cancel', event => {
+    if (event.target.matches?.('dialog') && event.target !== top()) {
+      event.preventDefault();
+      event.stopImmediatePropagation();
+    }
+  }, true);
+  // Autocomplete consumes Escape in its target handler; suppress native dialog
+  // dismissal without preventing that handler from closing its own popup.
+  document.addEventListener?.('keydown', event => {
+    if (event.key === 'Escape' && (event.isComposing || event.keyCode === 229 || event.target.closest?.('[aria-expanded="true"][role="combobox"]'))) event.preventDefault();
+  }, true);
+  document.addEventListener?.('keydown', event => {
+    if (event.key !== 'Escape' || event.defaultPrevented || !top()) return;
+    event.preventDefault();
+    if (!event.repeat) requestClose();
+  });
+  window.addEventListener('beforeunload', event => {
+    if (hasUnsavedChanges()) { event.preventDefault(); event.returnValue = ''; }
+  });
+  window.DialogManager = {anyOpen, top, open, requestClose, capture, restore, registerDirty, hasUnsavedChanges};
+})(typeof window !== 'undefined' ? window : null, typeof document !== 'undefined' ? document : null);
+// END dialog-manager.js
+
 'use strict';
 const $ = selector => document.querySelector(selector);
 const esc = value => String(value ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
@@ -126,7 +360,7 @@ function componentSummary(well,recordDate=frozen?.date||boot.today){
   const parts=well.components||[well];
   return `<div class="component-records">${parts.map(p=>`<div><strong>${esc(p.cell)}</strong> · ${esc(p.kind)}<p class="muted">${esc(p.role||'')} ${p.amount?' · '+esc(p.amount):''}${p.aliquot_id?'<br>混合来源整份：'+esc(p.aliquot_role||'混合样本')+' · '+esc(p.aliquot_amount||'未填写加入量')+'（非单组分量）':''}<br>批次：${esc(p.batch||'—')} · Day ${dayOf(p,recordDate)}<br>${esc(p.anchor)}：${esc(p.day0)}${p.origin?'<br>来源：'+esc(p.origin.pool_id?'整体收集：'+(p.origin.sources||[]).map(s=>(s.name||s.id)+' / '+s.well).join('、'):(p.origin.name||p.origin.id||'来源')+' / '+(p.origin.well||'')):''}</p></div>`).join('')}</div>${well.experiment_started_at?`<p class="muted">实验开始：${esc(well.experiment_started_at.replace('T',' '))}</p>`:''}`;
 }
-function modalOpen(){return Boolean(document.querySelector('dialog[open]'));}
+function modalOpen(){return window.DialogManager ? window.DialogManager.anyOpen() : Boolean(document.querySelector('dialog[open]'));}
 function activeContainers() { return displayContainers().filter(c => c.status === 'active'); }
 function wellList(container) { return Object.values(container.wells).filter(w => (container.status==='archived'||frozen)?!!w.cell:memberActive(w)); }
 function activeState() { return frozen ? frozen.state : state; }
@@ -190,6 +424,7 @@ function render() {
   else if(view==='cryo')renderCryoWorkspace();
   else if(view==='work')renderWorkday();
   else if(view==='labs')renderExperiments();
+  else if(view==='animals')window.AnimalRoom.renderPage();
   else if(view==='drugs')renderDrugs();
   else if (view === 'today') renderToday();
   else if (view === 'history') renderHistory();
