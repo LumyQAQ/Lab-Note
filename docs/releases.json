@@ -43,9 +43,9 @@
       "download_url": "downloads/lab-note-v1.8.0.zip"
     },
     "win": {
-      "tag": "v1.8.0-preview.1",
-      "release_url": "https://github.com/LumyQAQ/Lab-Note/releases/tag/v1.8.0-preview.1",
-      "download_url": "https://github.com/LumyQAQ/Lab-Note/releases/download/v1.8.0-preview.1/Lab-Note-1.8.0-preview.1-Windows-x64.zip"
+      "tag": "v1.8.0-preview.2",
+      "release_url": "https://github.com/LumyQAQ/Lab-Note/releases/tag/v1.8.0-preview.2",
+      "download_url": "https://github.com/LumyQAQ/Lab-Note/releases/download/v1.8.0-preview.2/Lab-Note-1.8.0-preview.2-Windows-x64.zip"
     }
   },
   {

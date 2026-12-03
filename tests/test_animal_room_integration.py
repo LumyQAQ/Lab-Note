@@ -1,9 +1,11 @@
 """Exercise the room through the same revision and undo boundary as the desktop UI."""
 import sys as _sys
 from pathlib import Path as _Path
+_TESTS_DIR = str(_Path(__file__).resolve().parent)
 _APP_DIR = str(_Path(__file__).resolve().parents[1] / 'app')
-if _APP_DIR not in _sys.path:
-    _sys.path.insert(0, _APP_DIR)
+for _dir in (_TESTS_DIR, _APP_DIR):
+    if _dir not in _sys.path:
+        _sys.path.insert(0, _dir)
 
 import copy
 import json
