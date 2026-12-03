@@ -461,7 +461,16 @@ def make_server(data_dir=DEFAULT_DATA, port=8875, *, mobile_port=8876):
                 elif path.startswith('/api/snapshots/'):
                     self.send(200, store.get_snapshot(path.split('/')[-1]))
                 elif path == '/api/events':
-                    self.send(200, store.events(parse_qs(parsed.query).get('id',[None])[0]))
+                    qs = parse_qs(parsed.query)
+                    container_id = qs.get('id', [None])[0]
+                    if qs.get('mode') == ['feed'] or qs.get('paged') == ['1']:
+                        self.send(200, store.event_feed(
+                            container_id, q=qs.get('q', [''])[0], domain=qs.get('domain', [''])[0],
+                            ops_only=qs.get('ops_only') == ['1'], undone_only=qs.get('undone_only') == ['1'],
+                            date_from=qs.get('date_from', [''])[0], date_to=qs.get('date_to', [''])[0],
+                            before_id=qs.get('before_id', [None])[0], limit=qs.get('limit', [100])[0]))
+                    else:
+                        self.send(200, store.events(container_id))
                 elif path == '/api/workday':
                     self.send(200,store.workday())
                 elif path == '/api/activities':

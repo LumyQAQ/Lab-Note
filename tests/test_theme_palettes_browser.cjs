@@ -1,21 +1,119 @@
 'use strict';
 const assert = require('node:assert/strict');
-const { spawn } = require('node:child_process');
+const { execFileSync, spawn } = require('node:child_process');
 const { once } = require('node:events');
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
 const test = require('node:test');
 
+// Generate enough history to exercise the API cursor and the original 200-event boundary.
+function seedHistory(python, app, data) {
+  execFileSync(python, ['-B', '-c', `
+import json, sys
+from datetime import timedelta
+from store import Store, current_time
+s = Store(sys.argv[1])
+plate = s.mutate('create', {'type': '6孔板', 'name': 'Timeline plate'}, 0)['containers'][0]['id']
+now = current_time().replace(hour=10, minute=0, second=0, microsecond=0)
+with s.connect() as db:
+    def event(action, payload, stamp):
+        return db.execute("""INSERT INTO events (at,action,payload,before_state,after_state,after_rev)
+            SELECT ?,?,?,after_state,after_state,after_rev FROM events WHERE id=1""",
+            (stamp.isoformat(), action, json.dumps(payload))).lastrowid
+    event('cryo_stock_create', {'name':'ArchiveNeedle', 'vials':2}, now-timedelta(days=35))
+    for i in range(201):
+        event('check', {'id':plate}, now+timedelta(seconds=i))
+    for i in range(2):
+        event('lab_record_save', {'record_type':'flow','change':'update','status':'running',
+             'title':'Timeline assay','record_id':'TEST-HISTORY','record_date':str(now.date()),'version':i+1},
+             now+timedelta(minutes=8+i))
+    for i in range(2):
+        event('cryo_stock_create', {'name':'Inventory sample','vials':1}, now+timedelta(minutes=12+i))
+    target = event('animal_room', {'op':'measure','summary':'Synthetic measurement ' * 24,
+                   'date':str(now.date())}, now+timedelta(minutes=18))
+    undo = event('undo', {'target_event_id':target}, now+timedelta(minutes=20))
+    db.execute('INSERT INTO reversals VALUES(?,?,?)', (target, undo, now.isoformat()))
+`, data], { cwd: app });
+}
+
+async function verifyTimeline(page) {
+  const feed = page.getByRole('region', {name:'操作时间轴'});
+  const count = feed.locator('#event-page-count');
+  const rows = feed.locator('[data-event-id]');
+  async function counts(shown, total) {
+    await count.getByText(`已显示 ${shown} / ${total} 条`, {exact:true}).waitFor();
+    assert.equal(await rows.count(), shown);
+  }
+  await page.locator('.sidebar [data-view=events]').click();
+  await counts(100, 209);
+  for (const label of ['今日核对','连续 2 次保存','连续 2 条']) {
+    const group = feed.locator('.event-cluster').filter({has:page.locator('summary').filter({hasText:label})}).first();
+    await group.locator(':scope > summary').click();
+    assert.ok(await group.locator('[data-event-id]').first().isVisible());
+  }
+  await feed.locator('[data-event-more]').click();
+  await counts(200, 209);
+  await feed.locator('[data-event-more]').click();
+  await counts(209, 209);
+  const ids = await rows.evaluateAll(elements => elements.map(el => el.dataset.eventId));
+  assert.equal(new Set(ids).size, 209);
+  await feed.getByLabel('折叠连续同类').uncheck();
+  assert.equal(await feed.locator('.event-cluster').count(), 0);
+  await feed.getByLabel('搜索全部操作记录').fill('archiveneedle');
+  await counts(1, 1);
+  assert.match(await rows.innerText(), /ArchiveNeedle/);
+  await feed.locator('#event-clear').click();
+  await counts(100, 209);
+  await feed.getByLabel('仅看实质操作').check();
+  await counts(8, 8);
+  await feed.getByLabel('仅看实质操作').uncheck();
+  await counts(100, 209);
+  await feed.locator('[data-event-domain=animals]').click();
+  await counts(1, 1);
+  assert.match(await rows.innerText(), /测瘤.*称重/s);
+  assert.match(await rows.innerText(), /已撤销/);
+  const summary = rows.locator('.event-summary');
+  assert.equal(await summary.evaluate(el => getComputedStyle(el).webkitLineClamp), '2');
+  const foldedHeight = await summary.evaluate(el => el.clientHeight);
+  const detail = rows.locator('[data-event-details]');
+  await detail.locator('summary').focus();
+  await page.keyboard.press('Enter');
+  assert.equal(await detail.evaluate(el => el.open), true);
+  assert.ok(await summary.evaluate(el => el.clientHeight) > foldedHeight);
+  await feed.getByLabel('仅看已撤销').check();
+  await counts(1, 1);
+  await feed.locator('[data-event-domain=all]').click();
+  await counts(1, 1);
+  await feed.getByLabel('仅看已撤销').uncheck();
+  await counts(100, 209);
+  await feed.locator('[data-event-days="7"]').click();
+  await counts(100, 208);
+  const day = feed.locator('.event-day').first();
+  await day.locator(':scope > summary').click();
+  assert.equal(await day.evaluate(el => el.open), false);
+  await page.setViewportSize({width:390,height:844});
+  assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
+  // Clear the preset first, then enter a closed interval containing no records.
+  await feed.locator('[data-event-days=all]').click();
+  await counts(100, 209);
+  await feed.getByLabel('开始日期').fill('2000-01-01');
+  await feed.getByLabel('结束日期').fill('2000-01-01');
+  await counts(0, 0);
+  await feed.getByRole('button', {name:'刷新记录'}).click();
+  await counts(0, 0);
+}
+
 test('4-palette circular orb switcher works across light/dark and persists across reload', {
   skip: process.env.LAB_NOTE_BROWSER_TEST !== '1' && 'Set LAB_NOTE_BROWSER_TEST=1 to run the browser suite',
   timeout: 90000,
-}, async () => {
+}, async t => {
   const { chromium } = require('playwright-core');
   const cwd = process.env.LAB_NOTE_APP_ROOT || path.resolve(__dirname, '..');
   const python = process.env.LAB_NOTE_PYTHON || (process.platform === 'win32' ? 'python' : 'python3');
   const data = fs.mkdtempSync(path.join(os.tmpdir(), 'lab-note-palettes-'));
   const ready = path.join(data, 'ready.json');
+  seedHistory(python, path.join(cwd, 'app'), data);
   const server = spawn(python, ['-B', path.join(cwd, 'app', 'server.py'), '--data-dir', data,
     '--port', 'auto', '--ready-file', ready], { cwd, stdio: ['ignore', 'ignore', 'inherit'] });
   const stopped = once(server, 'exit');
@@ -118,6 +216,7 @@ test('4-palette circular orb switcher works across light/dark and persists acros
     assert.equal(sageLight.green, '#2C5B49');
     assert.equal(sageLight.themeColor, '#285b46');
 
+    await t.test('full-history timeline, cursor, filters, disclosure and mobile layout', () => verifyTimeline(page));
     assert.deepEqual(failed, [], `Unexpected HTTP/page errors: ${failed.join('; ')}`);
   } finally {
     if (browser) await browser.close();

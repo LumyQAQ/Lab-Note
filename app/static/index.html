@@ -65,17 +65,26 @@
   <a class="brand" href="/" aria-label="Lab Note 首页"><span class="brand-mark" aria-hidden="true">c<span>·</span></span><span>LAB<br><strong>NOTE</strong></span></a>
   <div class="workspace-tag">个人实验室</div>
   <nav aria-label="主导航">
-    <button type="button" data-view="home" class="nav active" aria-current="page" title="首页"><svg class="shell-icon" aria-hidden="true" focusable="false"><use href="#icon-home"/></svg>首页</button>
-    <button type="button" data-view="work" class="nav" title="今日工作"><svg class="shell-icon" aria-hidden="true" focusable="false"><use href="#icon-work"/></svg>今日工作</button>
-    <button type="button" data-view="today" class="nav" title="当前培养"><svg class="shell-icon" aria-hidden="true" focusable="false"><use href="#icon-culture"/></svg>当前培养</button>
-    <button type="button" data-view="labs" class="nav" title="实验记录"><svg class="shell-icon" aria-hidden="true" focusable="false"><use href="#icon-records"/></svg>实验记录</button>
-    <button type="button" data-view="animals" class="nav" title="动物实验"><svg class="shell-icon" aria-hidden="true" focusable="false"><use href="#icon-animals"/></svg>动物实验</button>
-    <button type="button" data-view="cryo" class="nav" title="冻存库存"><svg class="shell-icon" aria-hidden="true" focusable="false"><use href="#icon-cryo"/></svg>冻存库存</button>
-    <button type="button" data-view="drugs" class="nav" title="药物配制 / 存储"><svg class="shell-icon" aria-hidden="true" focusable="false"><use href="#icon-drugs"/></svg>药物配制 / 存储</button>
-    <button type="button" data-view="history" class="nav" title="历史日记"><svg class="shell-icon" aria-hidden="true" focusable="false"><use href="#icon-history"/></svg>历史日记</button>
-    <button type="button" data-view="events" class="nav" title="操作记录"><svg class="shell-icon" aria-hidden="true" focusable="false"><use href="#icon-events"/></svg>操作记录</button>
-    <button type="button" data-view="backup" data-host-only hidden class="nav" title="数据与备份"><svg class="shell-icon" aria-hidden="true" focusable="false"><use href="#icon-backup"/></svg>数据与备份</button>
-    <a href="/devices" class="nav device-link" data-host-only hidden title="连接手机 / 平板"><svg class="shell-icon" aria-hidden="true" focusable="false"><use href="#icon-devices"/></svg>连接手机 / 平板</a>
+    <div class="nav-group" role="group" aria-labelledby="nav-group-0">
+      <div class="nav-group-title" id="nav-group-0">日常高频</div>
+      <button type="button" data-view="home" class="nav active" aria-current="page" title="首页"><svg class="shell-icon" aria-hidden="true" focusable="false"><use href="#icon-home"/></svg>首页</button>
+      <button type="button" data-view="work" class="nav" title="今日工作"><svg class="shell-icon" aria-hidden="true" focusable="false"><use href="#icon-work"/></svg>今日工作</button>
+      <button type="button" data-view="today" class="nav" title="当前培养"><svg class="shell-icon" aria-hidden="true" focusable="false"><use href="#icon-culture"/></svg>当前培养</button>
+    </div>
+    <div class="nav-group" role="group" aria-labelledby="nav-group-1">
+      <div class="nav-group-title" id="nav-group-1">实验与资产</div>
+      <button type="button" data-view="labs" class="nav" title="实验记录"><svg class="shell-icon" aria-hidden="true" focusable="false"><use href="#icon-records"/></svg>实验记录</button>
+      <button type="button" data-view="animals" class="nav" title="动物实验"><svg class="shell-icon" aria-hidden="true" focusable="false"><use href="#icon-animals"/></svg>动物实验</button>
+      <button type="button" data-view="cryo" class="nav" title="冻存库存"><svg class="shell-icon" aria-hidden="true" focusable="false"><use href="#icon-cryo"/></svg>冻存库存</button>
+      <button type="button" data-view="drugs" class="nav" title="药物配制 / 存储"><svg class="shell-icon" aria-hidden="true" focusable="false"><use href="#icon-drugs"/></svg>药物配制 / 存储</button>
+    </div>
+    <div class="nav-group" role="group" aria-labelledby="nav-group-2">
+      <div class="nav-group-title" id="nav-group-2">溯源与系统</div>
+      <button type="button" data-view="history" class="nav" title="历史日记"><svg class="shell-icon" aria-hidden="true" focusable="false"><use href="#icon-history"/></svg>历史日记</button>
+      <button type="button" data-view="events" class="nav" title="操作记录"><svg class="shell-icon" aria-hidden="true" focusable="false"><use href="#icon-events"/></svg>操作记录</button>
+      <button type="button" data-view="backup" data-host-only hidden class="nav" title="数据与备份"><svg class="shell-icon" aria-hidden="true" focusable="false"><use href="#icon-backup"/></svg>数据与备份</button>
+      <a href="/devices" class="nav device-link" data-host-only hidden title="连接手机 / 平板"><svg class="shell-icon" aria-hidden="true" focusable="false"><use href="#icon-devices"/></svg>连接手机 / 平板</a>
+    </div>
   </nav>
   <div class="sidebar-bottom">
     <span class="status-dot" aria-hidden="true"></span> <span id="storage-location">仅保存在本机</span>

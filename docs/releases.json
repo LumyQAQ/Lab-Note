@@ -27,6 +27,27 @@
     }
   },
   {
+    "version": "1.8.1",
+    "date": "2026-12-03",
+    "title": "操作记录全历史检索、按日时间轴与分组导航",
+    "highlights": [
+      "操作记录复用历史条目缓存，按需读取命中事件的详情，加快长历史列表的重复打开与筛选。原有列表接口仍返回数组。",
+      "全历史搜索支持按领域、日期范围、实质操作和撤销状态筛选，通过游标分页加载更早记录。动物房操作也可查看具体摘要。",
+      "时间轴按日显示各领域计数，支持折叠连续同类操作、展开详情，并从目标标签直达容器或实验记录。",
+      "侧边栏分为「日常高频」「实验与资产」「溯源与系统」三组，适配四套配色、深浅模式和移动布局。"
+    ],
+    "mac": {
+      "tag": "v1.8.1",
+      "release_url": "https://github.com/LumyQAQ/Lab-Note/releases/tag/v1.8.1",
+      "download_url": "downloads/lab-note-v1.8.1.zip"
+    },
+    "win": {
+      "tag": "v1.8.1-preview.1",
+      "release_url": "https://github.com/LumyQAQ/Lab-Note/releases/tag/v1.8.1-preview.1",
+      "download_url": "https://github.com/LumyQAQ/Lab-Note/releases/download/v1.8.1-preview.1/Lab-Note-1.8.1-preview.1-Windows-x64.zip"
+    }
+  },
+  {
     "version": "1.8.0",
     "date": "2026-12-03",
     "title": "四套精选主题配色、可视化动物房、基因型繁育建系与 PCR / WB 排胶对齐",

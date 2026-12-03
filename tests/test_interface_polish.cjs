@@ -51,7 +51,7 @@ async function checkContrast(locator, minimum, { property = 'color', pseudo = nu
 test('keyboard entry and rendered workbench contrast in both appearances', {
   skip: process.env.LAB_NOTE_BROWSER_TEST !== '1' && 'Set LAB_NOTE_BROWSER_TEST=1 to run the browser suite',
   timeout: 90000,
-}, async () => {
+}, async t => {
   const { chromium } = require('playwright-core');
   const cwd = process.env.LAB_NOTE_APP_ROOT || path.resolve(__dirname, '..');
   const python = process.env.LAB_NOTE_PYTHON || (process.platform === 'win32' ? 'python' : 'python3');
@@ -105,8 +105,100 @@ test('keyboard entry and rendered workbench contrast in both appearances', {
       assert.ok(await search.evaluate(el => el.matches(':focus-visible') && getComputedStyle(el).outlineStyle !== 'none'));
       await checkContrast(search, 3, { property: 'outline-color', outside: true });
       await page.locator('[data-view=events]').click();
-      await checkContrast(page.locator('#content th').first(), 4.5);
+      await checkContrast(page.locator('.event-day > summary').first(), 4.5);
     }
+    await t.test('primary navigation groups retain their names, targets and contrast', async () => {
+      const nav = page.getByRole('navigation', { name: '主导航', exact: true });
+      const groups = [
+        ['日常高频', ['首页', '今日工作', '当前培养']],
+        ['实验与资产', ['实验记录', '动物实验', '冻存库存', '药物配制 / 存储']],
+        ['溯源与系统', ['历史日记', '操作记录', '数据与备份', '连接手机 / 平板']],
+      ];
+      assert.equal(await nav.getByRole('group').count(), 3);
+      for (const [heading, names] of groups) {
+        const group = nav.getByRole('group', { name: heading, exact: true });
+        assert.deepEqual(await group.locator('.nav').allTextContents(), names);
+        assert.equal(await group.locator('.nav > svg[aria-hidden="true"] use').count(), names.length);
+        const buttons = heading === '溯源与系统' ? names.slice(0, -1) : names;
+        for (const name of buttons) {
+          await group.getByRole('button', { name, exact: true }).waitFor();
+        }
+      }
+      const system = nav.getByRole('group', { name: '溯源与系统' });
+      assert.equal(await system.getByRole('link', { name: '连接手机 / 平板' }).getAttribute('href'), '/devices');
+      assert.equal(await system.locator('[data-host-only]').count(), 2);
+
+      for (const theme of ['dark', 'light']) {
+        assert.equal(await page.locator('html').getAttribute('data-theme'), theme);
+        for (const palette of ['sage', 'sea-glass', 'rose-gold', 'desert-sand']) {
+          await page.locator(`.theme-swatch[data-palette="${palette}"]`).click();
+          assert.equal(await page.locator('html').getAttribute('data-palette'), palette);
+          for (const title of await nav.locator('.nav-group-title').all()) await checkContrast(title, 4.5);
+          const home = nav.getByRole('button', { name: '首页', exact: true });
+          await checkContrast(home, 4.5);
+          await home.hover();
+          await checkContrast(home, 4.5);
+          await checkContrast(nav.locator('[aria-current=page]'), 4.5);
+          for (const selector of ['.event-domain','.event-summary','.event-clock','.event-day > summary',
+            '#event-result-count','[data-event-domain=all]','[data-event-domain=labs]']) {
+            await checkContrast(page.locator(selector).first(), 4.5);
+          }
+          await checkContrast(page.locator('#event-search'), 4.5, {pseudo:'::placeholder'});
+          await checkContrast(page.locator('#event-search'), 4.5, {property:'border-top-color', outside:true});
+          await checkContrast(page.locator('.event-day').first(), 4.5, {property:'border-top-color', outside:true});
+        }
+        if (theme === 'dark') await page.locator('#theme-toggle').click();
+      }
+
+      await page.setViewportSize({ width: 768, height: 850 });
+      assert.equal(await nav.getByRole('group', { name: '实验与资产' }).count(), 1);
+      assert.equal(await nav.locator('#nav-group-1').evaluate(el => getComputedStyle(el).clipPath), 'inset(50%)');
+
+      const tabs = page.getByRole('navigation', { name: '移动端主导航', exact: true });
+      await page.setViewportSize({ width: 600, height: 850 });
+      assert.equal(await nav.getByRole('group').count(), 3);
+      assert.equal(await nav.locator('#nav-group-1').evaluate(el => getComputedStyle(el).clipPath), 'inset(50%)');
+      assert.equal(await nav.locator('[aria-current="page"]').count(), 1);
+      assert.equal(await tabs.count(), 0);
+      assert.equal(await system.getByRole('button', { name: '数据与备份', exact: true }).isVisible(), true);
+      assert.equal(await system.getByRole('link', { name: '连接手机 / 平板' }).isVisible(), true);
+      assert.equal(await page.locator('html').evaluate(el => el.scrollWidth), 600);
+
+      const paired = await browser.newPage({ viewport: { width: 600, height: 850 }, serviceWorkers: 'block' });
+      try {
+        await paired.route('**/api/state', async route => {
+          const response = await route.fetch();
+          await route.fulfill({ response, json: { ...await response.json(), mobile_client: true } });
+        });
+        await paired.goto(url);
+        await paired.locator('#home-create').waitFor();
+        const pairedNav = paired.getByRole('navigation', { name: '主导航', exact: true });
+        const pairedSystem = pairedNav.getByRole('group', { name: '溯源与系统', exact: true });
+        assert.equal(await pairedNav.getByRole('group').count(), 3);
+        assert.equal(await pairedSystem.getByRole('button', { name: '历史日记', exact: true }).isVisible(), true);
+        assert.equal(await pairedSystem.locator('[data-host-only][hidden]').count(), 2);
+        assert.equal(await pairedSystem.getByRole('button', { name: '数据与备份', exact: true }).count(), 0);
+        assert.equal(await pairedSystem.getByRole('link', { name: '连接手机 / 平板' }).count(), 0);
+      } finally {
+        await paired.close();
+      }
+
+      await page.setViewportSize({ width: 520, height: 850 });
+      assert.equal(await nav.count(), 0);
+      await tabs.getByRole('button', { name: '更多功能' }).click();
+      const more = page.getByRole('dialog', { name: '更多功能' });
+      await more.waitFor();
+      await page.setViewportSize({ width: 521, height: 850 });
+      await more.waitFor({ state: 'hidden' });
+      await nav.locator('[aria-current="page"]:focus').waitFor();
+      assert.equal(await tabs.count(), 0);
+
+      await page.setViewportSize({ width: 390, height: 850 });
+      await tabs.getByRole('button', { name: '更多功能' }).click();
+      await more.getByRole('button', { name: '历史日记', exact: true }).click();
+      await page.getByRole('heading', { name: '历史日记', level: 1, exact: true }).waitFor();
+      assert.equal(await page.locator('html').evaluate(el => el.scrollWidth), 390);
+    });
     assert.deepEqual(errors, []);
   } finally {
     if (browser) await browser.close();

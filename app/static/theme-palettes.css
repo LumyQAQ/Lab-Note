@@ -422,16 +422,13 @@
 /* Sidebar & Nav */
 :root[data-palette]:not([data-palette="sage"]) .sidebar,
 :root[data-theme="dark"][data-palette]:not([data-palette="sage"]) .sidebar {
+  --nav-group-divider: var(--line);
   background: var(--sidebar);
   border-color: var(--line);
 }
 :root[data-palette]:not([data-palette="sage"]) .brand-mark span,
 :root[data-theme="dark"][data-palette]:not([data-palette="sage"]) .brand-mark span {
   color: var(--pal-brand-dot);
-}
-:root[data-palette]:not([data-palette="sage"]) .nav-group + .nav-group,
-:root[data-theme="dark"][data-palette]:not([data-palette="sage"]) .nav-group + .nav-group {
-  border-color: var(--line);
 }
 :root[data-palette]:not([data-palette="sage"]) .nav,
 :root[data-theme="dark"][data-palette]:not([data-palette="sage"]) .nav {

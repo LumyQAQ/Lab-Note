@@ -1143,22 +1143,98 @@ class Store:
             return result
 
     def events(self, container_id=None):
-        from workday import event_entry
-        with self.connect() as conn:
-            state = json.loads(conn.execute('SELECT body FROM current_state').fetchone()[0])
-            group = get_display_group(state, container_id)
-            related_ids = {container_id, *(group['container_ids'] if group else [])}
-            events = []
-            for row in conn.execute('SELECT e.*,r.at AS undone_at FROM events e LEFT JOIN reversals r ON r.target_event_id=e.id ORDER BY e.id DESC'):
-                event = {key:row[key] for key in ['id','at','action','payload','undone_at']}
-                event['payload'] = json.loads(event['payload'])
-                event['undone']=bool(event['undone_at'])
-                event['entry']=event_entry(conn,row)
-                if not container_id or related_ids.intersection(event['entry']['container_ids']) or event['action'] == 'confirm':
-                    events.append(event)
-                if len(events) >= 200:
+        with self.lock, self.connect() as conn:
+            conn.execute('BEGIN')
+            entries = self._scoped_event_entries(conn, container_id)
+            selected = []
+            for entry in entries:
+                selected.append(entry)
+                if len(selected) == 200:
                     break
-            return events
+            return self._event_payloads(conn, selected)
+
+    def _scoped_event_entries(self, conn, container_id):
+        # Resolve current display-group membership without changing historical names.
+        entries = self._event_entries(conn, None)
+        if not container_id:
+            return iter(entries)
+        state = json.loads(conn.execute('SELECT body FROM current_state').fetchone()[0])
+        group = get_display_group(state, container_id)
+        related_ids = {container_id, *(group['container_ids'] if group else [])}
+        return (entry for entry in entries if entry['action'] == 'confirm'
+                or related_ids.intersection(entry['container_ids']))
+
+    def _event_payloads(self, conn, entries, *, with_domain=False):
+        if not entries:
+            return []
+        ids = [entry['event_id'] for entry in entries]
+        marks = ','.join('?' for _ in ids)
+        payloads = {row['id']: json.loads(row['payload']) for row in conn.execute(
+            f'SELECT id, payload FROM events WHERE id IN ({marks})', ids)}
+        events = []
+        for entry in entries:
+            event_id = entry['event_id']
+            event = {'id': event_id, 'at': entry['recorded_at'], 'action': entry['action'],
+                     'payload': payloads[event_id], 'undone': entry['undone'],
+                     'undone_at': entry['undone_at'], 'entry': deepcopy(entry)}
+            if with_domain:
+                event['domain'] = self._event_cache[event_id][3]
+            events.append(event)
+        return events
+
+    def event_feed(self, container_id=None, *, q='', domain='', ops_only=False, undone_only=False,
+                   date_from='', date_to='', before_id=None, limit=100):
+        from workday import EVENT_DOMAINS
+        domain = '' if domain == 'all' else domain
+        if domain and domain not in EVENT_DOMAINS:
+            raise ValueError('无效的日志领域')
+        if date_from:
+            date_from = date.fromisoformat(date_from).isoformat()
+        if date_to:
+            date_to = date.fromisoformat(date_to).isoformat()
+        if date_from and date_to and date_from > date_to:
+            raise ValueError('日志起始日期不能晚于结束日期')
+        if before_id is not None:
+            before_id = int(before_id)
+        limit = min(200, max(1, int(limit)))
+        tokens = q.casefold().split()
+        domain_counts = dict.fromkeys(EVENT_DOMAINS, 0)
+        day_counts = {}
+        total = filtered_total = undone_count = 0
+        selected = []
+        has_more = False
+        with self.lock, self.connect() as conn:
+            conn.execute('BEGIN')
+            for entry in self._scoped_event_entries(conn, container_id):
+                total += 1
+                event_id = entry['event_id']
+                _, _, search_text, category, settings = self._event_cache[event_id]
+                day = entry['occurred_at'][:10]
+                if ((date_from and day < date_from) or (date_to and day > date_to)
+                        or (ops_only and settings) or any(token not in search_text for token in tokens)):
+                    continue
+                in_domain = not domain or category == domain
+                undone = entry['undone']
+                if in_domain and undone:
+                    undone_count += 1
+                if undone_only and not undone:
+                    continue
+                domain_counts[category] += 1
+                if not in_domain:
+                    continue
+                filtered_total += 1
+                counts = day_counts.setdefault(day, {'total': 0, 'domain_counts': {}})
+                counts['total'] += 1
+                counts['domain_counts'][category] = counts['domain_counts'].get(category, 0) + 1
+                if before_id is None or event_id < before_id:
+                    if len(selected) < limit:
+                        selected.append(entry)
+                    else:
+                        has_more = True
+            items = self._event_payloads(conn, selected, with_domain=True)
+        return {'items': items, 'total': total, 'filtered_total': filtered_total, 'has_more': has_more,
+                'next_before_id': selected[-1]['event_id'] if has_more else None,
+                'domain_counts': domain_counts, 'undone_count': undone_count, 'day_counts': day_counts}
 
     def get_transfer(self, transfer_id):
         with self.connect() as conn:
@@ -1202,33 +1278,65 @@ class Store:
 
     def _event_entries(self, conn, max_revision):
         """Project append-only events once. Caller holds lock and a read transaction."""
-        from workday import event_entry
+        from workday import event_entry, event_metadata
         count, newest = conn.execute(
             'SELECT (SELECT COUNT(*) FROM events), COALESCE(MAX(id), 0) FROM events'
         ).fetchone()
         cursor = self._event_cursor
-        if newest < cursor or count != len(self._event_cache) + newest - cursor:
-            self._event_cache.clear()
+        rebuild = newest < cursor or count != len(self._event_cache) + newest - cursor
+        if rebuild:
             cursor = 0
-        if newest > cursor:
+        if newest > cursor or rebuild:
+            current_state = json.loads(conn.execute('SELECT body FROM current_state').fetchone()[0])
+            # Historical name changes carry their target IDs in the command payload.
+            # Include reverted commands so a batch spanning an undo uses their historical names.
+            changed_names = {row[0] for row in conn.execute("""
+                WITH name_changes AS (
+                    SELECT action, payload FROM events
+                    WHERE id > ? AND action IN ('rename','merge_groups','unmerge_groups','transfer')
+                    UNION ALL
+                    SELECT e.action, e.payload FROM reversals r JOIN events e ON e.id=r.target_event_id
+                    WHERE r.undo_event_id > ? AND e.action IN ('rename','merge_groups','unmerge_groups','transfer')
+                )
+                SELECT json_extract(payload, '$.id') FROM name_changes WHERE action != 'transfer'
+                UNION
+                SELECT json_extract(u.value, '$.id') FROM name_changes,
+                    json_each(name_changes.payload, '$.target_updates') u WHERE action='transfer'
+            """, (cursor, cursor))}
+            stable_names = {item['id']: item['name'] for item in
+                            current_state['containers'] + current_state.get('display_groups', [])
+                            if item['id'] not in changed_names}
+            history = {} if rebuild else self._event_cache
             additions = {}
+
+            def projected_entry(event_id):
+                item = additions.get(event_id) or history.get(event_id)
+                return item[1] if item is not None else None
+
             for row in conn.execute("""SELECT id, at, action, payload,
-                       COALESCE(after_rev, json_extract(after_state, '$.revision')) AS revision
+                       COALESCE(after_rev, CASE WHEN typeof(after_state)='text'
+                           THEN json_extract(after_state, '$.revision') END) AS revision
                        FROM events WHERE id > ? ORDER BY id""", (cursor,)):
-                additions[row['id']] = (row['revision'], event_entry(conn, row))
-            self._event_cache.update(additions)
-        self._event_cursor = newest
+                payload = json.loads(row['payload'])
+                record_terms = []
+                entry = event_entry(conn, row, projected_entry, payload, stable_names, record_terms)
+                additions[row['id']] = (row['revision'], entry, *event_metadata(entry, payload, record_terms))
+            history.update(additions)
+            self._event_cache = history
+            self._event_cursor = newest
 
         undone = {}
         for row in conn.execute('SELECT target_event_id, undo_event_id, at FROM reversals'):
             undo_event = self._event_cache.get(row['undo_event_id'])
-            if max_revision is None or undo_event is None or undo_event[0] <= max_revision:
+            undo_revision = undo_event[0] if undo_event is not None else None
+            if max_revision is None or undo_revision is None or undo_revision <= max_revision:
                 undone[row['target_event_id']] = row['at']
         entries = []
         for event_id in reversed(self._event_cache):
-            revision, entry = self._event_cache[event_id]
-            if max_revision is None or revision <= max_revision:
-                entries.append({**entry, 'undone': event_id in undone, 'undone_at': undone.get(event_id)})
+            revision, entry, *_ = self._event_cache[event_id]
+            if max_revision is None or revision is None or revision <= max_revision:
+                undone_at = undone.get(event_id)
+                entries.append({**entry, 'undone': bool(undone_at), 'undone_at': undone_at})
         return entries
 
     def workday(self,now=None):

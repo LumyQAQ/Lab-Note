@@ -239,7 +239,7 @@ let boot, state, view = 'home', currentId = null, selected = new Set(), statusFi
 let experimentFilter='';
 let backupImportInProgress = false;
 let automationSaving = false;
-let snapshots = [], events = [], historyDate = '';
+let snapshots = [], historyDate = '';
 let plateInteraction={id:null,mode:'select'};
 const fieldSpecs = [
   ['cell','细胞名称','text','如：PBMC、Jurkat'], ['kind','细胞类型','select',['细胞系','原代细胞']],
@@ -248,7 +248,6 @@ const fieldSpecs = [
   ['concentration','浓度 / 剂量','text','填写数值和单位'], ['treated_at','处理时间（北京时间）','datetime-local',''],
   ['notes','观察 / 备注','textarea','状态、换液、计划等'], ['experiment','关联实验编号','text','如：EXP-20261115-01']
 ];
-const actionNames = {create:'新增容器', wells:'更新培养记录', clear:'清空孔位', status:'变更培养状态', member_status:'变更成员状态', rename:'修改容器信息', confirm:'核对当日培养',transfer:'传代 / 开展实验',merge_groups:'合并培养组显示',unmerge_groups:'取消显示合并'};
 
 function toast(text, error = false) {
   $('#toast').textContent = text; $('#toast').className = 'toast' + (error ? ' error' : ''); $('#toast').hidden = false;
@@ -399,7 +398,7 @@ async function switchView(next) {
     await load();
     if(view==='today'){const c=displayContainers().find(c=>c.id===currentId);if(groupType(c?.type))selected=new Set(groupDefaultSelection(c));}
     if (view === 'history') snapshots = await api('/api/snapshots');
-    if (view === 'events') events = await api('/api/events');
+    if (view === 'events') acceptEventPage(await readEventPage());
     render();
     if (next === 'backup' && view === next) loadStorageStats();
   } catch (error) { toast(error.message, true); }
@@ -1035,13 +1034,287 @@ function renderHistory() {
   $('#content').insertAdjacentHTML('beforeend',archivedCulturesMarkup());
   bindArchivedCultureLinks($('#content'));
 }
+// Event history is paged by event ID. Filters and disclosure state belong to this view.
+const eventDomains = {all:'全部',culture:'细胞培养',labs:'实验记录',animals:'动物实验',cryo:'冻存库存',system:'系统与撤回'};
+const eventDomainShort = {culture:'培养',labs:'实验',animals:'动物',cryo:'冻存',system:'系统'};
+const eventFilters = {q:'',domain:'all',ops_only:false,undone_only:false,date_from:'',date_to:''};
+let eventPage = null, eventRequest = 0, eventTimer, eventLoading = false, eventError = '';
+let eventFold = true, eventRange = 'all';
+const closedEventDays = new Set(), openEventClusters = new Set(), openEventDetails = new Set();
+
+function eventQuery(beforeId) {
+  const params = ['mode=feed'];
+  for (const [key, value] of Object.entries(eventFilters)) {
+    if (value && !(key === 'domain' && value === 'all')) params.push(key+'='+encodeURIComponent(value === true ? '1' : value));
+  }
+  if (beforeId != null) params.push('before_id='+encodeURIComponent(beforeId));
+  return '/api/events?'+params.join('&');
+}
+async function readEventPage(beforeId) {
+  const request = ++eventRequest;
+  const query = eventQuery();
+  const response = await api(beforeId == null ? query : eventQuery(beforeId));
+  // A running older service may serve updated static files before its next restart.
+  const page = Array.isArray(response)
+    ? {legacy:true, items:response, total:response.length, filtered_total:response.length, has_more:false}
+    : response;
+  return {request, page, query};
+}
+function acceptEventPage(result, append = false) {
+  if (result.request !== eventRequest) return false;
+  const {page} = result;
+  eventPage = {...page, query:result.query, items:append && eventPage && !page.legacy ? eventPage.items.concat(page.items) : page.items};
+  eventError = '';
+  eventLoading = false;
+  return true;
+}
+async function refreshEventFeed(append = false) {
+  clearTimeout(eventTimer);
+  if (append && (eventLoading || !eventPage?.has_more || eventPage.query !== eventQuery())) return;
+  eventLoading = true;
+  eventError = '';
+  const request = eventRequest + 1;
+  if (view === 'events') updateEventStatus();
+  try {
+    const result = await readEventPage(append ? eventPage.next_before_id : null);
+    if (acceptEventPage(result, append) && view === 'events') renderEvents();
+  } catch (error) {
+    if (request !== eventRequest) return;
+    eventLoading = false;
+    eventError = error.message;
+    if (view === 'events') updateEventStatus();
+  }
+}
+function eventFilterChanged(debounce = false) {
+  ++eventRequest;
+  clearTimeout(eventTimer);
+  closedEventDays.clear();
+  openEventClusters.clear();
+  openEventDetails.clear();
+  eventLoading = true;
+  eventError = '';
+  updateEventStatus();
+  if (debounce) eventTimer = setTimeout(() => refreshEventFeed(), 200);
+  else refreshEventFeed();
+}
+function eventRelativeDay(daysAgo) {
+  const date = new Date(boot.today+'T12:00:00Z');
+  date.setUTCDate(date.getUTCDate()-daysAgo);
+  return date.toISOString().slice(0,10);
+}
+function eventTime(item) { return item.entry.occurred_at || item.at; }
+function eventClock(item) { return eventTime(item).slice(11,16) || '—'; }
+
+function eventTargetMarkup(item, available) {
+  const {entry} = item, containers = entry.containers || [], wells = entry.wells || [];
+  const chips = [];
+  const chip = (label, attrs = '') => attrs
+    ? `<button class="event-chip" type="button" ${attrs}>${esc(label)}</button>`
+    : `<span class="event-chip">${esc(label)}</span>`;
+  for (const c of containers) {
+    chips.push(chip(c.name || c.id, available.has(c.id) ? `data-event-target="${esc(c.id)}"` : ''));
+  }
+  // A flat list of wells has a unique target only when its container is known.
+  const sources = [item.payload?.sources,item.payload?.targets].filter(Array.isArray).flat();
+  for (const well of wells) {
+    const member = entry.group_context?.members?.[well];
+    const refs = member ? [{id:member.container_id,well:member.well}] : sources.filter(ref => ref?.well === well && (ref.id || ref.container_id));
+    const targets = refs.length ? [...new Set(refs.map(ref => ref.id || ref.container_id))] :
+      [containers.length === 1 ? containers[0].id : item.payload?.id];
+    for (const id of targets) {
+      const key = member?.well || well, actual = available.get(id);
+      const label = targets.length > 1 ? (actual?.name || id)+' / '+key : key;
+      chips.push(chip(label, actual?.wells && Object.hasOwn(actual.wells,key)
+        ? `data-event-target="${esc(id)}" data-event-well="${esc(key)}"` : ''));
+    }
+  }
+  const links = [];
+  if (entry.transfer_id) links.push(chip('查看流转凭据', `data-lineage="${esc(entry.transfer_id)}"`));
+  if (entry.record_id) links.push(chip('打开实验记录', `data-lab-record="${esc(entry.record_id)}"`));
+  if (!chips.length && !links.length && item.domain === 'animals') links.push(chip('动物实验', 'data-event-view="animals"'));
+  if (!chips.length && !links.length && item.domain === 'cryo') links.push(chip('冻存库存', 'data-event-view="cryo"'));
+  return {main:chips.slice(0,4).concat(links).join(''), more:chips.slice(4)};
+}
+function eventRow(item, available) {
+  const {entry, id, domain} = item, occurred = eventTime(item), recorded = entry.recorded_at || item.at;
+  const annotations = state.event_annotations?.[id] || [];
+  const targets = eventTargetMarkup(item,available);
+  const patch = item.action === 'wells' && item.payload?.patch;
+  const fields = patch ? Object.entries(patch).map(([key,value]) => {
+    if (key === 'medium' && value) return '培养基：'+mediumPatchSummary(value);
+    if (key === 'cell_count') return '细胞计数：'+countSummary(value);
+    return (fieldSpecs.find(spec => spec[0] === key)?.[1] || key)+'：'+(value || '（清空）');
+  }).join('\n') : '';
+  return `<article class="event-row" data-event-id="${esc(id)}"${item.undone ? ' data-undone' : ''}>
+    <div class="event-clock"><time datetime="${esc(occurred)}">${esc(eventClock(item))}</time>
+      ${shortTime(recorded) !== shortTime(occurred) ? `<small>录入 ${esc(shortTime(recorded).slice(5))}</small>` : ''}</div>
+    <div class="event-body"><div class="event-heading">
+      ${domain ? `<span class="event-domain event-${esc(domain)}">${esc(eventDomainShort[domain])}</span>` : ''}
+      <strong>${esc(entry.title || item.action)}</strong>
+      ${item.undone ? '<span class="event-badge">已撤销</span>' : ''}${annotations.length ? '<span class="event-badge">已勘误</span>' : ''}
+    </div><div class="event-targets">${targets.main}</div>
+    <p class="event-summary">${esc(entry.summary)}</p>
+    <details class="event-details" data-event-details="${esc(id)}" ${openEventDetails.has(String(id)) ? 'open' : ''}>
+      <summary><span>展开详情${targets.more.length ? ' · 另有 '+targets.more.length+' 个对象' : ''}</span><span>收起</span></summary>
+      <div class="event-detail-body"><small>记录 #${esc(id)} · 录入 ${esc(shortTime(recorded))}</small>
+      ${targets.more.length ? `<div class="event-targets">${targets.more.join('')}</div>` : ''}
+      ${fields ? `<p>${esc(fields)}</p>` : ''}${typeof logToolMarkup === 'function' ? logToolMarkup(entry) : ''}</div>
+    </details></div></article>`;
+}
+function eventRuns(items) {
+  const runs = [];
+  for (const item of items) {
+    const run = runs[runs.length-1], first = run?.[0];
+    let combine = eventFold && first && first.action === item.action;
+    if (combine && item.action !== 'check') {
+      const timed = ['lab_record_save','cryo_stock_create','cryo_discard_vials'].includes(item.action);
+      const sameRecord = item.action !== 'lab_record_save' || (item.entry.record_id && item.entry.record_id === first.entry.record_id);
+      combine = timed && sameRecord && Math.abs(Date.parse(item.at)-Date.parse(first.at)) <= 600000;
+    }
+    if (combine) run.push(item);
+    else runs.push([item]);
+  }
+  return runs;
+}
+function eventRunMarkup(run, available) {
+  if (run.length === 1) return eventRow(run[0],available);
+  const first = run[0], last = run[run.length-1];
+  const objects = new Map(run.flatMap(item => (item.entry.containers || []).map(c => [c.id,c.name])));
+  const names = [...objects.values()].slice(0,3).join('、')+(objects.size > 3 ? ' 等' : '');
+  let title;
+  if (first.action === 'check') title = `今日核对 · ${objects.size} 个容器`;
+  else if (first.action === 'lab_record_save') title = `更新实验记录 · 连续 ${run.length} 次保存`;
+  else title = `${first.entry.title} · 连续 ${run.length} 条`;
+  return `<details class="event-cluster" data-event-cluster="${esc(first.id)}" ${openEventClusters.has(String(first.id)) ? 'open' : ''}>
+    <summary><strong>${esc(title)}</strong> <span>${esc(eventClock(last))}–${esc(eventClock(first))}</span>
+    ${names ? `<small>${esc(names)}</small>` : ''}</summary>${run.map(item => eventRow(item,available)).join('')}</details>`;
+}
+function eventDayMarkup(day, items, available) {
+  const stats = eventPage.day_counts?.[day];
+  const counts = stats?.domain_counts || {};
+  const caption = Object.entries(eventDomainShort).filter(([key]) => counts[key]).map(([key,label]) => `${label} ${Number(counts[key])}`).join(' · ');
+  const relative = day === boot.today ? '今天' : day === eventRelativeDay(1) ? '昨天' : '';
+  items.sort((a,b) => eventTime(b).localeCompare(eventTime(a)) || b.id-a.id);
+  return `<details class="event-day" data-event-day="${esc(day)}" ${closedEventDays.has(day) ? '' : 'open'}>
+    <summary><strong>${esc(day)}</strong> ${relative ? `<b>${relative}</b>` : ''}
+    <span>${Number(stats?.total ?? items.length)} 条${caption ? ' · '+esc(caption) : ''}</span></summary>
+    <div class="event-stream">${eventRuns(items).map(run => eventRunMarkup(run,available)).join('')}</div></details>`;
+}
+
+function eventControlsMarkup() {
+  return `<section class="event-feed" aria-label="操作时间轴">
+    <div class="section-head"><h2>操作记录</h2><button id="refresh-events" type="button" class="button secondary">刷新记录</button></div>
+    <div class="event-filters"><div class="event-search-wrap" role="search">
+      <input type="search" id="event-search" aria-label="搜索全部操作记录" placeholder="搜索操作、容器、孔位或实验编号" value="${esc(eventFilters.q)}">
+      <button type="button" id="event-clear" aria-label="清除搜索">清除</button></div>
+    <div class="event-pills" role="group" aria-label="记录领域">${Object.entries(eventDomains).map(([key,label]) =>
+      `<button type="button" data-event-domain="${key}" aria-pressed="false">${label} <span>0</span></button>`).join('')}</div>
+    <div class="event-options"><label><input type="checkbox" id="event-ops">仅看实质操作</label>
+      <label><input type="checkbox" id="event-fold">折叠连续同类</label><label hidden><input type="checkbox" id="event-undone">仅看已撤销</label></div>
+    <div class="event-dates"><div class="event-ranges" role="group" aria-label="快捷日期">${[['1','今天'],['7','近 7 天'],['30','近 30 天'],['all','全部']].map(([key,label]) =>
+      `<button type="button" data-event-days="${key}" aria-pressed="false">${label}</button>`).join('')}</div>
+      <label>从<input type="date" id="event-from" aria-label="开始日期"></label><label>至<input type="date" id="event-to" aria-label="结束日期"></label></div></div>
+    <p id="event-result-count" class="event-status" role="status"></p>
+    <div id="event-results"></div>
+    <div class="event-footer"><span id="event-page-count" tabindex="-1"></span><button type="button" class="button secondary" data-event-more hidden>加载更早记录</button></div></section>`;
+}
+function updateEventStatus() {
+  const root = $('#content .event-feed');
+  if (!root) return;
+  const page = eventPage;
+  let status = `命中 ${page?.filtered_total ?? 0} 条 · 全部历史 ${page?.total ?? 0} 条`;
+  if (page?.legacy) status = `当前服务返回了最近 ${page.items.length} 条记录。服务升级后可检索全部历史。`;
+  if (eventLoading) status = '正在读取操作记录…';
+  if (eventError) status = '读取失败：'+eventError;
+  root.querySelector('#event-result-count').textContent = status;
+  for (const control of root.querySelectorAll('.event-filters :is(input,button):not(#event-fold)')) control.disabled = !!page?.legacy;
+  root.querySelector('#event-results').setAttribute('aria-busy', String(eventLoading));
+  const more = root.querySelector('[data-event-more]');
+  more.hidden = !page?.has_more;
+  more.disabled = eventLoading || page?.query !== eventQuery();
+  root.querySelector('#event-page-count').textContent = page ? `已显示 ${page.items.length} / ${page.filtered_total} 条` : '';
+  root.querySelector('#event-clear').hidden = !eventFilters.q;
+  root.querySelector('#event-ops').checked = eventFilters.ops_only;
+  root.querySelector('#event-undone').checked = eventFilters.undone_only;
+  root.querySelector('#event-undone').parentElement.hidden = !page?.undone_count && !eventFilters.undone_only;
+  root.querySelector('#event-fold').checked = eventFold;
+  root.querySelector('#event-from').value = eventFilters.date_from;
+  root.querySelector('#event-from').max = eventFilters.date_to;
+  root.querySelector('#event-to').value = eventFilters.date_to;
+  root.querySelector('#event-to').min = eventFilters.date_from;
+  for (const button of root.querySelectorAll('[data-event-domain]')) {
+    const key = button.dataset.eventDomain, counts = page?.domain_counts || {};
+    const total = counts.all ?? Object.entries(eventDomainShort).reduce((sum,[domain]) => sum+(counts[domain] || 0),0);
+    button.setAttribute('aria-pressed',String(eventFilters.domain === key));
+    button.querySelector('span').textContent = page?.legacy ? '—' : key === 'all' ? total : counts[key] || 0;
+  }
+  for (const button of root.querySelectorAll('[data-event-days]')) button.setAttribute('aria-pressed',String(eventRange === button.dataset.eventDays));
+}
+function bindEventControls(root) {
+  const input = root.querySelector('#event-search');
+  input.oninput = e => {
+    eventFilters.q = input.value;
+    if (!e.isComposing) eventFilterChanged(true);
+  };
+  input.oncompositionend = () => { eventFilters.q = input.value; eventFilterChanged(true); };
+  root.querySelector('#event-clear').onclick = () => {
+    input.value = ''; eventFilters.q = ''; input.focus(); eventFilterChanged();
+  };
+  root.querySelector('#event-ops').onchange = e => { eventFilters.ops_only = e.target.checked; eventFilterChanged(); };
+  root.querySelector('#event-undone').onchange = e => { eventFilters.undone_only = e.target.checked; eventFilterChanged(); };
+  root.querySelector('#event-fold').onchange = e => { eventFold = e.target.checked; renderEvents(); };
+  for (const button of root.querySelectorAll('[data-event-domain]')) button.onclick = () => {
+    eventFilters.domain = button.dataset.eventDomain; eventFilterChanged();
+  };
+  for (const button of root.querySelectorAll('[data-event-days]')) button.onclick = () => {
+    eventRange = button.dataset.eventDays;
+    eventFilters.date_from = eventRange === 'all' ? '' : eventRelativeDay(Number(eventRange)-1);
+    eventFilters.date_to = eventRange === 'all' ? '' : boot.today;
+    eventFilterChanged();
+  };
+  for (const [selector,key] of [['#event-from','date_from'],['#event-to','date_to']]) root.querySelector(selector).onchange = e => {
+    if (!e.target.validity.valid) { e.target.reportValidity(); return; }
+    eventRange = ''; eventFilters[key] = e.target.value; eventFilterChanged();
+  };
+  root.querySelector('#refresh-events').onclick = () => refreshEventFeed();
+  root.querySelector('[data-event-more]').onclick = async e => {
+    const button = e.currentTarget;
+    await refreshEventFeed(true);
+    if (button.hidden && button.isConnected) root.querySelector('#event-page-count').focus();
+  };
+  // Native disclosures remain keyboard-operable and retain state across appended pages.
+  root.addEventListener('toggle', e => {
+    const {eventDay,eventCluster,eventDetails} = e.target.dataset;
+    if (eventDay) e.target.open ? closedEventDays.delete(eventDay) : closedEventDays.add(eventDay);
+    if (eventCluster) e.target.open ? openEventClusters.add(eventCluster) : openEventClusters.delete(eventCluster);
+    if (eventDetails) e.target.open ? openEventDetails.add(eventDetails) : openEventDetails.delete(eventDetails);
+  }, true);
+  root.addEventListener('click', e => {
+    const target = e.target.closest('[data-event-target]');
+    if (target) openHomeTarget(target.dataset.eventTarget,target.dataset.eventWell ? [target.dataset.eventWell] : undefined);
+    const page = e.target.closest('[data-event-view]');
+    if (page) switchView(page.dataset.eventView);
+  });
+}
 function renderEvents() {
-  $('#content').innerHTML=`<div class="section-head"><div><h2>操作记录</h2><span class="muted">保留每次保存的时间与改动。页面展示最近 200 条，完整历史包含在备份中。</span></div><button id="refresh-events" class="button secondary">刷新记录</button></div>${events.length?`<div class="table-wrap"><table><thead><tr><th>保存时间</th><th>操作</th><th>容器 / 孔位</th><th>保存内容</th></tr></thead><tbody>${events.map(e=>{
-    const p=e.payload,c=state.containers.find(c=>c.id===p.id);const revoked=e.undone?'<span class="pill amber">已撤销</span>':'';if(e.action.startsWith('cryo_')||['activity','check','undo','lab_record_save','merge_groups','unmerge_groups','finish_sampling','well_group_save','well_group_remove'].includes(e.action)||p.group_context){const item=e.entry;return `<tr><td>${esc(shortTime(item.occurred_at))}<small>录入 ${esc(shortTime(e.at))}</small></td><td class="event-action">${esc(item.title)} ${revoked}</td><td>${esc(item.containers.map(c=>c.name).join(' · '))}<small>${esc(item.wells.join('、'))}</small></td><td class="wrap">${esc(item.summary)}${item.record_id?`<br><button type="button" class="text-button" data-lab-record="${esc(item.record_id)}">打开实验记录</button>`:''}</td></tr>`;}if(e.action==='transfer'||e.action==='relocate')return `<tr><td>${shortTime(e.at)}<small>#${e.id}</small></td><td class="event-action">${transferModes[p.mode]} ${revoked}</td><td>${e.action==='relocate'?esc(p.source_id+' → '+p.target_id):p.sources.length+' 个来源 → '+p.targets.length+' 组去向'}</td><td><button class="button secondary" data-lineage="${esc(p.transfer_id)}">查看流转凭据</button></td></tr>`;let details=p.patch?Object.entries(p.patch).map(([k,v])=>k==='medium'?'培养基：'+mediumPatchSummary(v):k==='cell_count'?countSummary(v):(fieldSpecs.find(f=>f[0]===k)?.[1]||k)+'：'+(v||'（清空）')).join('\n'):p.name|| (e.action==='confirm'?'用户确认当日所有在培养容器':p.status==='archived'?'结束培养':p.status==='active'?'恢复培养':e.action==='clear'?'清空选中孔位的当前内容':'');
-    return `<tr><td>${shortTime(e.at)}<small>#${e.id}</small></td><td class="event-action">${actionNames[e.action]||esc(e.action)} ${revoked}</td><td>${esc(c?.name||p.name||'全部在培养容器')}<small>${esc(p.id||'')}${p.wells?' · '+esc(p.wells.join(', ')):''}</small></td><td class="wrap">${esc(details)}</td></tr>`;
-  }).join('')}</tbody></table></div>`:'<div class="panel"><p class="muted">还没有保存操作。添加培养容器后，操作历史会自动记录在这里。</p></div>'}`;
-  $('#refresh-events').onclick=()=>switchView('events');
-  bindLineageButtons($('#content'));bindLabRecordLinks($('#content'));
+  let root = $('#content .event-feed');
+  if (!root) {
+    $('#content').innerHTML = eventControlsMarkup();
+    root = $('#content .event-feed');
+    bindEventControls(root);
+  }
+  const days = new Map(), available = new Map([...state.containers,...(state.display_groups || [])].map(c => [c.id,c]));
+  for (const item of eventPage?.items || []) {
+    const day = eventTime(item).slice(0,10);
+    if (!days.has(day)) days.set(day,[]);
+    days.get(day).push(item);
+  }
+  const results = root.querySelector('#event-results');
+  results.innerHTML = [...days.keys()].sort().reverse().map(day => eventDayMarkup(day,days.get(day),available)).join('')
+    || `<p class="event-empty">${eventPage?.total ? '当前筛选条件下没有操作记录。' : '还没有保存的操作记录。'}</p>`;
+  bindLineageButtons(results);
+  bindLabRecordLinks(results);
+  updateEventStatus();
 }
 function formatBytes(value) {
   const bytes = Number(value) || 0;
@@ -1270,7 +1543,7 @@ function renderBackup() {
       setBusy(value) { backupImportInProgress = value; busy = value; },
       async onImported(result) {
         lastBackupImportResult = result; uncertainCommands.clear();
-        currentId = null; selected.clear(); snapshots = []; events = []; frozen = null;
+        currentId = null; selected.clear(); snapshots = []; eventPage = null; frozen = null;
         await load();
         if (view === 'backup') { renderBackup(); loadStorageStats(); }
         else render();
@@ -1512,7 +1785,7 @@ moreSheet.addEventListener('keydown', event => {
   }
 });
 $('#mobile-more-close').onclick = $('#mobile-more-backdrop').onclick = closeMore;
-const narrowScreen = window.matchMedia?.('(max-width: 680px)');
+const narrowScreen = window.matchMedia?.('(max-width: 520px)');
 function syncMobileNavigation(event) {
   if (!event.matches && moreSheet.open) {
     closeMore();
@@ -1576,12 +1849,12 @@ async function refreshCurrentView() {
     const result=await api('/api/state');
     if (!stillCurrent()) return;
     const nextSnapshots=oldView==='history'?await api('/api/snapshots'):null;
-    const nextEvents=oldView==='events'?await api('/api/events'):null;
+    const nextEvents=oldView==='events' && oldRevision!==result.state.revision ? await readEventPage() : null;
     if (!stillCurrent()) return;
     const backupChanged=oldView==='backup' && oldBoot?.last_backup!==result.last_backup;
     applyBoot(result);
     if(nextSnapshots)snapshots=nextSnapshots;
-    if(nextEvents)events=nextEvents;
+    if(nextEvents)acceptEventPage(nextEvents);
     if(oldRevision!==state.revision||oldDate!==boot.today||nextSnapshots||nextEvents||backupChanged||oldView==='home'||oldView==='work')render();
     if (oldView==='backup' && (backupChanged || oldRevision!==state.revision)) loadStorageStats();
   } catch (error) {

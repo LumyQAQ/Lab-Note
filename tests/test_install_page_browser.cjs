@@ -60,7 +60,7 @@ test('installation links follow their release channel; guides and commands survi
   assert.equal(await page.locator('#install-tab-mac').getAttribute('aria-selected'),'true');
   assert.ok(await page.locator('#macos-portable').isVisible());
   assert.equal(await page.locator('.version-choice-grid .is-recommended').count(),1);
-  assert.equal(await page.locator('#guide-mac-dl').getAttribute('href'),'downloads/lab-note-v1.8.0.zip');
+  assert.equal(await page.locator('#guide-mac-dl').getAttribute('href'),'downloads/lab-note-v1.8.1.zip');
 
   live=false;
   await page.reload();
@@ -103,8 +103,8 @@ test('installation links follow their release channel; guides and commands survi
   });
   const macPage=await mac.newPage();
   await macPage.goto(site+'index.html');
-  assert.match(await macPage.locator('#hero-download').getAttribute('href'),/lab-note-v1\.8\.0\.zip$/);
-  assert.match(await macPage.locator('#hero-version-text').textContent(),/v1\.8\.0/);
+  assert.match(await macPage.locator('#hero-download').getAttribute('href'),/lab-note-v1\.8\.1\.zip$/);
+  assert.match(await macPage.locator('#hero-version-text').textContent(),/v1\.8\.1/);
   await mac.close();
 
   const plain=await createContext(false);

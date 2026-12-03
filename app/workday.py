@@ -5,7 +5,7 @@ from copy import deepcopy
 from datetime import datetime
 
 from cell_count import normalize_count, count_summary
-from state_codec import loads_state_blob
+from state_codec import loads_state_blob, unpack_state_blob
 from medium import merge_medium, medium_summary, number, text
 from transfer_cultivation import CULTURE_ACTIONS
 from store import TZ, current_time, layout_only_plate
@@ -93,24 +93,106 @@ def apply_activity(state,payload,now=None):
     return record
 
 
-def event_entry(conn,row,cache=None):
-    row=dict(row);p=json.loads(row['payload']);action=row['action']
+
+EVENT_DOMAINS = ('culture', 'cryo', 'labs', 'animals', 'system')
+LAB_EVENT_ACTIONS = {'lab_record_save', 'lab_well_observations', 'lab_record_merge', 'lab_archive_merge',
+                     'word_issue', 'word_archive', 'plate_experiment_today', 'plate_contents',
+                     'pbmc_day0', 'pbmc_correct_well'}
+SYSTEM_EVENT_ACTIONS = {'undo', 'event_annotation', 'confirm', 'medium_concentration_correct'}
+SETTINGS_EVENT_ACTIONS = {'check', 'confirm', 'cryo_setup_preset', 'cryo_device_save', 'cryo_device_delete',
+                          'cryo_rack_save', 'cryo_rack_delete', 'cryo_box_save', 'cryo_box_delete',
+                          'cryo_template_save', 'cryo_template_delete'}
+
+
+def _event_search_values(value, selected=False):
+    if isinstance(value, dict):
+        for key, part in value.items():
+            if selected:
+                yield key
+            field = key in {'id', 'name', 'title', 'summary', 'well', 'wells', 'code', 'op', 'record_type',
+                            'experiment', 'cell', 'batch', 'label'}
+            yield from _event_search_values(part, selected or field or key.endswith(('_id', '_ids', '_name', '_well', '_wells')))
+    elif isinstance(value, list):
+        for part in value:
+            yield from _event_search_values(part, selected)
+    elif selected and isinstance(value, (str, int)):
+        yield str(value)
+
+
+def event_metadata(entry, payload, record_terms=()):
+    action = entry['action']
+    if action == 'animal_room' or (action == 'lab_record_save' and payload.get('record_type') == 'animal'):
+        domain = 'animals'
+    elif action.startswith('cryo_') or action in ('freeze', 'frozen_withdraw', 'frozen_link'):
+        domain = 'cryo'
+    elif action in LAB_EVENT_ACTIONS:
+        domain = 'labs'
+    elif action in SYSTEM_EVENT_ACTIONS:
+        domain = 'system'
+    else:
+        domain = 'culture'
+    settings = action in SETTINGS_EVENT_ACTIONS or (
+        action == 'animal_room' and payload.get('op') in ('thresholds', 'colony_settings'))
+    search_text = '\n'.join(dict.fromkeys([entry['title'], entry['summary'], action, *record_terms,
+                                          *_event_search_values(entry), *_event_search_values(payload)])).casefold()
+    return search_text, domain, settings
+
+
+def event_entry(conn, row, cache=None, payload=None, stable_names=None, record_terms=None):
+    row = dict(row)
+    p = json.loads(row['payload']) if payload is None else payload
+    action = row['action']
     occurred=row['at'];summary='';title=ACTION_NAMES.get(action,action);operation=False
     containers=[];keys=p.get('wells',[])
-    before=after=None;post_endings=None
+    snapshots = {}
+    snapshot_text = {}
+    post_endings = None
+
+    def raw_state(column):
+        if column not in snapshot_text:
+            raw = row[column] if column in row else conn.execute(
+                f'SELECT {column} FROM events WHERE id=?', (row['id'],)).fetchone()[0]
+            snapshot_text[column] = unpack_state_blob(raw)
+        return snapshot_text[column]
+
+    def state(column):
+        if column not in snapshots:
+            snapshots[column] = json.loads(raw_state(column))
+        return snapshots[column]
+
     def states():
-        nonlocal before,after
-        if before is None:
-            snapshots = row if 'before_state' in row else conn.execute(
-                'SELECT before_state,after_state FROM events WHERE id=?', (row['id'],)
-            ).fetchone()
-            before = loads_state_blob(snapshots['before_state'])
-            after = loads_state_blob(snapshots['after_state'])
-        return before,after
+        return state('before_state'), state('after_state')
+
+    def lab_record():
+        # Modern payloads explicitly list all source and plate references.
+        # Infection saves can also retain an earlier layout when a client omits it.
+        if record_terms is None and p.get('container_ids') == [] and p.get('record_type') != 'infection':
+            return {}
+        result = conn.execute("""
+            SELECT json_extract(value, '$.all_cell_sources', '$.plate_context', '$.infection_layout', '$.experiment')
+            FROM json_each(?, '$.lab_records') WHERE json_extract(value, '$.id')=? LIMIT 1
+        """, (raw_state('after_state'), p['record_id'])).fetchone()
+        if result is None:
+            return {}
+        sources, context, layout, experiment = json.loads(result[0])
+        if record_terms is not None and experiment:
+            record_terms.append(str(experiment))
+        return {'all_cell_sources': sources or [], 'plate_context': context, 'infection_layout': layout or {}}
+
     def names(ids):
-        b,a=states();lookup={c['id']:c['name'] for c in b['containers']+a['containers']}
-        lookup.update({g['id']:g['name'] for g in b.get('display_groups',[])+a.get('display_groups',[])})
-        return [{'id':cid,'name':lookup.get(cid,cid)} for cid in dict.fromkeys(ids)]
+        ids = list(dict.fromkeys(ids))
+        lookup = {cid: stable_names[cid] for cid in ids if stable_names and cid in stable_names}
+        unresolved = set(ids).difference(lookup)
+        if unresolved:
+            after = state('after_state')
+            lookup.update({c['id']: c['name'] for c in after['containers'] + after.get('display_groups', [])
+                           if c['id'] in unresolved})
+            missing = unresolved.difference(lookup)
+            if missing:
+                before = state('before_state')
+                lookup.update({c['id']: c['name'] for c in before['containers'] + before.get('display_groups', [])
+                               if c['id'] in missing})
+        return [{'id': cid, 'name': lookup.get(cid, cid)} for cid in ids]
     if action in ['well_group_save', 'well_group_remove']:
         containers = names([p['id']])
         if action == 'well_group_save' and p.get('change') == 'update':
@@ -125,7 +207,7 @@ def event_entry(conn,row,cache=None):
         module=load_schema()['modules'][p['record_type']]
         title=('新增' if p['change']=='create' else '更新')+module['label']+'记录'
         summary=p['title']+' · '+dict(module['statuses'])[p['status']]+' · 记录日期 '+p['record_date']+' · v'+str(p['version'])
-        b,a=states();record=next((r for r in a.get('lab_records',[]) if r['id']==p['record_id']),{})
+        record=lab_record()
         containers=list({s['container_id']:{'id':s['container_id'],'name':s['container_name']} for s in record.get('all_cell_sources',[])}.values())
     elif action=='cryo_setup_preset':
         title='初始化冻存设备与盒位'
@@ -258,9 +340,15 @@ def event_entry(conn,row,cache=None):
     elif action=='confirm':
         b,a=states();containers=names([c['id'] for c in a['containers'] if c['status']=='active']);summary='用户核对全部在培养容器'
     elif action=='undo':
-        target=conn.execute('SELECT * FROM events WHERE id=?',(p.get('target_event_id'),)).fetchone()
-        if target:
-            original=event_entry(conn,target,cache);containers=original['containers'];summary=f'撤销 #{target["id"]}：{original["title"]}；原日志与快照保留'
+        target_id = p.get('target_event_id')
+        original = cache(target_id) if cache is not None else None
+        if original is None:
+            target = conn.execute('SELECT id, at, action, payload FROM events WHERE id=?', (target_id,)).fetchone()
+            if target:
+                original = event_entry(conn, target, cache)
+        if original:
+            containers = original['containers']
+            summary = f'撤销 #{original["event_id"]}：{original["title"]}；原日志与快照保留'
     else:
         containers=names([p['id']]) if p.get('id') else []
         if action=='check':
