@@ -7,24 +7,31 @@
   <meta name="site-kind" content="software">
   <title>Lab Note · 实验笔记</title>
   <meta name="author" content="LumyQAQ">
-  <meta name="description" content="一款本地运行的细胞培养、冻存库位与实验记录工作台。预览孔板与冻存盒，下载程序并在自己的设备上开始记录。">
+  <meta name="description" content="一款本地运行的细胞培养、动物实验、冻存库位与实验记录工作台。在线预览孔板、冻存盒、动物笼位与四套主题配色，下载程序并在本机开始记录。">
   <meta property="og:title" content="Lab Note · 实验笔记">
-  <meta property="og:description" content="按孔位整理培养日记、冻存库位、操作历史与实验记录，完全本地运行。">
+  <meta property="og:description" content="按孔位与笼位整理细胞培养、动物实验、冻存库位与实验记录，内置四套科研主题配色，完全本地运行。">
   <meta property="og:type" content="website">
   <meta name="theme-color" content="#f6f6ee">
   <link rel="icon" href="assets/notebook.png">
   <script>
     (function () {
-      var theme;
-      try { theme = localStorage.getItem('lab-note-site-theme'); } catch (_) {}
+      var theme, palette;
+      try {
+        theme = localStorage.getItem('lab-note-site-theme');
+        palette = localStorage.getItem('lab-note-site-palette');
+      } catch (_) {}
       if (theme !== 'light' && theme !== 'dark') {
         theme = window.matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light';
       }
+      if (palette !== 'sage' && palette !== 'sea-glass' && palette !== 'rose-gold' && palette !== 'desert-sand') {
+        palette = 'sage';
+      }
       document.documentElement.dataset.theme = theme;
+      document.documentElement.dataset.palette = palette;
     })();
   </script>
-  <link rel="stylesheet" href="share.css?v=install-guides-2">
-  <script defer src="share.js?v=install-guides-2"></script>
+  <link rel="stylesheet" href="share.css?v=themes-animal-1">
+  <script defer src="share.js?v=themes-animal-1"></script>
 </head>
 <body>
   <a class="skip" href="#main">跳到正文</a>
@@ -39,7 +46,15 @@
         <a href="#changelog">版本演进</a>
         <a href="#install">下载与安装</a>
         <a class="repo" href="https://github.com/LumyQAQ/Lab-Note" target="_blank" rel="noopener">GitHub ↗</a>
-        <button type="button" class="theme-btn" id="site-theme-toggle" aria-pressed="false" title="切换深浅色模式">深色</button>
+        <div class="site-theme-controls">
+          <div class="site-palette-picker" id="site-palette-picker" role="radiogroup" aria-label="预览工作台主题配色">
+            <button type="button" class="site-palette-swatch" data-site-palette="sage" role="radio" aria-checked="true" title="植物鼠尾草配色" aria-label="植物鼠尾草配色"></button>
+            <button type="button" class="site-palette-swatch" data-site-palette="sea-glass" role="radio" aria-checked="false" title="海盐蓝瓷配色" aria-label="海盐蓝瓷配色"></button>
+            <button type="button" class="site-palette-swatch" data-site-palette="rose-gold" role="radio" aria-checked="false" title="玫瑰印墨配色" aria-label="玫瑰印墨配色"></button>
+            <button type="button" class="site-palette-swatch" data-site-palette="desert-sand" role="radio" aria-checked="false" title="暖铜沙丘配色" aria-label="暖铜沙丘配色"></button>
+          </div>
+          <button type="button" class="theme-btn" id="site-theme-toggle" aria-pressed="false" title="切换深浅色模式">深色</button>
+        </div>
       </nav>
     </div>
   </header>
@@ -56,7 +71,7 @@
               <span>本机存储 · 可配对访问</span>
             </div>
             <h1 lang="en">Lab Note<span aria-hidden="true">.</span></h1>
-            <p class="lead">从培养瓶、培养皿、多孔板到冻存盒，查清每份细胞的来源、每日观察与后续实验。</p>
+            <p class="lead">从培养瓶、多孔板、动物房笼位到冻存盒，查清每份细胞与动物的来源、每日观察、排胶对齐与后续实验。</p>
             <div class="hero-actions hero-download-actions">
               <a class="button primary" id="hero-download" href="#versions" aria-describedby="hero-download-note">
                 <span class="hero-download-label">选择下载版本</span><span class="arrow" aria-hidden="true">↓</span>
@@ -75,6 +90,7 @@
               <div class="demo-switch" role="tablist" aria-label="切换预览大类">
                 <button type="button" role="tab" id="demo-tab-culture" data-demo-mode="culture" aria-controls="demo-panel" aria-selected="true">培养容器</button>
                 <button type="button" role="tab" id="demo-tab-cryo" data-demo-mode="cryo" aria-controls="demo-panel" aria-selected="false" tabindex="-1">冻存库位</button>
+                <button type="button" role="tab" id="demo-tab-animal" data-demo-mode="animal" aria-controls="demo-panel" aria-selected="false" tabindex="-1">动物实验</button>
               </div>
             </div>
 
@@ -193,10 +209,37 @@
       <div class="wrap">
         <div class="work-head">
           <div>
-            <p class="kicker">培养工作台</p>
-            <h2>按容器记录，按天回看。</h2>
+            <p class="kicker">培养与动物工作台</p>
+            <h2>按容器与笼位记录，按天回看。</h2>
           </div>
-          <p>从首页进入培养瓶、培养皿、多孔板或冻存盒，给选中的多个单元统一登记操作；单孔、单瓶或单管条件分化时，也可拆分独立记录并保留完整谱系。</p>
+          <p>从首页进入培养瓶、多孔板、动物笼位或冻存盒，批量登记日常操作；单孔、单笼条件分化时可独立追溯谱系，并内置四套低眩光科研配色随心切换。</p>
+        </div>
+        <div class="palette-showcase" id="palette-showcase" role="group" aria-label="四套工作台主题配色实时预览">
+          <div class="palette-showcase-head">
+            <div>
+              <p class="kicker">THEME PALETTES</p>
+              <h3>四套低眩光科研主题配色</h3>
+            </div>
+            <p class="palette-showcase-note">点击任意色卡，立即同步切换整页与工作台预览（完整适配浅色与深色模式）。</p>
+          </div>
+          <div class="palette-cards" role="radiogroup" aria-label="选择展示主题配色">
+            <button type="button" class="palette-card" data-site-palette="sage" role="radio" aria-checked="true">
+              <span class="palette-chip" aria-hidden="true"><i style="background:#f6f6ee"></i><i style="background:#e7efe2"></i><i style="background:#1c493b"></i><i style="background:#111815"></i></span>
+              <span class="palette-meta"><strong>植物鼠尾草</strong><small>默认耐看 · 经典草本绿</small></span>
+            </button>
+            <button type="button" class="palette-card" data-site-palette="sea-glass" role="radio" aria-checked="false">
+              <span class="palette-chip" aria-hidden="true"><i style="background:#f2fff9"></i><i style="background:#e0f7ff"></i><i style="background:#24837b"></i><i style="background:#122f2c"></i></span>
+              <span class="palette-meta"><strong>海盐蓝瓷</strong><small>清透冷静 · 薄荷青瓷感</small></span>
+            </button>
+            <button type="button" class="palette-card" data-site-palette="rose-gold" role="radio" aria-checked="false">
+              <span class="palette-chip" aria-hidden="true"><i style="background:#fff4ec"></i><i style="background:#f0eaec"></i><i style="background:#7a4a57"></i><i style="background:#1c1b1a"></i></span>
+              <span class="palette-meta"><strong>玫瑰印墨</strong><small>柔暖低眩 · 玫瑰陶墨调</small></span>
+            </button>
+            <button type="button" class="palette-card" data-site-palette="desert-sand" role="radio" aria-checked="false">
+              <span class="palette-chip" aria-hidden="true"><i style="background:#fff5e1"></i><i style="background:#f2f0e5"></i><i style="background:#bc5215"></i><i style="background:#1c1b1a"></i></span>
+              <span class="palette-meta"><strong>暖铜沙丘</strong><small>琥珀纸感 · 深夜护眼暖调</small></span>
+            </button>
+          </div>
         </div>
         <figure class="workbench-frame">
           <img id="workbench-img" data-light-src="assets/workbench.png?v=1.7.1" data-dark-src="assets/workbench-dark.png?v=1.7.1" src="assets/workbench.png?v=1.7.1" alt="Lab Note 合成演示数据工作台：极简卡片布局、单行今日核对进度条、Transwell 24孔板、类器官共培养板与常规培养容器" width="2560" height="1600" loading="lazy">
@@ -211,22 +254,32 @@
           <article>
             <span class="feat-num" aria-hidden="true">01</span>
             <h3>培养与铺板模拟</h3>
-            <p>统一极简首页与单行今日核对进度条；支持常规培养、Transwell 双室（上/下室）与类器官液滴/共培养铺板模拟，跨规格分板保留完整谱系凭据。</p>
+            <p>首页四标签统一管理与单行今日核对进度条；支持常规培养、Transwell 双室与类器官共培养铺板模拟，跨规格分板保留完整谱系凭据。</p>
           </article>
           <article>
             <span class="feat-num" aria-hidden="true">02</span>
-            <h3>全样本冻存库与预警</h3>
-            <p>覆盖液氮罐、-80°C、-20°C、4°C 与 9 大生物样本类别（细胞、临床血清/组织、蛋白、DNA/RNA、病毒、质粒、菌液）；按登记日期提示 -80°C 细胞存放时间核查、患者跨类别关联跳转与 30 天污染预警。</p>
+            <h3>可视化动物房与繁育建系</h3>
+            <p>笼位实况卡片自动换算周龄与造模/治疗天数，支持卡尺算瘤、mg/kg 配液给药、红黄标人道终点预警、纯 SVG 生长与生存曲线、Prism CSV 导出，以及基因型配对、见栓、离乳与 PCR 鉴定回写。</p>
           </article>
           <article>
             <span class="feat-num" aria-hidden="true">03</span>
-            <h3>实验记录与 Word 模版</h3>
-            <p>从模拟孔板一键建档并回填分组表；内置标准六栏目、Transwell 与类器官 Word 模版，也支持上传自备 .docx 模版建档，导出时自动套用排版。</p>
+            <h3>全样本冻存库与预警</h3>
+            <p>覆盖液氮罐、-80°C、-20°C、4°C 与 9 大生物样本类别（细胞、动物组织、血清、蛋白、DNA/RNA、病毒、质粒等）；支持终点取材双向入库、跨类别关联跳转与 30 天污染预警。</p>
           </article>
           <article>
             <span class="feat-num" aria-hidden="true">04</span>
-            <h3>本机存储、自定义备份与多端同步</h3>
-            <p>事务型 SQLite 仅存于本机，支持自定义备份目录（iCloud/外接硬盘）与一键打开文件夹、无损压缩历史体积，以及 Tailscale / 局域网手机平板 PWA 同步。</p>
+            <h3>实验记录、排胶对齐与 Word 模版</h3>
+            <p>支持流式分选去向追踪与 PCR / WB 10–15 孔排胶、整膜/裁膜结果图泳道对齐导出；内置标准六栏目、Transwell 与类器官 Word 模版，也可导入自备 .docx 模版。</p>
+          </article>
+          <article>
+            <span class="feat-num" aria-hidden="true">05</span>
+            <h3>四套科研配色与检索时间轴</h3>
+            <p>内置植物鼠尾草、海盐蓝瓷、玫瑰印墨、暖铜沙丘四套浅/深色配色，搭配三段分组侧边栏与可按领域、日期、关键词秒级检索的按日操作时间轴。</p>
+          </article>
+          <article>
+            <span class="feat-num" aria-hidden="true">06</span>
+            <h3>本机存储、完整备份与多端同步</h3>
+            <p>事务型 SQLite 仅存于本机，支持自定义备份目录（iCloud/外接硬盘）、完整 ZIP 一键迁入、本机 AI Agent / MCP 接入，以及 Tailscale / 局域网手机平板 PWA 同步。</p>
           </article>
         </div>
       </div>

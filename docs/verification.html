@@ -1,16 +1,23 @@
 <!doctype html><html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="author" content="LumyQAQ"><title>下载与签名校验 · Lab Note</title><meta name="theme-color" content="#f6f6ee">
 <script>
   (function () {
-    var theme;
-    try { theme = localStorage.getItem('lab-note-site-theme'); } catch (_) {}
+    var theme, palette;
+    try {
+      theme = localStorage.getItem('lab-note-site-theme');
+      palette = localStorage.getItem('lab-note-site-palette');
+    } catch (_) {}
     if (theme !== 'light' && theme !== 'dark') {
       theme = window.matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light';
     }
+    if (palette !== 'sage' && palette !== 'sea-glass' && palette !== 'rose-gold' && palette !== 'desert-sand') {
+      palette = 'sage';
+    }
     document.documentElement.dataset.theme = theme;
+    document.documentElement.dataset.palette = palette;
   })();
 </script>
-<link rel="stylesheet" href="share.css?v=install-guides-2">
-<script defer src="share.js?v=install-guides-2"></script></head>
+<link rel="stylesheet" href="share.css?v=themes-animal-1">
+<script defer src="share.js?v=themes-animal-1"></script></head>
 <body><main id="main" class="wrap verify-page">
 <div class="version-choice-head"><a href="index.html#install">返回安装指南</a>
 <button type="button" class="theme-btn" id="site-theme-toggle" aria-pressed="false" title="切换深浅色模式">深色</button></div>

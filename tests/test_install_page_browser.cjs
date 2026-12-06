@@ -102,9 +102,58 @@ test('installation links follow their release channel; guides and commands survi
     Object.defineProperty(navigator,'userAgentData',{configurable:true,value:{platform:'macOS',mobile:false}});
   });
   const macPage=await mac.newPage();
+  const macErrors=[];
+  macPage.on('pageerror',error=>macErrors.push(error.message));
   await macPage.goto(site+'index.html');
   assert.match(await macPage.locator('#hero-download').getAttribute('href'),/lab-note-v1\.8\.3\.zip$/);
   assert.match(await macPage.locator('#hero-version-text').textContent(),/v1\.8\.3/);
+
+  // 4-palette theme preview: topbar orbs & workbench showcase cards stay synced across light/dark & reload.
+  assert.equal(await macPage.locator('#site-palette-picker .site-palette-swatch').count(), 4);
+  assert.equal(await macPage.locator('#palette-showcase .palette-card').count(), 4);
+  await macPage.locator('#palette-showcase .palette-card[data-site-palette="sea-glass"]').click();
+  assert.equal(await macPage.locator('html').getAttribute('data-palette'), 'sea-glass');
+  assert.equal(await macPage.locator('#site-palette-picker .site-palette-swatch[data-site-palette="sea-glass"]').getAttribute('aria-checked'), 'true');
+  assert.equal(await macPage.evaluate(() => getComputedStyle(document.documentElement).getPropertyValue('--forest').trim().toLowerCase()), '#24837b');
+  await macPage.locator('#site-theme-toggle').click();
+  assert.equal(await macPage.locator('html').getAttribute('data-theme'), 'light');
+  await macPage.locator('#site-palette-picker .site-palette-swatch[data-site-palette="desert-sand"]').click();
+  assert.equal(await macPage.locator('#palette-showcase .palette-card[data-site-palette="desert-sand"]').getAttribute('aria-checked'), 'true');
+  assert.equal(await macPage.evaluate(() => getComputedStyle(document.documentElement).getPropertyValue('--paper').trim().toLowerCase()), '#fff5e1');
+  assert.equal(await macPage.locator('meta[name="theme-color"]').getAttribute('content'), '#fff5e1');
+  await macPage.reload();
+  assert.equal(await macPage.locator('html').getAttribute('data-palette'), 'desert-sand');
+  assert.equal(await macPage.locator('html').getAttribute('data-theme'), 'light');
+
+  // Animal experiment interactive preview: cage room, breeding colony & SVG tumor curve presets.
+  await macPage.locator('#demo-tab-animal').click();
+  assert.equal(await macPage.locator('#demo-tab-animal').getAttribute('aria-selected'), 'true');
+  assert.equal(await macPage.locator('#demo-stage .animal-card').count(), 4);
+  await macPage.locator('#demo-stage .animal-card', {hasText: 'A1-02'}).click();
+  assert.equal(await macPage.locator('#coord').textContent(), 'A1-02');
+  assert.match(await macPage.locator('#summary').textContent(), /1,500 mm³/);
+
+  await macPage.locator('#demo-presets .demo-preset[data-demo-preset="animal-colony"]').click();
+  assert.equal(await macPage.locator('#demo-stage .animal-card').count(), 3);
+  await macPage.locator('#demo-stage .animal-card', {hasText: 'B-03'}).click();
+  assert.equal(await macPage.locator('#coord').textContent(), 'B-03');
+  assert.match(await macPage.locator('#summary').textContent(), /PCR/);
+
+  await macPage.locator('#demo-presets .demo-preset[data-demo-preset="animal-curve"]').click();
+  assert.equal(await macPage.locator('#demo-stage .animal-curve-svg').count(), 1);
+  assert.equal(await macPage.locator('#demo-stage .curve-point').count(), 4);
+  await macPage.locator('#demo-stage .curve-point', {hasText: 'Day 21'}).click();
+  assert.equal(await macPage.locator('#coord').textContent(), 'D21');
+  assert.match(await macPage.locator('#summary').textContent(), /Prism CSV/);
+
+  // Palette survives navigation to verification.html and mobile layout has zero horizontal overflow.
+  await macPage.goto(site+'verification.html');
+  assert.equal(await macPage.locator('html').getAttribute('data-palette'), 'desert-sand');
+  await macPage.setViewportSize({width: 390, height: 844});
+  await macPage.goto(site+'index.html');
+  await macPage.locator('#demo-tab-animal').click();
+  assert.ok(await macPage.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth + 1), 'Mobile install page overflowed horizontally');
+  assert.deepEqual(macErrors, []);
   await mac.close();
 
   const plain=await createContext(false);

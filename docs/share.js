@@ -4,37 +4,106 @@ const REPO = 'LumyQAQ/Lab-Note';
 const RELEASES_API = `https://api.github.com/repos/${REPO}/releases?per_page=30`;
 const INITIAL_VISIBLE = 3;
 
-/* --- 1. Theme Toggle (Light / Botanical Dark) --- */
+/* --- 1. Theme & 4-Palette Controller (Light / Dark x 4 Curated Palettes) --- */
 (function initTheme() {
+  const PALETTE_KEY = 'lab-note-site-palette';
+  const PALETTES = {
+    'sage':        { label: '植物鼠尾草', lightColor: '#f6f6ee', darkColor: '#111815' },
+    'sea-glass':   { label: '海盐蓝瓷',   lightColor: '#f2fff9', darkColor: '#100f0f' },
+    'rose-gold':   { label: '玫瑰印墨',   lightColor: '#fff4ec', darkColor: '#121011' },
+    'desert-sand': { label: '暖铜沙丘',   lightColor: '#fff5e1', darkColor: '#11100f' },
+  };
+  const PALETTE_ORDER = Object.keys(PALETTES);
   const btn = document.getElementById('site-theme-toggle');
   const systemTheme = window.matchMedia('(prefers-color-scheme: dark)');
-  let saved;
-  try { saved = localStorage.getItem('lab-note-site-theme'); } catch (_) {}
+  let savedTheme, savedPalette;
+  try {
+    savedTheme = localStorage.getItem('lab-note-site-theme');
+    savedPalette = localStorage.getItem(PALETTE_KEY);
+  } catch (_) {}
   const systemChoice = () => systemTheme.matches ? 'dark' : 'light';
-  const apply = theme => {
+  const validPalette = value => Object.prototype.hasOwnProperty.call(PALETTES, value) ? value : 'sage';
+
+  const syncThemeColor = () => {
+    const dark = document.documentElement.dataset.theme === 'dark';
+    const pal = PALETTES[validPalette(document.documentElement.dataset.palette)];
+    const meta = document.querySelector('meta[name="theme-color"]');
+    if (meta) meta.setAttribute('content', dark ? pal.darkColor : pal.lightColor);
+  };
+
+  const applyPalette = (palette, persist = false) => {
+    const next = validPalette(palette);
+    document.documentElement.dataset.palette = next;
+    document.querySelectorAll('[data-site-palette]').forEach(el => {
+      el.setAttribute('aria-checked', String(el.dataset.sitePalette === next));
+    });
+    if (persist) {
+      savedPalette = next;
+      try { localStorage.setItem(PALETTE_KEY, next); } catch (_) {}
+    }
+    syncThemeColor();
+    return next;
+  };
+
+  const applyTheme = theme => {
     const dark = theme === 'dark';
     document.documentElement.dataset.theme = dark ? 'dark' : 'light';
     if (btn) {
       btn.setAttribute('aria-pressed', String(dark));
       btn.textContent = '深色模式';
     }
-    const meta = document.querySelector('meta[name="theme-color"]');
-    if (meta) meta.setAttribute('content', dark ? '#111815' : '#f6f6ee');
+    syncThemeColor();
     const wbImg = document.getElementById('workbench-img');
     if (wbImg) {
       const targetSrc = dark ? wbImg.dataset.darkSrc : wbImg.dataset.lightSrc;
       if (targetSrc && wbImg.getAttribute('src') !== targetSrc) wbImg.setAttribute('src', targetSrc);
     }
   };
-  const usePreference = () => apply(saved === 'light' || saved === 'dark' ? saved : systemChoice());
+
+  const usePreference = () => applyTheme(savedTheme === 'light' || savedTheme === 'dark' ? savedTheme : systemChoice());
+  applyPalette(savedPalette || document.documentElement.dataset.palette || 'sage', false);
   usePreference();
+
   if (systemTheme.addEventListener) systemTheme.addEventListener('change', usePreference);
   else systemTheme.addListener(usePreference);
   if (btn) btn.onclick = () => {
-    saved = document.documentElement.dataset.theme === 'dark' ? 'light' : 'dark';
-    try { localStorage.setItem('lab-note-site-theme', saved); } catch (_) {}
-    apply(saved);
+    savedTheme = document.documentElement.dataset.theme === 'dark' ? 'light' : 'dark';
+    try { localStorage.setItem('lab-note-site-theme', savedTheme); } catch (_) {}
+    applyTheme(savedTheme);
   };
+
+  document.querySelectorAll('[role="radiogroup"]').forEach(group => {
+    const radios = [...group.querySelectorAll('[data-site-palette]')];
+    if (!radios.length) return;
+    radios.forEach(radio => {
+      radio.addEventListener('click', () => applyPalette(radio.dataset.sitePalette, true));
+      radio.addEventListener('keydown', event => {
+        if (event.altKey || event.ctrlKey || event.metaKey) return;
+        const idx = PALETTE_ORDER.indexOf(radio.dataset.sitePalette);
+        if (idx < 0) return;
+        let nextPalette = null;
+        if (event.key === 'ArrowRight' || event.key === 'ArrowDown') nextPalette = PALETTE_ORDER[(idx + 1) % PALETTE_ORDER.length];
+        else if (event.key === 'ArrowLeft' || event.key === 'ArrowUp') nextPalette = PALETTE_ORDER[(idx - 1 + PALETTE_ORDER.length) % PALETTE_ORDER.length];
+        else if (event.key === 'Home') nextPalette = PALETTE_ORDER[0];
+        else if (event.key === 'End') nextPalette = PALETTE_ORDER[PALETTE_ORDER.length - 1];
+        if (!nextPalette) return;
+        event.preventDefault();
+        applyPalette(nextPalette, true);
+        group.querySelector(`[data-site-palette="${nextPalette}"]`)?.focus();
+      });
+    });
+  });
+
+  window.addEventListener('storage', event => {
+    if (event.key === 'lab-note-site-theme' || event.key === null) {
+      try { savedTheme = localStorage.getItem('lab-note-site-theme'); } catch (_) {}
+      usePreference();
+    }
+    if (event.key === PALETTE_KEY || event.key === null) {
+      try { savedPalette = localStorage.getItem(PALETTE_KEY); } catch (_) {}
+      applyPalette(savedPalette || 'sage', false);
+    }
+  });
 })();
 
 // Both tab lists switch their local content immediately on arrow-key navigation.
@@ -56,10 +125,11 @@ function bindTabKeys(tabs, activate) {
   }));
 }
 
-/* --- 2. Interactive Multi-Format Culture & Cryo Demo --- */
+/* --- 2. Interactive Multi-Format Culture, Cryo & Animal Demo --- */
 (function initDemo() {
   const stage = document.getElementById('demo-stage');
   const presetsWrap = document.getElementById('demo-presets');
+  const legendEl = document.getElementById('demo-legend');
   const compatEl = document.getElementById('demo-compat');
   const coordEl = document.getElementById('coord');
   const sampleEl = document.getElementById('sample');
@@ -70,6 +140,61 @@ function bindTabKeys(tabs, activate) {
 
   const FLASK_SVG = '<svg viewBox="0 0 36 36" aria-hidden="true"><path d="M14 5h8M15 5v6l-7 13a4 4 0 0 0 3.5 6h13a4 4 0 0 0 3.5-6l-7-13V5"/><path d="M10.5 22h15"/></svg>';
   const DISH_SVG = '<svg viewBox="0 0 36 36" aria-hidden="true"><circle cx="18" cy="18" r="13"/><circle cx="18" cy="18" r="9.5" stroke-dasharray="2.5 2.5"/></svg>';
+
+  const ANIMAL_ROOM_CAGES = [
+    {
+      id: 'A1-01', coat: '#2b2d30', species: 'C57BL/6J 小鼠', stage: '治疗 D14', tone: 'normal',
+      metrics: ['5 只 · 8.5 周龄', '均瘤 640 mm³', '均重 21.4 g'],
+      detailTitle: 'A1-01 · C57BL/6J 治疗组（示例）',
+      detailSummary: '卡尺测瘤自动按 L×W²/2 计算体积，按体重 mg/kg 自动核算配液量；终点取材可直接双向写入冻存盒格位。',
+    },
+    {
+      id: 'A1-02', coat: '#f3d8d6', species: 'BALB/c 裸鼠', stage: '终点预警', tone: 'warn',
+      metrics: ['4 只 · 9.0 周龄', '最大 1,620 mm³', '超 1,500 黄标'],
+      detailTitle: 'A1-02 · BALB/c 裸鼠对照组 · 黄标预警',
+      detailSummary: '单只瘤体积超过 1,500 mm³ 阈值触发黄色预警（超 2,000 mm³ 或体重大幅下降触发红标），首页与动物房同步高亮提醒。',
+    },
+    {
+      id: 'A1-03', coat: '#f4f4ef', species: 'SD 大鼠', stage: '给药 D7', tone: 'normal',
+      metrics: ['3 只 · 7.0 周龄', '20 mg/kg i.p.', '均重 218 g'],
+      detailTitle: 'A1-03 · SD 大鼠给药期（示例）',
+      detailSummary: '支持小鼠与大鼠多品系毛色区分、定时给药排期、批量称重录入与 A4 笼卡一键排版打印。',
+    },
+    {
+      id: 'A2-01', coat: '#3a352f', species: 'C57BL/6J 小鼠', stage: '适应期 D3', tone: 'normal',
+      metrics: ['5 只 · 6.0 周龄', '待分层分组', '基线已称重'],
+      detailTitle: 'A2-01 · 适应期笼位 · 支持分层随机分组',
+      detailSummary: '到场日期自动推算实时周龄与适应天数，支持按体重或基线瘤体积自动分层随机分笼并写入动物台账。',
+    },
+  ];
+
+  const ANIMAL_BREEDING_CAGES = [
+    {
+      id: 'B-01', coat: '#2b2d30', species: 'Cd4-Cre; Rosa26-tdT', stage: '见栓 E12.5', tone: 'normal',
+      metrics: ['1♂ × 2♀ · F2 世代', '亲本双阳性', '预产约 7 天后'],
+      detailTitle: 'B-01 · 繁育笼合笼中 · 逐母见栓追踪',
+      detailSummary: '记录亲本多等位基因型与逐母见栓日期，自动估算胚龄（E12.5）与预产窗口，并提示近交与超龄风险。',
+    },
+    {
+      id: 'B-02', coat: '#7a5a42', species: 'Trp53-KO 建系', stage: 'P19 待离乳', tone: 'warn',
+      metrics: ['第 2 胎 · 产仔 7 只', '出生 19 天', '可一键分性别离乳'],
+      detailTitle: 'B-02 · 产仔记录 · 即将到达离乳窗口',
+      detailSummary: '按胎次登记产仔与存活数，点击离乳可按雌雄自动分笼并继承双亲来源、品系位点与世代编号。',
+    },
+    {
+      id: 'B-03', coat: '#d9d5cc', species: 'Krt14-CreERT2', stage: '待 PCR 鉴定', tone: 'normal',
+      metrics: ['5 只离乳仔鼠', '耳标 #11–#15', '一键建 PCR 排胶'],
+      detailTitle: 'B-03 · 离乳待鉴笼 · 闭环 PCR 排胶回写',
+      detailSummary: '直接从待鉴笼一键生成基因型鉴定 PCR 排胶记录（10/15 孔模板 + 胶图泳道对齐），判定结果自动回写动物房并可转入短期实验笼。',
+    },
+  ];
+
+  const ANIMAL_CURVE_POINTS = [
+    { id: 'D0',  day: 'Day 0',  ctrl: 110,  tx: 108,  summary: '分组基线：对照组均值 110 mm³，治疗组均值 108 mm³（分层随机分组均衡）。' },
+    { id: 'D7',  day: 'Day 7',  ctrl: 420,  tx: 265,  summary: '给药第 7 天：对照组均值 420 mm³，治疗组均值 265 mm³，开始出现生长分化。' },
+    { id: 'D14', day: 'Day 14', ctrl: 1080, tx: 490,  summary: '给药第 14 天：对照组均值 1,080 mm³，治疗组均值 490 mm³（抑瘤率约 54.6%）。' },
+    { id: 'D21', day: 'Day 21', ctrl: 1680, tx: 690,  summary: '给药第 21 天：对照组均值 1,680 mm³ 触达 1,500 mm³ 黄色预警线；支持一键导出 GraphPad Prism CSV。' },
+  ];
 
   const MODES = {
     culture: {
@@ -93,6 +218,15 @@ function bindTabKeys(tabs, activate) {
         {id: 'cryo-num', label: '数字 1–81', kind: 'cryo', rows: 9, cols: 9, numbering: 'numeric', title: '9×9 冻存盒（数字编号 1–81）', micro: '冻存库位预览 · 0 / 81 已占用', cls: 'medium no-axis'},
       ],
     },
+    animal: {
+      compat: '支持小鼠 / 大鼠多品系笼位实况、实时周龄与造模/治疗天数计算、卡尺算瘤与红黄标人道终点预警、mg/kg 配液给药、纯 SVG 生长与生存曲线、GraphPad Prism 导出，以及基因型繁育建系与 PCR 鉴定回写。',
+      defaultPreset: 'animal-room',
+      presets: [
+        {id: 'animal-room', label: '笼位实况', kind: 'animal-cages', items: ANIMAL_ROOM_CAGES, title: '可视化动物房（示例 4 笼）', micro: '动物实验预览 · 合成演示数据 · 1 笼预警'},
+        {id: 'animal-colony', label: '繁育建系', kind: 'animal-cages', items: ANIMAL_BREEDING_CAGES, cls: 'breeding-grid', title: '基因型繁育笼（示例 3 笼）', micro: '繁育建系预览 · 见栓 / 离乳 / PCR 鉴定闭环'},
+        {id: 'animal-curve', label: '生长趋势', kind: 'animal-curve', points: ANIMAL_CURVE_POINTS, title: '分组瘤体生长曲线（纯 SVG）', micro: '自动绘制分组趋势与 1500 / 2000 mm³ 预警线'},
+      ],
+    },
   };
 
   let currentMode = 'culture';
@@ -107,6 +241,17 @@ function bindTabKeys(tabs, activate) {
     container.append(el);
   }
 
+  function renderLegend(preset) {
+    if (!legendEl) return;
+    if (preset.kind === 'animal-cages') {
+      legendEl.innerHTML = '<span><i></i>正常在养</span><span><i class="warn"></i>预警 / 待处理</span><span><i class="picked"></i>当前选中</span>';
+    } else if (preset.kind === 'animal-curve') {
+      legendEl.innerHTML = '<span><i class="picked"></i>治疗组</span><span><i class="warn"></i>对照组 / 预警线</span>';
+    } else {
+      legendEl.innerHTML = '<span><i></i>空位</span><span><i class="picked"></i>当前选中</span>';
+    }
+  }
+
   function resetRecord(preset) {
     coordEl.textContent = '—';
     if (preset.kind === 'cryo') {
@@ -115,13 +260,19 @@ function bindTabKeys(tabs, activate) {
     } else if (preset.kind === 'vessel') {
       sampleEl.textContent = `尚未选${preset.unit}`;
       summaryEl.textContent = `支持 1–100 个同类${preset.unit}合并为一组统一操作，单${preset.unit}条件分化时也可独立记录。`;
+    } else if (preset.kind === 'animal-cages') {
+      sampleEl.textContent = '尚未选笼';
+      summaryEl.textContent = '点选上方任意合成示例笼卡，预览周龄天数、人道终点预警、繁育离乳或 PCR 鉴定联动说明。';
+    } else if (preset.kind === 'animal-curve') {
+      sampleEl.textContent = '点选时间点查看分组均值';
+      summaryEl.textContent = '工作台内置纯 SVG 生长与生存曲线，自动标出人道终点阈值，并可导出 GraphPad Prism CSV。';
     } else {
       sampleEl.textContent = '尚未选孔';
       summaryEl.textContent = '上方可自由切换孔板、培养瓶或培养皿；点选任意单元即可预览坐标定位与记录入口。';
     }
   }
 
-  function selectUnit(preset, pos) {
+  function selectUnit(preset, pos, meta) {
     for (const [key, btn] of activeButtons) btn.setAttribute('aria-pressed', String(pos === key));
     coordEl.textContent = pos;
     if (preset.kind === 'cryo') {
@@ -130,6 +281,12 @@ function bindTabKeys(tabs, activate) {
     } else if (preset.kind === 'vessel') {
       sampleEl.textContent = `${preset.label} · ${pos}`;
       summaryEl.textContent = '启动工作台后，可批量勾选整组换液/传代，也可单独为其中某一瓶/皿登记不同处理或计数。';
+    } else if (preset.kind === 'animal-cages' && meta) {
+      sampleEl.textContent = meta.detailTitle;
+      summaryEl.textContent = meta.detailSummary;
+    } else if (preset.kind === 'animal-curve' && meta) {
+      sampleEl.textContent = `${meta.day} · 治疗组 ${meta.tx} mm³ vs 对照组 ${meta.ctrl} mm³`;
+      summaryEl.textContent = meta.summary;
     } else {
       sampleEl.textContent = `${preset.label} · 空白培养孔`;
       summaryEl.textContent = '启动工作台后，可框选多个孔统一登记细胞名称、Day 0、培养基配方、计数并关联实验记录。';
@@ -141,6 +298,7 @@ function bindTabKeys(tabs, activate) {
     activeButtons = new Map();
     microEl.textContent = preset.micro;
     titleEl.textContent = preset.title;
+    renderLegend(preset);
     resetRecord(preset);
 
     if (preset.kind === 'plate') {
@@ -210,6 +368,62 @@ function bindTabKeys(tabs, activate) {
         }
       }
       stage.append(grid);
+    } else if (preset.kind === 'animal-cages') {
+      const grid = document.createElement('div');
+      grid.className = `animal-grid ${preset.cls || ''}`.trim();
+      for (const item of preset.items) {
+        const btn = document.createElement('button');
+        btn.type = 'button';
+        btn.className = `animal-card${item.tone === 'warn' ? ' is-warn' : item.tone === 'alert' ? ' is-alert' : ''}`;
+        btn.setAttribute('aria-pressed', 'false');
+        btn.setAttribute('aria-label', `${item.id} ${item.species} ${item.stage}`);
+        btn.innerHTML =
+          `<div class="animal-card-head"><span class="animal-code"><i class="animal-coat" style="background:${item.coat}" aria-hidden="true"></i>${item.id}</span><span class="animal-stage-badge">${item.stage}</span></div>` +
+          `<div class="animal-strain">${item.species}</div>` +
+          `<div class="animal-metrics">${item.metrics.map(m => `<span>${m}</span>`).join('')}</div>`;
+        btn.onclick = () => selectUnit(preset, item.id, item);
+        grid.append(btn);
+        activeButtons.set(item.id, btn);
+      }
+      stage.append(grid);
+    } else if (preset.kind === 'animal-curve') {
+      const wrap = document.createElement('div');
+      wrap.className = 'animal-curve-wrap';
+      const w = 420, h = 152, padL = 40, padR = 16, padT = 14, padB = 24;
+      const maxY = 2200;
+      const plotW = w - padL - padR, plotH = h - padT - padB;
+      const xOf = i => padL + (plotW * i) / (preset.points.length - 1);
+      const yOf = val => padT + plotH - (val / maxY) * plotH;
+      const ctrlPath = preset.points.map((pt, i) => `${i === 0 ? 'M' : 'L'}${xOf(i).toFixed(1)} ${yOf(pt.ctrl).toFixed(1)}`).join(' ');
+      const txPath = preset.points.map((pt, i) => `${i === 0 ? 'M' : 'L'}${xOf(i).toFixed(1)} ${yOf(pt.tx).toFixed(1)}`).join(' ');
+      const yWarn = yOf(1500).toFixed(1), yAlert = yOf(2000).toFixed(1);
+      wrap.innerHTML = `<svg class="animal-curve-svg" viewBox="0 0 ${w} ${h}" role="img" aria-label="对照组与治疗组合成瘤体生长曲线，含 1500 与 2000 mm³ 预警线">
+        <line class="animal-curve-alert" x1="${padL}" y1="${yAlert}" x2="${w - padR}" y2="${yAlert}"/>
+        <text class="animal-curve-label" x="${padL - 5}" y="${Number(yAlert) + 3}" text-anchor="end">2000</text>
+        <line class="animal-curve-warn" x1="${padL}" y1="${yWarn}" x2="${w - padR}" y2="${yWarn}"/>
+        <text class="animal-curve-label" x="${padL - 5}" y="${Number(yWarn) + 3}" text-anchor="end">1500</text>
+        <line class="animal-curve-grid" x1="${padL}" y1="${yOf(750).toFixed(1)}" x2="${w - padR}" y2="${yOf(750).toFixed(1)}"/>
+        <text class="animal-curve-label" x="${padL - 5}" y="${(yOf(750) + 3).toFixed(1)}" text-anchor="end">750</text>
+        <line class="animal-curve-axis" x1="${padL}" y1="${padT + plotH}" x2="${w - padR}" y2="${padT + plotH}"/>
+        <path class="animal-curve-line-ctrl" d="${ctrlPath}"/>
+        <path class="animal-curve-line-tx" d="${txPath}"/>
+        ${preset.points.map((pt, i) => `<circle cx="${xOf(i).toFixed(1)}" cy="${yOf(pt.ctrl).toFixed(1)}" r="3.5" fill="var(--warn-border)"/><circle cx="${xOf(i).toFixed(1)}" cy="${yOf(pt.tx).toFixed(1)}" r="3.8" fill="var(--forest)"/><text class="animal-curve-label" x="${xOf(i).toFixed(1)}" y="${h - 6}" text-anchor="middle">${pt.day}</text>`).join('')}
+      </svg>`;
+      const controls = document.createElement('div');
+      controls.className = 'animal-curve-points';
+      for (const pt of preset.points) {
+        const btn = document.createElement('button');
+        btn.type = 'button';
+        btn.className = 'curve-point';
+        btn.setAttribute('aria-pressed', 'false');
+        btn.innerHTML = `<b>${pt.day}</b><span>${pt.tx} / ${pt.ctrl}</span>`;
+        btn.setAttribute('aria-label', `${pt.day} 治疗组 ${pt.tx} 对照组 ${pt.ctrl}`);
+        btn.onclick = () => selectUnit(preset, pt.id, pt);
+        controls.append(btn);
+        activeButtons.set(pt.id, btn);
+      }
+      wrap.append(controls);
+      stage.append(wrap);
     }
   }
 
