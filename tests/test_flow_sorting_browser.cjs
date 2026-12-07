@@ -15,7 +15,7 @@ async function api(base, endpoint) {
 async function startServer(_testDirectory, directory) {
   const cwd=process.env.LAB_NOTE_APP_ROOT || path.resolve(__dirname,'..');
   const ready=path.join(directory,'ready.json');
-  const child=spawn(process.env.LAB_NOTE_PYTHON || 'python3',['-B',path.join(cwd,'app/server.py'),'--data-dir',directory,'--port','auto','--ready-file',ready],{cwd,stdio:['ignore','ignore','inherit']});
+  const child=spawn(process.env.LAB_NOTE_PYTHON || (process.platform === 'win32' ? 'python' : 'python3'),['-B',path.join(cwd,'app/server.py'),'--data-dir',directory,'--port','auto','--ready-file',ready],{cwd,stdio:['ignore','ignore','inherit']});
   const stopped=once(child,'exit');
   try {
     for(let i=0;i<300&&!fs.existsSync(ready)&&child.exitCode===null;i++)await new Promise(resolve=>setTimeout(resolve,50));

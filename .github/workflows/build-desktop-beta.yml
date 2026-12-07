@@ -107,8 +107,8 @@ jobs:
         shell: bash
         run: |
           python - <<'PYTEST'
-          import os, pathlib, subprocess
-          env = dict(os.environ, LAB_NOTE_BROWSER_TEST='1', NODE_PATH=str(pathlib.Path('desktop-tauri/node_modules').resolve()))
+          import os, pathlib, subprocess, sys
+          env = dict(os.environ, LAB_NOTE_BROWSER_TEST='1', LAB_NOTE_PYTHON=sys.executable, PYTHONUTF8='1', NODE_PATH=str(pathlib.Path('desktop-tauri/node_modules').resolve()))
           candidates = [pathlib.Path('/Applications/Google Chrome.app/Contents/MacOS/Google Chrome')]
           for key in ('PROGRAMFILES', 'PROGRAMFILES(X86)', 'LOCALAPPDATA'):
               if os.environ.get(key):
@@ -116,7 +116,7 @@ jobs:
           browser = next((p for p in candidates if p.is_file()), None)
           assert browser, 'No Chromium browser available for required E2E tests'
           env['LAB_NOTE_BROWSER_EXECUTABLE'] = str(browser)
-          subprocess.run(['node', '--test', *map(str, sorted(pathlib.Path('tests').glob('*.cjs')))], env=env, check=True)
+          subprocess.run([sys.executable, '-B', 'desktop-tauri/scripts/run_preflight.py', '--log', 'node-browser-tests.log', '--', 'node', '--test', *map(str, sorted(pathlib.Path('tests').glob('*.cjs')))], env=env, check=True)
           PYTEST
 
       - name: Generate native app icons

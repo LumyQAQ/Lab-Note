@@ -9,7 +9,7 @@ const test = require('node:test');
 
 // Generate enough history to exercise the API cursor and the original 200-event boundary.
 function seedHistory(python, app, data) {
-  execFileSync(python, ['-B', '-c', `
+  execFileSync(python, ['-X', 'utf8', '-B', '-c', `
 import json, sys
 from datetime import timedelta
 from store import Store, current_time

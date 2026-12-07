@@ -13,7 +13,7 @@ test('normal plate UI creates Transwell and organoid drafts from actual saved la
   const cwd=process.env.LAB_NOTE_APP_ROOT || path.resolve(__dirname,'..');
   const directory=fs.mkdtempSync(path.join(os.tmpdir(),'labnote-plates-'));
   const ready=path.join(directory,'ready.json');
-  const server=spawn(process.env.LAB_NOTE_PYTHON || 'python3',['-B',path.join(cwd,'app/server.py'),'--data-dir',directory,'--port','auto','--ready-file',ready],{cwd,stdio:['ignore','ignore','inherit']});
+  const server=spawn(process.env.LAB_NOTE_PYTHON || (process.platform === 'win32' ? 'python' : 'python3'),['-B',path.join(cwd,'app/server.py'),'--data-dir',directory,'--port','auto','--ready-file',ready],{cwd,stdio:['ignore','ignore','inherit']});
   const stopped=once(server,'exit');
   let browser;
   try {
