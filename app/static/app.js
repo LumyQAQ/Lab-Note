@@ -1443,24 +1443,118 @@ function officialReleaseLink(raw) {
   return releaseHome;
 }
 
+let desktopUpdaterState = null, desktopUpdaterTimer = null;
+
+function desktopUpdaterSupported() {
+  return Boolean(boot?.desktop_updater && !boot?.mobile_client);
+}
+
+function desktopUpdaterBusy() {
+  return desktopUpdaterState?.phase === 'downloading' || desktopUpdaterState?.phase === 'installing';
+}
+
+function desktopUpdateReady() {
+  return desktopUpdaterSupported() && (desktopUpdaterState?.phase === 'available' || hasApplicableUpdate());
+}
+
+function desktopUpdateTargetVersion() {
+  return desktopUpdaterState?.version || updateInfo?.latest_version || '';
+}
+
+function stopDesktopUpdaterPolling() {
+  if (desktopUpdaterTimer) { clearTimeout(desktopUpdaterTimer); desktopUpdaterTimer = null; }
+}
+
+function scheduleDesktopUpdaterPoll() {
+  stopDesktopUpdaterPolling();
+  desktopUpdaterTimer = setTimeout(async () => {
+    try {
+      const snap = await api('/api/desktop-updater/status');
+      desktopUpdaterState = snap;
+      renderUpdateBanner();
+      renderVersionCard();
+      if (snap.phase === 'downloading' || snap.phase === 'installing') {
+        scheduleDesktopUpdaterPoll();
+      } else if (snap.phase === 'error') {
+        toast(snap.error || '应用内更新失败，可重试或改为手动下载。', true);
+      }
+    } catch {
+      // During "installing", the Rust shell cleanly shuts down the local Python sidecar before replacing/restarting.
+      if (desktopUpdaterState?.phase === 'installing' || desktopUpdaterState?.phase === 'downloading') {
+        desktopUpdaterState = { ...(desktopUpdaterState || {}), supported: true, phase: 'installing', progress_pct: 100 };
+        renderUpdateBanner();
+        renderVersionCard();
+      }
+    }
+  }, 400);
+}
+
+async function startDesktopInAppUpdate(triggerBtn) {
+  if (!desktopUpdaterSupported() || desktopUpdaterBusy()) return;
+  if (dirty && !window.confirm('当前页面有尚未保存的编辑内容。继续更新将关闭工作台并重启，确认立即更新吗？')) return;
+  if (triggerBtn) triggerBtn.disabled = true;
+  try {
+    const snap = await api('/api/desktop-updater/install', {});
+    desktopUpdaterState = snap;
+    const dialog = $('#update-prompt');
+    if (dialog?.open) dialog.close();
+    if (view !== 'backup') { view = 'backup'; draw(); }
+    else { renderUpdateBanner(); renderVersionCard(); }
+    if (snap.phase === 'downloading' || snap.phase === 'installing') {
+      scheduleDesktopUpdaterPoll();
+    } else if (snap.phase === 'up_to_date') {
+      toast('当前已是最新签名版本。');
+    } else if (snap.phase === 'error') {
+      toast(snap.error || '未能启动应用内更新。', true);
+    }
+  } catch (error) {
+    desktopUpdaterState = { ...(desktopUpdaterState || {}), supported: true, phase: 'error', error: error.message || '启动应用内更新失败' };
+    renderUpdateBanner();
+    renderVersionCard();
+    toast(error.message || '启动应用内更新失败，请重试或改用手动下载。', true);
+  } finally {
+    if (triggerBtn && !desktopUpdaterBusy()) triggerBtn.disabled = false;
+  }
+}
+
+window.__labNoteOpenUpdateCheck = () => {
+  if (!boot || boot.mobile_client) return;
+  view = 'backup';
+  draw();
+  runUpdateCheck(true);
+  setTimeout(() => $('#version-card')?.scrollIntoView({ behavior: 'smooth', block: 'center' }), 80);
+};
+
 function renderUpdateBanner() {
   const banner = $('#update-banner');
-  const available = automaticUpdatesEnabled() && hasApplicableUpdate();
+  const installing = desktopUpdaterBusy();
+  const available = installing || (automaticUpdatesEnabled() && (hasApplicableUpdate() || desktopUpdaterState?.phase === 'available'));
   const indicator=$('#update-indicator');
   indicator.hidden=!available;
+  const targetVer = desktopUpdateTargetVersion();
   if (available) {
-    indicator.title='有新版本 · v'+updateInfo.latest_version;
+    indicator.title = installing ? '正在更新桌面版…' : ('有新版本 · v' + targetVer);
     indicator.setAttribute('aria-label', indicator.title);
     indicator.onclick=()=>{dismissedUpdate='';promptedUpdate='';try{localStorage.removeItem(dismissedUpdateKey);}catch{}renderUpdateBanner();banner.scrollIntoView({block:'nearest'});};
   }
-  banner.hidden = !available || updateNoticeKey() === dismissedUpdate;
+  banner.hidden = !available || (!installing && updateNoticeKey() === dismissedUpdate);
   if (!available && $('#update-prompt').open && !savingUpdatePreference) $('#update-prompt').close();
   if (banner.hidden) return;
-  const href = officialReleaseLink(updateInfo.download_url || updateInfo.release_url);
-  banner.innerHTML = `<div class="update-banner-main"><strong>发现新版本 v${esc(updateInfo.latest_version)}</strong>
-    <span>（当前 v${esc(updateInfo.current_version)}）${updateInfo.notes ? ' · ' + esc(updateInfo.notes) : ''}</span></div>
-    <div class="actions"><a class="button primary" href="${esc(href)}" target="_blank" rel="noopener">查看更新并下载</a>
+  if (installing) {
+    const pct = Number.isFinite(desktopUpdaterState?.progress_pct) ? desktopUpdaterState.progress_pct : null;
+    const progressText = desktopUpdaterState?.phase === 'installing'
+      ? '验签通过，正在安全关闭本机服务并安装更新，完成后自动重启…'
+      : `正在下载并验签 v${esc(targetVer || '新版')}${pct !== null ? `（${pct}%）` : '…'}`;
+    banner.innerHTML = `<div class="update-banner-main"><strong>桌面版应用内更新进行中</strong><span> · ${progressText}</span></div>`;
+    return;
+  }
+  const href = officialReleaseLink(updateInfo?.download_url || updateInfo?.release_url);
+  const canInApp = desktopUpdaterSupported();
+  banner.innerHTML = `<div class="update-banner-main"><strong>发现新版本 v${esc(targetVer)}</strong>
+    <span>（当前 v${esc(boot.app_version || updateInfo?.current_version)}）${updateInfo?.notes ? ' · ' + esc(updateInfo.notes) : ''}</span></div>
+    <div class="actions">${canInApp ? `<button type="button" class="button primary" id="banner-install-update">立即更新并重启</button><a class="button secondary" href="${esc(href)}" target="_blank" rel="noopener">手动下载</a>` : `<a class="button primary" href="${esc(href)}" target="_blank" rel="noopener">查看更新并下载</a>`}
     <button type="button" class="text-button" id="dismiss-update-banner">此次收起</button></div>`;
+  if (canInApp) $('#banner-install-update').onclick = e => startDesktopInAppUpdate(e.currentTarget);
   $('#dismiss-update-banner').onclick = () => {
     dismissedUpdate = updateNoticeKey();
     try { localStorage.setItem(dismissedUpdateKey, dismissedUpdate); } catch {}
@@ -1471,18 +1565,19 @@ function renderUpdateBanner() {
 
 function maybeShowUpdatePrompt() {
   const dialog=$('#update-prompt'), key=updateNoticeKey();
-  if (!dialog || dialog.open || savingUpdatePreference || !automaticUpdatesEnabled() || !hasApplicableUpdate()
+  if (!dialog || dialog.open || savingUpdatePreference || desktopUpdaterBusy() || !automaticUpdatesEnabled() || !hasApplicableUpdate()
       || key===dismissedUpdate || key===promptedUpdate || dirty || busy || automationSaving || modalOpen() || inlineRelocationActive
       || document.activeElement?.matches('input,textarea,select,[contenteditable="true"]')) return;
   promptedUpdate=key; activeUpdatePrompt=key;
   const href=officialReleaseLink(updateInfo.download_url || updateInfo.release_url);
+  const canInApp = desktopUpdaterSupported();
   dialog.innerHTML=`<span class="eyebrow">AVAILABLE UPDATE</span><h2 id="update-prompt-title">发现新版本，是否更新？</h2>
     <p id="update-prompt-description">当前 v${esc(boot.app_version)} → 可用 v${esc(updateInfo.latest_version)}</p>
     <p class="muted">${esc(updateInfo.notes || '可查看发布说明并下载新版安装包。')}</p>
-    <div class="actions"><a id="update-prompt-download" class="button primary" href="${esc(href)}" target="_blank" rel="noopener">查看更新并下载</a>
+    <div class="actions">${canInApp ? `<button id="update-prompt-install" class="button primary" type="button">立即更新并重启</button><a id="update-prompt-download" class="button secondary" href="${esc(href)}" target="_blank" rel="noopener">手动下载</a>` : `<a id="update-prompt-download" class="button primary" href="${esc(href)}" target="_blank" rel="noopener">查看更新并下载</a>`}
     <button id="update-prompt-later" class="button secondary" type="button">稍后提醒</button>
     <button id="update-prompt-never" class="text-button" type="button">以后不再提醒</button></div>
-    <p class="muted update-prompt-note">选择“以后不再提醒”会关闭自动检测与提醒，可在「数据与备份」重新开启；手动检查始终可用。</p>
+    <p class="muted update-prompt-note">${canInApp ? '应用内更新会自动验证 Ed25519 签名、关闭本机服务并保留全部实验记录。' : '选择“以后不再提醒”会关闭自动检测与提醒，可在「数据与备份」重新开启；手动检查始终可用。'}</p>
     <p id="update-prompt-error" role="alert"></p>`;
   const later=()=>{
     if (savingUpdatePreference) return;
@@ -1490,6 +1585,7 @@ function maybeShowUpdatePrompt() {
     try{localStorage.setItem(dismissedUpdateKey,dismissedUpdate);}catch{}
     dialog.close(); renderUpdateBanner();
   };
+  if (canInApp) $('#update-prompt-install').onclick = e => startDesktopInAppUpdate(e.currentTarget);
   $('#update-prompt-later').onclick=later;
   $('#update-prompt-download').onclick=later;
   dialog.oncancel=event=>{event.preventDefault();later();};
@@ -1525,6 +1621,12 @@ async function runUpdateCheck(force = false) {
       dismissedUpdate = '';
       try { localStorage.removeItem(dismissedUpdateKey); } catch {}
     }
+    if (desktopUpdaterSupported() && !desktopUpdaterBusy() && (force || info.has_update)) {
+      try {
+        const snap = await api('/api/desktop-updater/check', {});
+        if (request === updateRequest) desktopUpdaterState = snap;
+      } catch { /* Keep GitHub Release check result as fallback. */ }
+    }
   } catch {
     if (request !== updateRequest) return;
     if (force || !shouldPreserveKnownUpdate({status:'offline'})) updateInfo = {status:'offline'};
@@ -1541,18 +1643,46 @@ function renderVersionCard() {
   const card = $('#version-card');
   if (!card || view !== 'backup') return;
   const current = boot.app_version || updateInfo?.current_version;
-  const latest = updateInfo?.latest_version;
+  const latest = desktopUpdateTargetVersion();
+  const canInApp = desktopUpdaterSupported();
+  const phase = desktopUpdaterState?.phase || 'idle';
+  const busyUpdate = desktopUpdaterBusy();
+  const hasUpdate = hasApplicableUpdate() || phase === 'available';
   let status = automaticUpdatesEnabled() ? '自动检测已开启，按当前版本通道检查更新。' : '自动检测与提示已关闭，仍可手动检查更新。';
-  if (updateInfo?.status === 'offline') status = '暂时无法检查更新，可稍后重试。';
-  else if (hasApplicableUpdate()) status = `发现新版本 v${latest}。${updateInfo.notes || ''}`;
-  else if (latest) status = `已检查，当前没有可用更新。最新公开版本为 v${latest}。`;
+  if (phase === 'downloading') {
+    const got = formatBytes(desktopUpdaterState.downloaded_bytes || 0);
+    const total = desktopUpdaterState.total_bytes ? ' / ' + formatBytes(desktopUpdaterState.total_bytes) : '';
+    const pct = Number.isFinite(desktopUpdaterState.progress_pct) ? `（${desktopUpdaterState.progress_pct}%）` : '';
+    status = `正在下载并验证 v${latest || '新版'} 签名更新包：${got}${total}${pct}…`;
+  } else if (phase === 'installing') {
+    status = `签名校验通过，正在安全关闭本机服务并安装 v${latest || '新版'}，完成后将自动重启（实验记录完整保留）…`;
+  } else if (phase === 'error' && desktopUpdaterState?.error) {
+    status = `应用内更新未完成：${desktopUpdaterState.error}`;
+  } else if (updateInfo?.status === 'offline' && phase !== 'available') {
+    status = '暂时无法检查更新，可稍后重试。';
+  } else if (hasUpdate) {
+    status = `发现新版本 v${latest}。${desktopUpdaterState?.notes || updateInfo?.notes || ''}`;
+  } else if (latest || phase === 'up_to_date') {
+    status = `已检查，当前已是最新版本${latest ? '（v' + latest + '）' : ''}。`;
+  }
   const href = officialReleaseLink(updateInfo?.download_url || updateInfo?.release_url || boot.download_url);
-  card.innerHTML = `<h3>程序版本与更新${current ? ' · v' + esc(current) : ''}</h3>
-    <p class="muted" role="status">${esc(status)}</p><div class="actions">
-    <button id="check-updates-btn" type="button" class="button secondary" ${checkingUpdate ? 'disabled' : ''}>${checkingUpdate ? '正在检查…' : '检查 GitHub 更新'}</button>
-    <a class="button ${hasApplicableUpdate() ? 'primary' : 'secondary'}" href="${esc(href)}" target="_blank" rel="noopener">${hasApplicableUpdate() ? '下载 v' + esc(latest) : '打开版本下载页'}</a>
+  const progressBar = busyUpdate
+    ? `<div class="updater-progress" role="progressbar" aria-valuemin="0" aria-valuemax="100" aria-valuenow="${Number.isFinite(desktopUpdaterState?.progress_pct) ? desktopUpdaterState.progress_pct : 0}"><div class="updater-progress-bar" style="width:${Number.isFinite(desktopUpdaterState?.progress_pct) ? desktopUpdaterState.progress_pct : 15}%"></div></div>`
+    : '';
+  const primaryInApp = canInApp && (hasUpdate || phase === 'error' || busyUpdate)
+    ? `<button id="install-desktop-update-btn" type="button" class="button primary" ${busyUpdate ? 'disabled' : ''}>${busyUpdate ? (phase === 'installing' ? '正在安装并重启…' : '正在下载更新…') : (phase === 'error' ? '重试应用内更新' : '立即更新并重启' + (latest ? '（v' + esc(latest) + '）' : ''))}</button>`
+    : '';
+  const manualCls = primaryInApp ? 'secondary' : (hasUpdate ? 'primary' : 'secondary');
+  const manualLabel = hasUpdate ? (primaryInApp ? '手动下载安装包' : '下载 v' + esc(latest)) : '打开版本下载页';
+  card.innerHTML = `<h3>程序版本与更新${current ? ' · v' + esc(current) : ''}${canInApp ? ' <span class="state-badge is-saved">支持应用内更新</span>' : ''}</h3>
+    <p class="muted" role="status">${esc(status)}</p>${progressBar}<div class="actions">
+    ${primaryInApp}
+    <button id="check-updates-btn" type="button" class="button secondary" ${checkingUpdate || busyUpdate ? 'disabled' : ''}>${checkingUpdate ? '正在检查…' : '检查 GitHub 更新'}</button>
+    <a class="button ${manualCls}" href="${esc(href)}" target="_blank" rel="noopener">${manualLabel}</a>
     ${updateInfo?.release_url && updateInfo.release_url !== href ? `<a class="text-button" href="${esc(officialReleaseLink(updateInfo.release_url))}" target="_blank" rel="noopener">GitHub 更新日志</a>` : ''}</div>`;
   $('#check-updates-btn').onclick = () => runUpdateCheck(true);
+  const installBtn = $('#install-desktop-update-btn');
+  if (installBtn) installBtn.onclick = () => startDesktopInAppUpdate(installBtn);
 }
 
 function renderStorageUsage() {

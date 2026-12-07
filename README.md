@@ -16,11 +16,11 @@
 | --- | --- | --- |
 | macOS 便携正式版 1.8.3 | [macOS ZIP](docs/downloads/lab-note-v1.8.3.zip) | 安装 Python 3.9+，解压后双击「启动实验日记.command」 |
 | Windows 便携预览版 1.8.3-preview.1 | [Windows 10 / 11 x64 ZIP](https://github.com/LumyQAQ/Lab-Note/releases/download/v1.8.3-preview.1/Lab-Note-1.8.3-preview.1-Windows-x64.zip) | 全部解压后双击 `Start-Lab-Note.cmd`，已附 Python |
-| 桌面安装版 1.9.0-beta.1 | [macOS Apple silicon DMG](https://github.com/LumyQAQ/Lab-Note/releases/download/v1.9.0-beta.1/Lab-Note-v1.9.0-beta.1-macOS-arm64.dmg) · [Windows x64 安装器](https://github.com/LumyQAQ/Lab-Note/releases/download/v1.9.0-beta.1/Lab-Note-v1.9.0-beta.1-Windows-x64-Setup.exe) | 安装后打开 Lab Note，已附 Python |
+| 桌面安装版 1.9.0-beta.2 | [macOS Apple silicon DMG](https://github.com/LumyQAQ/Lab-Note/releases/download/v1.9.0-beta.2/Lab-Note-v1.9.0-beta.2-macOS-arm64.dmg) · [Windows x64 安装器](https://github.com/LumyQAQ/Lab-Note/releases/download/v1.9.0-beta.2/Lab-Note-v1.9.0-beta.2-Windows-x64-Setup.exe) | 安装后打开 Lab Note，已附 Python，支持应用内一键更新 |
 
 ## 桌面安装版 Beta
 
-桌面安装版附带三份 Word 模板与 WorkBuddy MCP / CLI 接入文件。[v1.9.0-beta.1 发行说明](https://github.com/LumyQAQ/Lab-Note/releases/tag/v1.9.0-beta.1)
+桌面安装版附带三份 Word 模板、WorkBuddy MCP / CLI 接入文件与应用内 Ed25519 验签更新。[v1.9.0-beta.2 发行说明](https://github.com/LumyQAQ/Lab-Note/releases/tag/v1.9.0-beta.2)
 
 桌面版支持单一实例和系统托盘。托盘菜单可打开工作台、打开当前备份目录、复制 WorkBuddy MCP 配置或退出。应用通过本机 API 操作记录，退出会关闭由它启动的 Python 后端。
 
@@ -29,6 +29,10 @@
 此 Beta 未提供开发者证书签名和 Apple 公证。macOS 首次打开被拦截时，可到系统设置的隐私与安全性页面选择仍要打开；Windows SmartScreen 可选择更多信息后仍要运行。
 
 ## 近期更新
+
+### 桌面版 1.9.0-beta.2
+
+新增桌面端应用内 Ed25519 验签一键更新（基于 `tauri-plugin-updater`），支持在工作台「数据与备份 → 程序版本与更新」、更新弹窗及系统托盘菜单直接检测、下载验签、关闭内置后端并替换重启。[1.9.0-beta.2 发行说明](https://github.com/LumyQAQ/Lab-Note/releases/tag/v1.9.0-beta.2)
 
 ### 桌面版 1.9.0-beta.1
 

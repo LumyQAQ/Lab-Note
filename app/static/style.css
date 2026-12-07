@@ -137,6 +137,8 @@
 .update-banner[hidden] { display:none; }
 .update-banner-main { min-width:0; flex:1 1 260px; line-height:1.5; overflow-wrap:anywhere; }
 .update-banner-main strong { color:var(--green); }
+.updater-progress { width:100%; height:8px; margin:8px 0 12px; border-radius:999px; background:var(--line); overflow:hidden; }
+.updater-progress-bar { height:100%; border-radius:999px; background:var(--green); transition:width .2s ease; }
 
 .device-link, .m-sheet-item { text-decoration: none; }
 [data-host-only][hidden] { display: none !important; }

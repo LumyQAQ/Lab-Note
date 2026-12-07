@@ -9,6 +9,8 @@ use tauri_plugin_clipboard_manager::ClipboardExt;
 use tauri_plugin_dialog::DialogExt;
 use tauri_plugin_opener::OpenerExt;
 
+mod updater;
+
 type Result<T> = std::result::Result<T, String>;
 
 const SIDECAR_LOG_NAME: &str = "desktop-sidecar.log";
@@ -16,7 +18,7 @@ const MAX_STDERR_TAIL_BYTES: usize = 16 * 1024;
 const MAX_SIDECAR_LOG_BYTES: usize = 256 * 1024;
 const TRAY_HINT_MARKER: &str = ".desktop-tray-notified";
 
-fn lock_or_recover<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
+pub(crate) fn lock_or_recover<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
     mutex.lock().unwrap_or_else(|e| e.into_inner())
 }
 
@@ -148,7 +150,7 @@ fn cleanup_owned_metadata(data_dir: &Path, pid: u32, reaped: bool) {
     }
 }
 
-struct State {
+pub(crate) struct State {
     child: Mutex<Option<OwnedChild>>,
     stopped: AtomicBool,
     page_loaded: AtomicBool,
@@ -160,7 +162,7 @@ struct State {
     second_instances: AtomicUsize,
 }
 impl State {
-    fn shutdown(&self) {
+    pub(crate) fn shutdown(&self) {
         self.stopped.store(true, Ordering::SeqCst);
         if let Some(mut child) = lock_or_recover(&self.child).take() {
             let pid = child.child.id();
@@ -264,6 +266,11 @@ fn runtime(dir: &Path, pid: u32) -> Result<Runtime> {
     if info.pid != pid || !same_dir(&info.data_dir, dir) || info.token.is_empty() { return Err("运行状态校验失败".into()); }
     Ok(info)
 }
+pub(crate) fn active_backend_token(app: &tauri::AppHandle) -> Option<String> {
+    let state = app.state::<State>();
+    let pid = lock_or_recover(&state.child).as_ref().map(|p| p.child.id())?;
+    runtime(&state.data_dir, pid).ok().map(|info| info.token)
+}
 fn api(app: &tauri::AppHandle, endpoint: &str) -> Result<Value> {
     let state = app.state::<State>();
     let pid = lock_or_recover(&state.child).as_ref().map(|p| p.child.id()).ok_or("工作台服务尚未就绪")?;
@@ -296,6 +303,12 @@ fn start_backend(app: &tauri::AppHandle, resources: &Path) -> Result<url::Url> {
         .stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped());
     // Retain adjacent app imports while ignoring user Python packages/environment.
     command.env_remove("PYTHONHOME").env_remove("PYTHONPATH").env("PYTHONNOUSERSITE", "1");
+    if let Some(bridge) = app.try_state::<updater::UpdaterBridge>() {
+        let updater_port = bridge.port();
+        if updater_port > 0 {
+            command.env("LAB_NOTE_UPDATER_PORT", updater_port.to_string());
+        }
+    }
     #[cfg(windows)]
     { use std::os::windows::process::CommandExt; command.creation_flags(0x0800_0000); }
     let (sender, receiver) = mpsc::channel();
@@ -358,6 +371,12 @@ fn tray_action(app: &tauri::AppHandle, id: &str) -> Result<()> {
             let config = api(app, "/api/mcp-config")?;
             app.clipboard().write_text(config["json"].as_str().ok_or("服务未返回 MCP 配置")?).map_err(|e| e.to_string())?;
         }
+        "check_update" => {
+            focus(app);
+            if let Some(window) = app.get_webview_window("main") {
+                let _ = window.eval("window.__labNoteOpenUpdateCheck?.()");
+            }
+        }
         "quit" => app.exit(0),
         _ => {}
     }
@@ -368,6 +387,8 @@ fn main() {
     let app = tauri::Builder::default()
         .plugin(tauri_plugin_single_instance::init(|app, _, _| { focus(app); if let Some(state) = app.try_state::<State>() { state.second_instances.fetch_add(1, Ordering::SeqCst); } }))
         .plugin(tauri_plugin_clipboard_manager::init()).plugin(tauri_plugin_dialog::init()).plugin(tauri_plugin_opener::init())
+        .plugin(tauri_plugin_updater::Builder::new().build())
+        .manage(updater::UpdaterBridge::new(env!("CARGO_PKG_VERSION")))
         .manage(State { child: Mutex::new(None), stopped: AtomicBool::new(false), page_loaded: AtomicBool::new(false), tray_hint_shown: AtomicBool::new(false), allowed_origin: Mutex::new(None), data_dir, smoke, smoke_result: Mutex::new(json!({"ok": false})), second_instances: AtomicUsize::new(0) })
         .on_window_event(|window, event| {
             if let tauri::WindowEvent::CloseRequested { api, .. } = event {
@@ -410,12 +431,14 @@ fn main() {
             let open = MenuItem::with_id(app, "open", "打开工作台", true, None::<&str>)?;
             let directory = MenuItem::with_id(app, "open_dir", "打开数据与备份目录", true, None::<&str>)?;
             let copy = MenuItem::with_id(app, "copy_mcp", "复制 WorkBuddy MCP 配置", true, None::<&str>)?;
+            let check_update = MenuItem::with_id(app, "check_update", "检查并更新桌面版", true, None::<&str>)?;
             let quit = MenuItem::with_id(app, "quit", "退出 Lab Note", true, None::<&str>)?;
-            let menu = Menu::with_items(app, &[&open, &directory, &copy, &quit])?;
+            let menu = Menu::with_items(app, &[&open, &directory, &copy, &check_update, &quit])?;
             let icon = app.default_window_icon().ok_or("安装包缺少托盘图标")?.clone();
             TrayIconBuilder::with_id("lab-note").icon(icon).menu(&menu).tooltip("Lab Note · 实验笔记")
                 .on_menu_event(|app, event| { if let Err(e) = tray_action(app, event.id().as_ref()) { error(app, &e); } }).build(app)?;
             lock_or_recover(&app.state::<State>().smoke_result)["tray_created"] = json!(true);
+            let _updater_port = updater::start_control_server(app.handle().clone()).map_err(|e| std::io::Error::other(e))?;
             let resources = app.path().resource_dir()?;
             let handle = app.handle().clone();
             thread::spawn(move || {
@@ -426,7 +449,12 @@ fn main() {
                     if handle.state::<State>().smoke {
                         let backup = api(&handle, "/api/backup-dir")?;
                         let config = api(&handle, "/api/mcp-config")?;
+                        let updater_status = api(&handle, "/api/desktop-updater/status")?;
                         if !config["config"]["mcpServers"].is_object() || !backup["backup_dir"].is_string() { return Err("桌面菜单接口自检失败".into()); }
+                        if updater_status["supported"] != json!(true) || updater_status["phase"] != json!("idle") {
+                            return Err("桌面应用内更新桥接自检失败".into());
+                        }
+                        lock_or_recover(&handle.state::<State>().smoke_result)["updater_bridge"] = json!(true);
                         let state = handle.state::<State>();
                         let until = Instant::now() + Duration::from_secs(10);
                         while !state.page_loaded.load(Ordering::SeqCst) && Instant::now() < until && !state.stopped.load(Ordering::SeqCst) {

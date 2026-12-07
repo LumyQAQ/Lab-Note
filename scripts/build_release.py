@@ -14,6 +14,7 @@ VERSION
 更新培养工作台.command
 docs/downloads/allowed_signers
 app/update_check.py
+app/desktop_updater.py
 app/mac_update.py
 app/agent_api.py
 app/backup_import.py

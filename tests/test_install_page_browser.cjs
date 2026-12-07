@@ -65,7 +65,7 @@ test('installation links follow their release channel; guides and commands survi
   live=false;
   await page.reload();
   await page.waitForFunction(() => document.querySelector('#hero-download').href.endsWith('-Windows-x64-Setup.exe'));
-  assert.match(await cta.getAttribute('href'),/v1\.9\.0-beta\.1/);
+  assert.match(await cta.getAttribute('href'),/v1\.9\.0-beta\.2/);
   const n=apiRequests;
   await page.goto(site+'verification.html');
   assert.equal(apiRequests,n);
