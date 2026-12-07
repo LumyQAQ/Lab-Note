@@ -98,7 +98,8 @@ test('installation links follow their release channel; guides and commands survi
 
   const mac=await createContext(true);
   await mac.addInitScript(()=>{
-    Object.defineProperty(navigator,'platform',{configurable:true,value:'MacIntel'});
+    Object.defineProperty(navigator,'userAgent',{value:'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/130.0.0.0 Safari/537.36',configurable:true});
+    Object.defineProperty(navigator,'platform',{value:'MacIntel',configurable:true});
     Object.defineProperty(navigator,'userAgentData',{configurable:true,value:{platform:'macOS',mobile:false}});
   });
   const macPage=await mac.newPage();

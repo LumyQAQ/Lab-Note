@@ -68,6 +68,7 @@ test('flow analysis and sorting branches',{skip:process.env.LAB_NOTE_BROWSER_TES
     }
 
     await page.goto(server.base);
+    await page.locator('#home-create').waitFor();
     await page.locator('[data-view="labs"]').click();
     await page.locator('[data-lab-tab="flow"]').click();
     await page.locator('#lab-new').click();
@@ -141,6 +142,7 @@ test('separate and pooled sorting sources',{skip:process.env.LAB_NOTE_BROWSER_TE
     const transfer = page.locator('#transfer-dialog');
     const editor = page.locator('#lab-record-dialog');
     await page.goto(server.base);
+    await page.locator('#home-create').waitFor();
     await page.locator('[data-view="today"]').click();
     await page.locator(`[data-container="${first}"]`).click();
     await page.locator('#transfer-container').click();
@@ -198,6 +200,7 @@ test('separate and pooled sorting sources',{skip:process.env.LAB_NOTE_BROWSER_TE
 
     await command('wells', {id: first, wells: ['培养瓶'], patch: {batch: 'Later lot'}});
     await page.reload();
+    await page.locator('#home-create').waitFor();
     await page.locator('[data-view="labs"]').click();
     await page.locator('[data-lab-tab="flow"]').click();
     await page.locator(`#lab-record-list [data-lab-record="${record.id}"]`).click();
@@ -268,6 +271,7 @@ test('register and navigate sorting destinations',{skip:process.env.LAB_NOTE_BRO
     page.on('pageerror', error => errors.push(error.message));
 
     await page.goto(server.base);
+    await page.locator('#home-create').waitFor();
     await page.locator('[data-view="labs"]').click();
     await page.locator('[data-lab-tab="flow"]').click();
     await page.locator(`#lab-record-list [data-lab-record="${id}"]`).click();
