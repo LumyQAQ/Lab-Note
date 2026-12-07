@@ -326,7 +326,7 @@ class AgentApiAndMcpTests(unittest.TestCase):
             with zipfile.ZipFile(archive) as z:
                 self.assertCountEqual(z.namelist(), ['SKILL.md', 'scripts/lab_note_cli.py',
                                                     'references/clients.md', 'references/mcp-config.example.json'])
-                self.assertEqual(z.read('SKILL.md'), (public / meta['skill_md_file']).read_bytes())
+                self.assertEqual(z.read('SKILL.md'), (public / meta['skill_md_file']).read_bytes().replace(b'\r\n', b'\n'))
                 z.extractall(installed)
             # Use the interpreter supplied by the workbench, with the script path from the ZIP.
             _, info = self.req('GET', '/api/mcp-config')

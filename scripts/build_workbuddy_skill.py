@@ -52,7 +52,8 @@ def build_skill_package(output_dir=None, *, root=ROOT, edition='workbuddy'):
                 info = zipfile.ZipInfo(arcname, (2026, 1, 1, 0, 0, 0))
                 info.create_system = 3
                 info.external_attr = mode << 16
-                archive.writestr(info, src.read_bytes(), compress_type=zipfile.ZIP_DEFLATED)
+                content = src.read_bytes().replace(b'\r\n', b'\n')
+                archive.writestr(info, content, compress_type=zipfile.ZIP_DEFLATED)
         zip_bytes = pending.read_bytes()
         digest = hashlib.sha256(zip_bytes).hexdigest()
         pending.replace(target)
@@ -60,7 +61,7 @@ def build_skill_package(output_dir=None, *, root=ROOT, edition='workbuddy'):
         pending.unlink(missing_ok=True)
 
     skill_md_path = out_dir / md_name
-    skill_md_path.write_bytes(manifest.read_bytes())
+    skill_md_path.write_bytes(manifest.read_bytes().replace(b'\r\n', b'\n'))
 
     meta = {
         'name': 'lab-note',

@@ -159,7 +159,11 @@ class CrossPlatformTests(unittest.TestCase):
                 self.run_launcher(cmd_a, cwd=copy_a, timeout=25)
                 meta_a = json.loads((data / 'server.json').read_text(encoding='ascii'))
                 # Simulate user deleting the old portable folder while its background server stays alive.
-                shutil.rmtree(copy_a)
+                # Windows locks a running process's cwd directory, so remove its static assets there.
+                if os.name == 'nt':
+                    shutil.rmtree(copy_a / 'app' / 'static')
+                else:
+                    shutil.rmtree(copy_a)
                 out_b = self.run_launcher(cmd_b, cwd=copy_b, timeout=25)
                 self.assertIn('切换为当前目录版本', out_b.stdout)
                 meta_b = json.loads((data / 'server.json').read_text(encoding='ascii'))

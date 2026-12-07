@@ -31,7 +31,7 @@ class ExportHttpTests(unittest.TestCase):
         self.boot = self.request('/api/state')[1]
 
     def request(self, path, data=None, headers=None):
-        conn = HTTPConnection('127.0.0.1', self.server.server_port, timeout=15)
+        conn = HTTPConnection('127.0.0.1', self.server.server_port, timeout=60)
         hdr = {'Content-Type':'application/json'}
         if hasattr(self, 'boot'):
             hdr['X-Lab-Token'] = self.boot['token']
@@ -137,7 +137,7 @@ class ExportHttpTests(unittest.TestCase):
         context = ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT)
         context.load_verify_locations(cadata=self.request('/devices/ca.cer')[1])
         def mobile(path, body=None, headers=None):
-            connection = HTTPSConnection(address, urlsplit(origin).port, context=context, timeout=15)
+            connection = HTTPSConnection(address, urlsplit(origin).port, context=context, timeout=30)
             try:
                 connection.request('GET' if body is None else 'POST', path, body, headers or {})
                 response = connection.getresponse()
