@@ -90,7 +90,7 @@ $rows = @(foreach ($ip in $addresses) {
 })
 ConvertTo-Json -Compress -InputObject $rows
 """
-    output = _network_command([str(shell), '-NoLogo', '-NoProfile', '-NonInteractive', '-Command', script], timeout=10)
+    output = _network_command([str(shell), '-NoLogo', '-NoProfile', '-NonInteractive', '-Command', script], timeout=25)
     for row in json.loads(output.lstrip('\ufeff')):
         yield row['name'], row['address'], row['prefix'], row['physical'] is True
 
