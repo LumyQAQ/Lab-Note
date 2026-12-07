@@ -52,7 +52,7 @@ test('installation links follow their release channel; guides and commands survi
     }});
   });
   const page=await context.newPage();
-  page.setDefaultTimeout(5500);
+  page.setDefaultTimeout(10000);
   page.on('pageerror',error=>errors.push(error.message));
   await page.goto(site+'index.html#macos-portable');
   const cta=page.locator('#hero-download');

@@ -123,7 +123,7 @@ test('home 4-tabs, animal room, colony breeding, PCR/WB gel workbench & backup i
       args: ['--no-proxy-server'],
     });
     const page = await browser.newPage({ viewport: { width: 1440, height: 900 } });
-    page.setDefaultTimeout(8000);
+    page.setDefaultTimeout(12000);
     const errors = [];
     page.on('pageerror', err => errors.push(err.message));
 

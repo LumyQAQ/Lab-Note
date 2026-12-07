@@ -116,7 +116,10 @@ jobs:
           browser = next((p for p in candidates if p.is_file()), None)
           assert browser, 'No Chromium browser available for required E2E tests'
           env['LAB_NOTE_BROWSER_EXECUTABLE'] = str(browser)
-          subprocess.run([sys.executable, '-B', 'desktop-tauri/scripts/run_preflight.py', '--log', 'node-browser-tests.log', '--', 'node', '--test', *map(str, sorted(pathlib.Path('tests').glob('*.cjs')))], env=env, check=True)
+          extra = ['--test-reporter=spec']
+          if os.name == 'nt':
+              extra.append('--test-concurrency=2')
+          subprocess.run([sys.executable, '-B', 'desktop-tauri/scripts/run_preflight.py', '--log', 'node-browser-tests.log', '--', 'node', '--test', *extra, *map(str, sorted(pathlib.Path('tests').glob('*.cjs')))], env=env, check=True)
           PYTEST
 
       - name: Generate native app icons

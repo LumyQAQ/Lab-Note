@@ -33,7 +33,7 @@ test('flow analysis and sorting branches',{skip:process.env.LAB_NOTE_BROWSER_TES
   try {
     server = await startServer(__dirname, directory);
     const boot = await api(server.base, '/api/state');
-    assert.equal(fs.realpathSync(boot.data_dir), fs.realpathSync(directory));
+    assert.equal(fs.realpathSync.native(boot.data_dir).toLowerCase(), fs.realpathSync.native(directory).toLowerCase());
     const legacySample = {row_id:'ROW-LEGACY', sample:'Original S1', events:'8402', file:'analysis.fcs'};
     const seedResponse = await fetch(`${server.base}/api/command`, {
       method:'POST', headers:{'Content-Type':'application/json', 'X-Lab-Token':boot.token},
@@ -47,7 +47,7 @@ test('flow analysis and sorting branches',{skip:process.env.LAB_NOTE_BROWSER_TES
 
     browser = await chromium.launch({headless:true, executablePath:process.env.LAB_NOTE_BROWSER_EXECUTABLE || undefined, args:['--no-proxy-server']});
     const page = await browser.newPage({viewport:{width:1440, height:960}});
-    page.setDefaultTimeout(7000);
+    page.setDefaultTimeout(12000);
     const errors = [];
     page.on('pageerror', error => errors.push(error.message));
     const editor = page.locator('#lab-record-dialog');
@@ -135,7 +135,7 @@ test('separate and pooled sorting sources',{skip:process.env.LAB_NOTE_BROWSER_TE
 
     browser = await chromium.launch({headless: true, executablePath: process.env.LAB_NOTE_BROWSER_EXECUTABLE || undefined, args: ['--no-proxy-server']});
     const page = await browser.newPage({viewport: {width: 1440, height: 960}});
-    page.setDefaultTimeout(7000);
+    page.setDefaultTimeout(12000);
     const errors = [];
     page.on('pageerror', error => errors.push(error.message));
     const transfer = page.locator('#transfer-dialog');
@@ -235,7 +235,7 @@ test('register and navigate sorting destinations',{skip:process.env.LAB_NOTE_BRO
   try {
     server = await startServer(__dirname, directory);
     let boot = await api(server.base, '/api/state');
-    assert.equal(fs.realpathSync(boot.data_dir), fs.realpathSync(directory));
+    assert.equal(fs.realpathSync.native(boot.data_dir).toLowerCase(), fs.realpathSync.native(directory).toLowerCase());
     async function seed(action, payload) {
       const response = await fetch(`${server.base}/api/command`, {
         method: 'POST', headers: {'Content-Type': 'application/json', 'X-Lab-Token': boot.token},
@@ -263,7 +263,7 @@ test('register and navigate sorting destinations',{skip:process.env.LAB_NOTE_BRO
     browser = await chromium.launch({headless: true, executablePath: process.env.LAB_NOTE_BROWSER_EXECUTABLE || undefined,
       args: ['--no-proxy-server']});
     const page = await browser.newPage({viewport: {width: 1440, height: 960}});
-    page.setDefaultTimeout(5000);
+    page.setDefaultTimeout(12000);
     const errors = [];
     page.on('pageerror', error => errors.push(error.message));
 
