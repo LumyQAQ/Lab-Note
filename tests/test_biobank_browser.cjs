@@ -49,6 +49,7 @@ test('sample categories, draft, copy, subject linkage and mobile inventory contr
     page.on('pageerror', e => errors.push(e.message));
     page.on('dialog', d => d.accept());
     await page.goto(url);
+    await page.locator('#home-create').waitFor();
     await page.click('[data-view="cryo"]');
     const slot = key => page.locator(`[data-cryo-slot="${key}"]`);
     async function save(button) {

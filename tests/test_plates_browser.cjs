@@ -23,6 +23,7 @@ test('normal plate UI creates Transwell and organoid drafts from actual saved la
     const page=await browser.newPage({viewport:{width:1400,height:1000}});page.setDefaultTimeout(10000);
     const errors=[];page.on('pageerror',error=>errors.push(error.message));
     await page.goto(url);
+    await page.locator('#home-create').waitFor();
     for(const [type,kind,name] of [['Transwell 6孔板','transwell','Synthetic TW'],['低吸附U底96孔板','organoid','Synthetic ORG']]) {
       await page.locator('[data-view="today"]').click();
       await page.locator('#add-container').click();

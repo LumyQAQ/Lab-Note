@@ -54,6 +54,7 @@ test('related positions exclude every selection, retain all siblings and navigat
     const errors = [];
     page.on('pageerror', e=>errors.push(e.message));
     await page.goto(url);
+    await page.locator('#home-create').waitFor();
     await page.click('[data-view="cryo"]');
     await page.locator(`[data-select-box="${box.id}"]`).click();
     const slot = key=>page.locator(`[data-cryo-slot="${key}"]`);

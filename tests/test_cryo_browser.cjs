@@ -83,6 +83,7 @@ test(
       page.on('pageerror', (e) => errors.push(e.message));
       page.setDefaultTimeout(10000);
       await page.goto(url);
+      await page.locator('#home-create').waitFor();
       await page.click('[data-view="cryo"]');
       const slot = (name) => page.locator('[data-cryo-slot="' + name + '"]');
       async function save(button) {
