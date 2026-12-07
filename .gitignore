@@ -327,3 +327,6 @@
 !/scripts/benchmark_performance.py
 !/docs/downloads/lab-note-v1.8.3.zip
 !/docs/downloads/lab-note-v1.8.3.zip.sig
+!/app/desktop_updater.py
+!/desktop-tauri/src-tauri/src/updater.rs
+!/tests/test_desktop_updater.py

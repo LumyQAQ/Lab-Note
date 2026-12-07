@@ -6,7 +6,7 @@ on:
       tag:
         description: Reviewed desktop Beta tag
         required: true
-        default: v1.9.0-beta.1
+        default: v1.9.0-beta.2
       publish_release:
         description: Publish only after both installed desktop builds pass
         type: boolean
@@ -36,7 +36,7 @@ jobs:
         include:
           - os: macos-latest
             platform: macos-arm64
-            bundle: dmg
+            bundle: app,dmg
           - os: windows-latest
             platform: windows-x64
             bundle: nsis
@@ -134,6 +134,9 @@ jobs:
       - name: Build locked Tauri installer
         working-directory: desktop-tauri
         shell: bash
+        env:
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ''
         run: python -B scripts/run_preflight.py --log desktop-build.log -- npm exec tauri -- build --bundles ${{ matrix.bundle }} -- --locked
 
       - name: Install macOS DMG and validate installed application
@@ -185,14 +188,50 @@ jobs:
           python - <<'PY'
           import hashlib, json, os, pathlib, shutil
           target = os.environ['PLATFORM']
+          tag = os.environ['TAG']
+          bundle_root = pathlib.Path('desktop-tauri/src-tauri/target/release/bundle')
           kind, pattern, suffix = ('dmg', '*.dmg', 'macOS-arm64.dmg') if target == 'macos-arm64' else ('nsis', '*.exe', 'Windows-x64-Setup.exe')
-          source, = pathlib.Path('desktop-tauri/src-tauri/target/release/bundle', kind).glob(pattern)
+          source, = (bundle_root / kind).glob(pattern)
           out = pathlib.Path('dist-beta'); out.mkdir()
-          asset = out / f"Lab-Note-{os.environ['TAG']}-{suffix}"
+          asset = out / f"Lab-Note-{tag}-{suffix}"
           shutil.copyfile(source, asset)
           digest = hashlib.sha256(asset.read_bytes()).hexdigest()
-          (out/f'SHA256-{target}.txt').write_text(f'{digest}  {asset.name}\n')
-          (out/f'BUILD-{target}.json').write_text(json.dumps({'commit':os.environ['COMMIT'], 'tag':os.environ['TAG'], 'platform':target, 'asset':asset.name, 'sha256':digest, 'validation':json.loads(pathlib.Path('installed-smoke.json').read_text())}, ensure_ascii=False, indent=2), encoding='utf-8')
+          sums = [f'{digest}  {asset.name}\n']
+
+          if target == 'macos-arm64':
+              upd_src, = (bundle_root / 'macos').glob('*.app.tar.gz')
+              sig_src, = (bundle_root / 'macos').glob('*.app.tar.gz.sig')
+              upd_asset = out / f"Lab-Note-{tag}-macOS-arm64.app.tar.gz"
+              shutil.copyfile(upd_src, upd_asset)
+              upd_digest = hashlib.sha256(upd_asset.read_bytes()).hexdigest()
+              sums.append(f'{upd_digest}  {upd_asset.name}\n')
+              upd_platform = 'darwin-aarch64'
+          else:
+              sig_src, = (bundle_root / 'nsis').glob('*.exe.sig')
+              upd_asset = asset
+              upd_digest = digest
+              upd_platform = 'windows-x86_64'
+
+          sig_text = sig_src.read_text(encoding='utf-8').strip()
+          assert sig_text, f'Missing updater signature for {target}'
+          sig_asset = out / f'{upd_asset.name}.sig'
+          sig_asset.write_text(sig_text + '\n', encoding='utf-8')
+          (out/f'SHA256-{target}.txt').write_text(''.join(sums), encoding='utf-8')
+          (out/f'BUILD-{target}.json').write_text(json.dumps({
+              'commit': os.environ['COMMIT'],
+              'tag': tag,
+              'platform': target,
+              'asset': asset.name,
+              'sha256': digest,
+              'updater': {
+                  'platform': upd_platform,
+                  'asset': upd_asset.name,
+                  'sig_asset': sig_asset.name,
+                  'sha256': upd_digest,
+                  'signature': sig_text,
+              },
+              'validation': json.loads(pathlib.Path('installed-smoke.json').read_text()),
+          }, ensure_ascii=False, indent=2), encoding='utf-8')
           PY
 
       - uses: actions/upload-artifact@v4
@@ -278,18 +317,41 @@ jobs:
         run: |
           set -euo pipefail
           python - <<'PY'
-          import hashlib, json, os, pathlib
+          import datetime, hashlib, json, os, pathlib
           root = pathlib.Path('release-assets')
+          tag = os.environ['TAG']
+          repo = os.environ['REPO']
+          base = f'https://github.com/{repo}/releases/download/{tag}'
           sums = []
+          platforms = {}
           for target in ('macos-arm64', 'windows-x64'):
               build = json.loads((root/f'BUILD-{target}.json').read_text())
-              assert build['commit'] == os.environ['COMMIT'] and build['tag'] == os.environ['TAG']
+              assert build['commit'] == os.environ['COMMIT'] and build['tag'] == tag
               assert build['validation']['native']['ok'] and build['validation']['no_zombie'] and build['validation']['single_instance']
+              assert build['validation']['native'].get('updater_bridge') is True, f'Updater bridge smoke missing for {target}'
               assert build['validation']['backup_import'], 'Installed backup import verification missing'
               assert build['validation']['automation_settings'] and build['validation']['automatic_update_optout']
               assert hashlib.sha256((root/build['asset']).read_bytes()).hexdigest() == build['sha256']
               sums.append(f"{build['sha256']}  {build['asset']}\n")
-          (root/f"Lab-Note-{os.environ['TAG']}-Desktop-SHA256SUMS.txt").write_text(''.join(sums))
+              upd = build['updater']
+              assert upd['signature'].strip(), f'Missing updater signature for {target}'
+              assert hashlib.sha256((root/upd['asset']).read_bytes()).hexdigest() == upd['sha256']
+              if upd['asset'] != build['asset']:
+                  sums.append(f"{upd['sha256']}  {upd['asset']}\n")
+              platforms[upd['platform']] = {
+                  'signature': upd['signature'].strip(),
+                  'url': f"{base}/{upd['asset']}",
+              }
+          (root/f"Lab-Note-{tag}-Desktop-SHA256SUMS.txt").write_text(''.join(sums), encoding='utf-8')
+          notes_lines = [line.strip().lstrip('-•* ').replace('**', '') for line in pathlib.Path('docs/desktop-beta-release-notes.md').read_text(encoding='utf-8').splitlines() if line.strip() and not line.strip().startswith('#')]
+          notes = '；'.join(notes_lines[:3])[:280]
+          manifest = {
+              'version': tag.lstrip('v'),
+              'notes': notes,
+              'pub_date': datetime.datetime.now(datetime.timezone.utc).strftime('%Y-%m-%dT%H:%M:%SZ'),
+              'platforms': platforms,
+          }
+          (root/'latest.json').write_text(json.dumps(manifest, ensure_ascii=False, indent=2) + '\n', encoding='utf-8')
           PY
           # Existing releases/assets are never overwritten. The tag must match this build.
           if gh release view "$TAG" >/dev/null 2>&1; then
@@ -306,14 +368,29 @@ jobs:
           fi
           gh release create "$TAG" \
             "release-assets/Lab-Note-${TAG}-macOS-arm64.dmg" \
+            "release-assets/Lab-Note-${TAG}-macOS-arm64.app.tar.gz" \
+            "release-assets/Lab-Note-${TAG}-macOS-arm64.app.tar.gz.sig" \
             "release-assets/Lab-Note-${TAG}-Windows-x64-Setup.exe" \
+            "release-assets/Lab-Note-${TAG}-Windows-x64-Setup.exe.sig" \
             "release-assets/Lab-Note-${TAG}-Desktop-SHA256SUMS.txt" \
+            "release-assets/latest.json" \
             release-assets/BUILD-*.json \
             --target "$COMMIT" --prerelease --latest=false "${EXTRA_FLAGS[@]}" \
             --title "Lab Note ${TAG} · 桌面客户端 Beta" \
             --notes-file docs/desktop-beta-release-notes.md
 
           if [ "$DRAFT" != "true" ]; then
+            if gh release view desktop-beta-latest >/dev/null 2>&1; then
+              gh release upload desktop-beta-latest release-assets/latest.json --clobber
+              gh release edit desktop-beta-latest \
+                --title "Lab Note 桌面 Beta 应用内更新索引" \
+                --notes "当前最新桌面 Beta：${TAG}（自动由发布流水线同步，请勿手动删除）。"
+            else
+              gh release create desktop-beta-latest release-assets/latest.json \
+                --target "$COMMIT" --prerelease --latest=false \
+                --title "Lab Note 桌面 Beta 应用内更新索引" \
+                --notes "当前最新桌面 Beta：${TAG}（自动由发布流水线同步，请勿手动删除）。"
+            fi
             python - <<'PY'
           import hashlib, json, os, pathlib, time, urllib.request
           root = pathlib.Path('release-assets')
@@ -322,11 +399,15 @@ jobs:
           expected = {}
           for target in ('macos-arm64', 'windows-x64'):
               build = json.loads((root / f'BUILD-{target}.json').read_text())
-              expected[build['asset']] = build['sha256']
+              expected[f"{base}/{build['asset']}"] = build['sha256']
+              upd = build['updater']
+              expected[f"{base}/{upd['asset']}"] = upd['sha256']
           sums_name = f'Lab-Note-{tag}-Desktop-SHA256SUMS.txt'
-          expected[sums_name] = hashlib.sha256((root / sums_name).read_bytes()).hexdigest()
-          for name, want in expected.items():
-              url = f'{base}/{name}'
+          expected[f'{base}/{sums_name}'] = hashlib.sha256((root / sums_name).read_bytes()).hexdigest()
+          latest_sha = hashlib.sha256((root / 'latest.json').read_bytes()).hexdigest()
+          expected[f'{base}/latest.json'] = latest_sha
+          expected[f'https://github.com/{repo}/releases/download/desktop-beta-latest/latest.json'] = latest_sha
+          for url, want in expected.items():
               last_err = None
               for attempt in range(4):
                   try:
@@ -337,8 +418,8 @@ jobs:
                           for chunk in iter(lambda: resp.read(1024 * 1024), b''):
                               h.update(chunk); total += len(chunk)
                       got = h.hexdigest()
-                      assert got == want, f'SHA-256 mismatch for {name}: got {got}, want {want}'
-                      print(f'Verified live download: {name} ({total} bytes) sha256={got}')
+                      assert got == want, f'SHA-256 mismatch for {url}: got {got}, want {want}'
+                      print(f'Verified live download: {url} ({total} bytes) sha256={got}')
                       last_err = None
                       break
                   except Exception as exc:

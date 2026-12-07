@@ -363,7 +363,7 @@ def make_server(data_dir=DEFAULT_DATA, port=8875, *, mobile_port=8876):
                     if path in ('/', '/index.html', '/pair'):
                         return self.pair_page()
                     return self.send(401, {'error': '请在此设备的工作台首页重新配对。'})
-                if self.mobile and (path.startswith(('/devices', '/api/backups/', '/api/v1/')) or path in
+                if self.mobile and (path.startswith(('/devices', '/api/backups/', '/api/v1/', '/api/desktop-updater/')) or path in
                                     ('/api/sharing', '/api/health', '/api/version', '/api/update-check', '/api/storage-stats', '/api/backup-status', '/api/backup-dir', '/api/mcp-config')):
                     return self.send(403, {'error': '请在电脑上管理工作台。'})
                 if path == '/api/sharing':
@@ -418,6 +418,13 @@ def make_server(data_dir=DEFAULT_DATA, port=8875, *, mobile_port=8876):
                     from update_check import configured_download_url, configured_repo, read_app_version
                     return self.send(200, {'version': read_app_version(), 'repo': configured_repo(),
                                            'download_url': configured_download_url()})
+                if path == '/api/desktop-updater/status':
+                    import ipaddress
+                    if self.mobile or not ipaddress.ip_address(self.client_address[0]).is_loopback:
+                        return self.send(403, {'error':'请在本机电脑管理桌面更新'})
+                    import desktop_updater
+                    code, payload = desktop_updater.get_status(token)
+                    return self.send(code, payload)
                 if path == '/api/update-check':
                     from update_check import check_for_updates, read_app_version
                     query = parse_qs(parsed.query)
@@ -451,7 +458,9 @@ def make_server(data_dir=DEFAULT_DATA, port=8875, *, mobile_port=8876):
                     from update_check import configured_download_url, configured_repo, read_app_version
                     desktop = {}
                     if not self.mobile:
+                        import desktop_updater
                         desktop = {'github_repo': configured_repo(), 'download_url': configured_download_url(),
+                                   'desktop_updater': desktop_updater.is_available(),
                                    'data_dir': str(store.directory), 'automation': store.automation.status(), **store.backup_dir_info()}
                     state = store.state(wait=False)
                     workday = store.workday(state=state, wait=False)
@@ -698,6 +707,15 @@ def make_server(data_dir=DEFAULT_DATA, port=8875, *, mobile_port=8876):
                     self.send(200,{'stopping':True})
                     self.server.shutdown()
                     return
+                if self.path in ('/api/desktop-updater/check', '/api/desktop-updater/install'):
+                    import ipaddress
+                    if self.mobile or not ipaddress.ip_address(self.client_address[0]).is_loopback:
+                        return self.send(403, {'error':'请在本机电脑管理桌面更新'})
+                    import desktop_updater
+                    code, payload = (desktop_updater.trigger_check(token)
+                                     if self.path.endswith('/check')
+                                     else desktop_updater.trigger_install(token))
+                    return self.send(code, payload)
                 picked = None
                 if self.path == '/api/backup-dir/pick':
                     with self.defer_response(), store.lock:

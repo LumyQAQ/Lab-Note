@@ -1,5 +1,29 @@
 [
   {
+    "version": "1.9.0-beta.2",
+    "date": "2026-12-07",
+    "channel": "desktop-beta",
+    "title": "桌面端新增应用内 Ed25519 验签一键更新与托盘更新入口",
+    "highlights": [
+      "接入 tauri-plugin-updater 应用内签名更新：安装本版后，后续 Beta 可直接在「数据与备份 → 版本与更新」、更新弹窗或系统托盘菜单点击「立即更新并重启」，自动下载、验签、关闭内置后端并替换重启。",
+      "下载过程实时展示进度与已下载大小，并保护未保存编辑；验签失败或网络中断时保留当前工作台不中断记录，同时提供手动下载兜底入口。",
+      "保持 withGlobalTauri: false 安全隔离，更新控制仅限本机 127.0.0.1 鉴权桥接调用，配对移动设备无法触发。",
+      "完整保留 v1.9.0-beta.1 合入的全部正式版能力（四套主题配色、可视化动物房与繁育建系、PCR / WB 排胶对齐、全历史时间轴、流式分选追踪与全链路读写提速）。"
+    ],
+    "desktop": {
+      "mac": {
+        "tag": "v1.9.0-beta.2",
+        "release_url": "https://github.com/LumyQAQ/Lab-Note/releases/tag/v1.9.0-beta.2",
+        "download_url": "https://github.com/LumyQAQ/Lab-Note/releases/download/v1.9.0-beta.2/Lab-Note-v1.9.0-beta.2-macOS-arm64.dmg"
+      },
+      "win": {
+        "tag": "v1.9.0-beta.2",
+        "release_url": "https://github.com/LumyQAQ/Lab-Note/releases/tag/v1.9.0-beta.2",
+        "download_url": "https://github.com/LumyQAQ/Lab-Note/releases/download/v1.9.0-beta.2/Lab-Note-v1.9.0-beta.2-Windows-x64-Setup.exe"
+      }
+    }
+  },
+  {
     "version": "1.9.0-beta.1",
     "date": "2026-12-07",
     "channel": "desktop-beta",

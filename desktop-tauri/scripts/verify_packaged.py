@@ -285,7 +285,7 @@ def verify_native(executable):
             require(proc.wait(timeout=60) == 0, 'Native smoke test failed')
             report = json.loads((data/'desktop-smoke.json').read_text())
             require(report.get('ok') is True, f'Native smoke report failed: {report}')
-            require(all(report.get(key) is True for key in ('webview_loaded', 'tray_created', 'runtime_removed')), 'Native UI/tray/runtime cleanup validation failed')
+            require(all(report.get(key) is True for key in ('webview_loaded', 'tray_created', 'runtime_removed', 'updater_bridge')), 'Native UI/tray/updater/runtime cleanup validation failed')
             require(report.get('second_instances', 0) >= 1, 'Single-instance focus callback was not reached')
             require(report.get('forced') is False and report.get('reaped') is True, 'Native backend needed forced termination')
             require(not (data/'runtime.json').exists(), 'Native exit left runtime.json')
