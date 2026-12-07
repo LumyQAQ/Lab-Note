@@ -18,7 +18,7 @@ test('archive settings persist independently and automatic update notices can be
   browser=await chromium.launch({headless:true,executablePath:process.env.LAB_NOTE_BROWSER_EXECUTABLE,args:['--no-proxy-server']});
   const page=await browser.newPage({viewport:{width:1280,height:1000}});page.setDefaultTimeout(10000);
   const errors=[];page.on('pageerror',e=>errors.push(e.message));let checks=0, updateAvailable=false;
-  const update={status:'ok',has_update:true,current_version:fs.readFileSync(path.join(cwd,'VERSION'),'utf8').trim(),latest_version:'1.8.9-beta.1',notes:'Synthetic update',checked_at:'2026-12-01T01:00:00+00:00',release_url:'https://github.com/LumyQAQ/Lab-Note/releases/tag/v1.8.9-beta.1',download_url:'https://lumyqaq.github.io/Lab-Note/'};
+  const update={status:'ok',has_update:true,current_version:fs.readFileSync(path.join(cwd,'VERSION'),'utf8').trim(),latest_version:'1.9.9-beta.1',notes:'Synthetic update',checked_at:'2026-12-01T01:00:00+00:00',release_url:'https://github.com/LumyQAQ/Lab-Note/releases/tag/v1.9.9-beta.1',download_url:'https://lumyqaq.github.io/Lab-Note/'};
   await page.route('**/api/update-check*',r=>{checks++;return r.fulfill({json:{...update,has_update:updateAvailable}})});
   await page.goto(url);await page.locator('#home-create').waitFor();await page.locator('[data-view=backup]').click();
   await page.evaluate(()=>runUpdateCheck(false));
@@ -76,10 +76,10 @@ test('archive settings persist independently and automatic update notices can be
   assert.equal(await page.locator('#update-prompt').evaluate(el=>el.open),false);
   await page.evaluate(()=>localStorage.removeItem('lab-note-dismissed-update-v2'));
   const oldCache={...update,has_update:true};
-  updateAvailable=false;update.current_version='1.8.9-beta.1';
+  updateAvailable=false;update.current_version='1.9.9-beta.1';
   await page.route('**/api/state',async route=>{
     const response=await route.fetch(), data=await response.json();
-    data.app_version='1.8.9-beta.1';
+    data.app_version='1.9.9-beta.1';
     data.automation={...data.automation,settings:{...data.automation.settings,update_check_enabled:true},last_update_check:oldCache};
     await route.fulfill({json:data});
   });

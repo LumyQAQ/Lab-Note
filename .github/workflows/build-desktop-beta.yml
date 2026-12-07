@@ -6,7 +6,7 @@ on:
       tag:
         description: Reviewed desktop Beta tag
         required: true
-        default: v1.8.2-beta.1
+        default: v1.9.0-beta.1
       publish_release:
         description: Publish only after both installed desktop builds pass
         type: boolean

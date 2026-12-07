@@ -1,5 +1,30 @@
 [
   {
+    "version": "1.9.0-beta.1",
+    "date": "2026-12-07",
+    "channel": "desktop-beta",
+    "title": "桌面端全功能大更新：同步正式版 v1.8.0–v1.8.3 全部能力与性能优化",
+    "highlights": [
+      "新增四套低眩光科研主题配色（植物鼠尾草、海盐蓝瓷、玫瑰印墨、暖铜沙丘），完整适配深浅模式，顶栏一键切换并跨页持久化。",
+      "新增可视化动物房与基因型繁育建系：笼位实况、实时周龄、卡尺算瘤、按体重 mg/kg 给药、分层分组、红黄标人道终点预警、SVG 生长/生存曲线、Prism CSV、A4 笼卡打印、繁育配对见栓离乳与双向转笼；内置时区文件保障双端一致。",
+      "新增 PCR / WB 可视化排胶与结果图泳道对齐：多规格及双排梳模板、结果图上传与局部泳道映射、水平镜像、拖拽对齐、带标注 PNG 导出、Word 自动附表附图，以及离乳待鉴笼一键发起基因型鉴定 PCR。",
+      "首页升级为四标签（细胞与容器 / 实验分组 / 动物实验进展 / 繁殖笼状态），侧边栏整理为三分组；新增全历史检索、按日折叠时间轴与目标直达。",
+      "新增流式分选去向追踪与全链路读写提速（后台预热、单次读库复用、Gzip 压缩与证据快照去重），同时保留完整备份含胶图附件导入、WorkBuddy CLI / 12 项 MCP 工具、三份 Word 模板及系统托盘。"
+    ],
+    "desktop": {
+      "mac": {
+        "tag": "v1.9.0-beta.1",
+        "release_url": "https://github.com/LumyQAQ/Lab-Note/releases/tag/v1.9.0-beta.1",
+        "download_url": "https://github.com/LumyQAQ/Lab-Note/releases/download/v1.9.0-beta.1/Lab-Note-v1.9.0-beta.1-macOS-arm64.dmg"
+      },
+      "win": {
+        "tag": "v1.9.0-beta.1",
+        "release_url": "https://github.com/LumyQAQ/Lab-Note/releases/tag/v1.9.0-beta.1",
+        "download_url": "https://github.com/LumyQAQ/Lab-Note/releases/download/v1.9.0-beta.1/Lab-Note-v1.9.0-beta.1-Windows-x64-Setup.exe"
+      }
+    }
+  },
+  {
     "version": "1.8.2-beta.1",
     "date": "2026-12-01",
     "channel": "desktop-beta",

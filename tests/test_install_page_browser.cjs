@@ -19,7 +19,7 @@ test('installation links follow their release channel; guides and commands survi
   t.after(() => browser.close());
 
   let live = true, apiRequests = 0;
-  const tag = 'v1.8.3-beta.1';
+  const tag = 'v1.9.1-beta.1';
   const installer = github + 'download/' + tag + '/Lab-Note-' + tag + '-Windows-x64-Setup.exe';
   const errors = [];
   async function createContext(javaScriptEnabled) {
@@ -65,7 +65,7 @@ test('installation links follow their release channel; guides and commands survi
   live=false;
   await page.reload();
   await page.waitForFunction(() => document.querySelector('#hero-download').href.endsWith('-Windows-x64-Setup.exe'));
-  assert.match(await cta.getAttribute('href'),/v1\.8\.2-beta\.1/);
+  assert.match(await cta.getAttribute('href'),/v1\.9\.0-beta\.1/);
   const n=apiRequests;
   await page.goto(site+'verification.html');
   assert.equal(apiRequests,n);

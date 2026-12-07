@@ -6,6 +6,7 @@ profile/data paths are consulted. Run against an extracted DMG or installed NSIS
 """
 import argparse
 import ctypes
+import gzip
 import hashlib
 import json
 import os
@@ -13,6 +14,7 @@ from pathlib import Path
 import queue
 import re
 import runpy
+import struct
 import subprocess
 import tempfile
 import threading
@@ -21,6 +23,7 @@ import traceback
 import urllib.error
 import urllib.request
 import zipfile
+import zlib
 
 ROOT = Path(__file__).resolve().parents[2]
 DIRECT = urllib.request.build_opener(urllib.request.ProxyHandler({}))
@@ -219,6 +222,37 @@ def verify_backend(resources, python):
             with DIRECT.open(ready['url']+'/api/automation', timeout=5) as response:
                 settings = json.load(response)['settings']
             require(all(settings[key] == value for key,value in preferences.items()), 'Import overwrote local automation preferences')
+            # Verify v1.8.0-v1.8.3 rollup features inside the packaged runtime:
+            # 1) 4-palette theme stylesheet
+            with DIRECT.open(ready['url']+'/theme-palettes.css', timeout=5) as response:
+                palette_css = response.read().decode('utf-8')
+            require(all(name in palette_css for name in ('sea-glass', 'rose-gold', 'desert-sand')), '4-palette CSS missing')
+            # 2) Gzip-negotiated workspace state
+            gzip_req = urllib.request.Request(ready['url']+'/api/state', headers={'Accept-Encoding': 'gzip'})
+            with DIRECT.open(gzip_req, timeout=5) as response:
+                require(response.headers.get('Content-Encoding') == 'gzip', 'Gzip response missing for /api/state')
+                gz_state = json.loads(gzip.decompress(response.read()).decode('utf-8'))
+            require('state' in gz_state and 'workday' in gz_state, 'Gzip /api/state payload incomplete')
+            # 3) Searchable paged history feed
+            with DIRECT.open(ready['url']+'/api/events?mode=feed&limit=10', timeout=5) as response:
+                feed = json.load(response)
+            require(isinstance(feed.get('items'), list) and 'has_more' in feed, 'Paged events feed failed')
+            # 4) Visual animal room & colony (validates bundled Shanghai.tzif timezone on Windows & macOS)
+            with DIRECT.open(ready['url']+'/api/animal-room', timeout=5) as response:
+                room = json.load(response)
+            require('cages' in room and 'colony' in room and bool(room.get('today')), 'Animal room API failed')
+            # 5) Gel image attachment upload & immutable retrieval
+            def _png_chunk(kind, payload):
+                return struct.pack('>I', len(payload)) + kind + payload + struct.pack('>I', zlib.crc32(kind + payload) & 0xffffffff)
+            png_blob = (b'\x89PNG\r\n\x1a\n'
+                        + _png_chunk(b'IHDR', struct.pack('>IIBBBBB', 1, 1, 8, 2, 0, 0, 0))
+                        + _png_chunk(b'IDAT', zlib.compress(b'\x00\x52\x88\x70'))
+                        + _png_chunk(b'IEND', b''))
+            uploaded = admin('/api/lab-attachments', png_blob, 'image/png')
+            require(uploaded.get('id') == hashlib.sha256(png_blob).hexdigest() and uploaded.get('width') == 1, 'Gel attachment upload failed')
+            with DIRECT.open(ready['url']+'/api/lab-attachments/'+uploaded['id'], timeout=5) as response:
+                require(response.headers.get_content_type() == 'image/png', 'Gel attachment MIME mismatch')
+                require(response.read() == png_blob, 'Gel attachment download mismatch')
             mcp.stdin.close()
             require(mcp.wait(timeout=5) == 0, 'MCP EOF failed')
             backend.stdin.close()
@@ -228,7 +262,7 @@ def verify_backend(resources, python):
         finally:
             stop(mcp)
             stop(backend)
-    return {'automation_settings':True, 'automatic_update_optout':True, 'backup_import':True, 'cold_start':True, 'mcp_tools':12, 'mcp_tools_exercised':12, 'word_export':True, 'mcp_read_write_undo':True, 'stdin_eof':True, 'runtime_cleanup':True}
+    return {'automation_settings':True, 'automatic_update_optout':True, 'backup_import':True, 'cold_start':True, 'mcp_tools':12, 'mcp_tools_exercised':12, 'word_export':True, 'mcp_read_write_undo':True, 'stdin_eof':True, 'runtime_cleanup':True, 'theme_palettes':True, 'gzip_state':True, 'events_feed':True, 'animal_room':True, 'gel_attachment':True}
 
 
 def verify_native(executable):
