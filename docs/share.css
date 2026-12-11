@@ -500,7 +500,7 @@ nav a, .inline, .footer a {
   padding-inline: 22px 18px;
   font-size: 1rem;
 }
-.hero-other-versions {
+.hero-other-versions, .hero-tool-link {
   display: inline-flex;
   align-items: center;
   min-height: 44px;
@@ -570,6 +570,34 @@ nav a, .inline, .footer a {
 .beta-badge { background: var(--channel-bg); color: var(--channel-ink); }
 .stable-badge, .skill-badge { background: var(--pill-bg); color: var(--ink-soft); }
 .version-option-skill .button { width: 100%; text-align: start; }
+.version-option-cellprep {
+  grid-column: 1 / -1;
+  display: grid;
+  grid-template-columns: minmax(0, 1.6fr) minmax(240px, 0.9fr);
+  gap: 16px 24px;
+  align-items: center;
+  background: var(--surface-alt);
+}
+.cellprep-card-body { min-width: 0; }
+.cellprep-card-actions {
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  gap: 8px;
+}
+.cellprep-actions {
+  display: grid;
+  grid-template-columns: 1fr;
+  gap: 10px;
+}
+.cellprep-card-actions .button { width: 100%; }
+.cellprep-card-actions .version-footnote { margin-top: 2px; }
+@media (max-width: 860px) {
+  .version-option-cellprep {
+    grid-template-columns: 1fr;
+    gap: 12px;
+  }
+}
 .version-points {
   margin: 14px 0 0;
   padding-inline-start: 1.15em;
@@ -1515,7 +1543,7 @@ nav a, .inline, .footer a {
   .release-card.is-latest:hover { border-color: var(--accent); }
   .demo-preset:hover, .vessel-unit:hover, .well:hover, .cryo-slot:hover, .animal-card:hover, .curve-point:hover, .palette-card:hover { border-color: var(--accent); }
   .site-palette-swatch:hover { transform: scale(1.14); }
-  .hero-other-versions:hover { color: var(--accent); }
+  .hero-other-versions:hover, .hero-tool-link:hover { color: var(--accent); }
   .install-tab:where(:not([aria-selected="true"])):hover { background: var(--install-code); border-color: var(--install-muted); }
   .copy-command:hover { border-color: var(--command-ink); }
 }

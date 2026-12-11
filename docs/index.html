@@ -30,7 +30,7 @@
       document.documentElement.dataset.palette = palette;
     })();
   </script>
-  <link rel="stylesheet" href="share.css?v=themes-animal-1">
+  <link rel="stylesheet" href="share.css?v=cell-prep-1">
   <script defer src="share.js?v=themes-animal-1"></script>
 </head>
 <body>
@@ -43,6 +43,7 @@
       </a>
       <nav aria-label="页面导航">
         <a href="#workbench">工作台</a>
+        <a href="cell-prep/">细胞配液</a>
         <a href="#changelog">版本演进</a>
         <a href="#install">下载与安装</a>
         <a class="repo" href="https://github.com/LumyQAQ/Lab-Note" target="_blank" rel="noopener">GitHub ↗</a>
@@ -77,6 +78,7 @@
                 <span class="hero-download-label">选择下载版本</span><span class="arrow" aria-hidden="true">↓</span>
               </a>
               <a class="hero-other-versions" href="#workbuddy-skill">AI 助手技能包</a>
+              <a class="hero-tool-link" href="cell-prep/">细胞配液计算器 ↗</a>
             </div>
             <p class="hero-download-note" id="hero-download-note">桌面安装版支持 Apple silicon Mac 和 Windows x64。</p>
           </div>
@@ -116,7 +118,7 @@
 
         <section class="version-choice" id="versions" aria-labelledby="version-choice-title" data-enter>
           <div class="version-choice-head">
-            <h2 id="version-choice-title">所有版本与技能包</h2>
+            <h2 id="version-choice-title">所有版本与配套工具</h2>
           </div>
           <div class="version-choice-grid">
             <article class="version-option version-option-beta is-recommended" aria-labelledby="beta-choice-title">
@@ -187,8 +189,33 @@
               </div>
               <p class="version-footnote" id="hero-skill-note"><a href="#agent-guide">查看各客户端的接入步骤</a></p>
             </article>
+
+            <article class="version-option version-option-cellprep" id="cell-prep-tool" aria-labelledby="cellprep-choice-title">
+              <div class="cellprep-card-body">
+                <div class="version-heading">
+                  <h3 id="cellprep-choice-title">细胞配液计算器（Cell Prep）</h3>
+                  <strong class="channel-badge beta-badge">免安装 · 手机断网可用</strong>
+                </div>
+                <ul class="version-points cellprep-points">
+                  <li>手机浏览器即开即用，添加到主屏幕后进细胞间完全断网可用</li>
+                  <li>支持计数仪、血球计数板（填 4 格 / 盲点 +1 / 填总数）与细胞总数</li>
+                  <li>覆盖单管快算、多孔板 CAR⁺ 配平与 E:T 梯度稀释，支持二维码传单、导出 Excel 及可选回写 Lab Note</li>
+                </ul>
+              </div>
+              <div class="cellprep-card-actions">
+                <div class="cellprep-actions">
+                  <a class="button primary" href="cell-prep/">
+                    <span>打开配液计算器 <small>网页 / PWA</small></span>
+                    <span class="arrow" aria-hidden="true">→</span>
+                  </a>
+                </div>
+                <p class="version-footnote"><a href="#install-mobile">添加到手机主屏幕说明</a> · 电脑端可扫码传单到手机</p>
+              </div>
+            </article>
           </div>
           <nav class="platforms" aria-label="快速跳转">
+            <a href="cell-prep/">细胞配液计算器</a>
+            <b aria-hidden="true">·</b>
             <a href="#desktop-beta">桌面版安装说明</a>
             <b aria-hidden="true">·</b>
             <a href="#agent-guide">Agent 接入说明</a>
@@ -381,11 +408,10 @@
           </section>
 
           <section class="install-panel" id="install-mobile" aria-labelledby="install-mobile-title">
-            <h3 id="install-mobile-title">配对手机或平板</h3>
+            <h3 id="install-mobile-title">手机端使用与配对</h3>
             <ol class="install-steps">
-              <li><strong>在电脑开启共享。</strong>打开工作台「设备」，选同一局域网或 Tailscale 的地址，再选「开启多端共享」。</li>
-              <li><strong>在移动设备信任证书。</strong>从电脑「设备」页取得公开 CA 证书，核对该页显示的 SHA-256 指纹，再按提示安装并信任。</li>
-              <li><strong>扫码配对。</strong>用移动设备扫描二维码，或在浏览器打开电脑显示的 HTTPS 地址。输入 8 位配对码，即可查看和编辑记录。</li>
+              <li><strong>免配对离线算配液：</strong>直接在手机浏览器打开 <a href="cell-prep/">细胞配液计算器（Cell Prep）</a>，点「添加到主屏幕」后即可脱离电脑、断网使用；也可在电脑端点「发到手机」扫码把配液方案直接带进细胞间。</li>
+              <li><strong>如需手机查看/编辑完整培养记录：</strong>在电脑工作台「设备」选择局域网或 Tailscale 地址并「开启多端共享」，安装并信任该页公开 CA 证书后，扫码输入 8 位配对码即可连入本机工作台。</li>
             </ol>
           </section>
 
@@ -468,6 +494,7 @@
   <footer>
     <div class="wrap footer">
       <div class="footer-links">
+        <a href="cell-prep/">细胞配液计算器</a>
         <a href="verification.html">验证下载包与签名</a>
         <a href="https://github.com/LumyQAQ/Lab-Note/releases" target="_blank" rel="noopener">GitHub Releases</a>
       </div>
