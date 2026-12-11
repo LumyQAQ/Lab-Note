@@ -1,6 +1,6 @@
 "use strict";
 
-(() => {
+(async () => {
   const engine = window.CellPrepEngine;
   const bridge = window.CellPrepBridge;
   const presets = window.CellPrepPresets;
@@ -35,8 +35,14 @@
   }
 
   function fromPreset(scenario) {
+    if (scenario === "batch") {
+      const plan = { version: 1, title: "批量配液", scenario,
+        stocks: [newStock("原液 1")], plates: [newPlate("板 1")], groups: [] };
+      plan.groups.push(newGroup(plan));
+      return plan;
+    }
     const copy = structuredClone(presets.find(item => item.plan.scenario === scenario).plan);
-    if (scenario !== "batch") copy.stocks[0].mode = "counter";
+    copy.stocks[0].mode = "counter";
     if (scenario === "quick") {
       copy.quick.targetConc = 2e5;
       copy.quick.targetVolMl = 1;
@@ -50,7 +56,7 @@
   const newPlate = (name) => ({ id: id("plate"), name, enabled: true });
   const newGroup = (plan) => ({
     id: id("group"), name: `第 ${plan.groups.length + 1} 组`, stockId: plan.stocks[0]?.id ?? "",
-    plateWells: {}, cellsPerWell: 20000, volPerWellUl: 100, marginMode: "extra_pct", marginValue: 10,
+    plateWells: {}, cellsPerWell: "", volPerWellUl: "", marginMode: "extra_pct", marginValue: 0,
   });
   const list = (value) => Array.isArray(value) ? value :
     value == null || String(value).trim() === "" ? [] : String(value).trim().split(/[\s,，、;；]+/);
@@ -89,8 +95,20 @@
       if (!saved.plans) active = valid.scenario;
     } catch { /* An unreadable draft can be replaced by the built-in example. */ }
   }
+  // v2 saved the full demonstration even when visitors only opened the batch tab.
+  // Match every field so an edited workspace or a checked-off run stays intact.
+  async function isUntouchedDemo(plan) {
+    if (!plan || plan.groups.length !== 13 || Object.keys(progress.batch ?? {}).length ||
+        saved.batchStarter === 3 || !globalThis.crypto?.subtle) return false;
+    const bytes = new TextEncoder().encode(JSON.stringify(plan));
+    const digest = await crypto.subtle.digest("SHA-256", bytes);
+    const hex = Array.from(new Uint8Array(digest), byte => byte.toString(16).padStart(2, "0")).join("");
+    return hex === "1f246ab5245271b549ee13d869da621d9c7816d4ff38f737003a42d978d77b01";
+  }
+  if (await isUntouchedDemo(plans.batch).catch(() => false)) delete plans.batch;
+  let batchStep = plans.batch?.groups.some(group => group.wells || Object.values(group.plateWells ?? {}).some(Boolean))
+    ? "bench" : "edit";
   plans[active] ??= fromPreset(active);
-  let batchStep = "bench";
   let result;
   let draftTimer;
   let toastTimer;
@@ -115,7 +133,7 @@
   function saveDraft() {
     clearTimeout(draftTimer);
     draftTimer = null;
-    write("workspace-v2", { active, plans, progress, tinyThreshold });
+    write("workspace-v2", { active, plans, progress, tinyThreshold, batchStarter: 3 });
   }
 
   function dirty() {
@@ -381,10 +399,10 @@
   function batchView(plan) {
     return `<div class="bench-strip">
       <div class="pills step-pick" role="group" aria-label="批量配液步骤">
-        <button type="button" data-batch-step="bench" aria-pressed="${batchStep === "bench"}">① 填数看加液</button>
-        <button type="button" data-batch-step="edit" aria-pressed="${batchStep === "edit"}">② 编辑分组</button>
+        <button type="button" data-batch-step="edit" aria-pressed="${batchStep === "edit"}">① 编辑分组</button>
+        <button type="button" data-batch-step="bench" aria-pressed="${batchStep === "bench"}">② 填数看加液</button>
       </div>
-      ${select("loadPreset", "批量模板", "", [["", "模板"], ["example", "载入示例：三板杀伤含 CAR⁺ 配平"], ["blank", "新建空白批量单"],
+      ${select("loadPreset", "批量模板", "", [["", "模板"], ["blank", "新建空白批量单"],
         ...read("templates", []).filter(item => item.plan?.scenario === "batch").map(item => [`template:${item.id}`, item.name])], true)}
     </div>${batchStep === "edit" ? batchEditor(plan) : `<div class="work-layout">
       <details class="panel count-list" id="count-list" data-detail="batch-count" open><summary><strong>快速填计数</strong>
@@ -613,6 +631,9 @@
     for (const control of all("[data-scenario]")) control.setAttribute("aria-pressed", String(control.dataset.scenario === active));
     const plan = current();
     workspace.innerHTML = active === "quick" ? quickView(plan) : active === "batch" ? batchView(plan) : gradientView(plan);
+    if (active === "batch" && batchStep === "edit" && plan.groups.length === 1) {
+      $("[data-group-id] > details", workspace).open = true;
+    }
     if (open) for (const node of all("details[data-detail]", workspace)) {
       if (open.has(node.dataset.detail)) node.open = open.get(node.dataset.detail);
     }
@@ -783,13 +804,13 @@
     if (loading) return shortCode(encoded).then(value => { code = value; }, () => {}).then(updateShare);
   }
 
-  function replacePlan(incoming, { checks } = {}) {
+  function replacePlan(incoming, { checks, step = "bench" } = {}) {
     const next = recover(incoming);
     active = next.scenario;
     plans[active] = next;
     progress[active] = checks ?? Object.create(null);
     if (next.tinyThresholdUl != null && Number.isFinite(Number(next.tinyThresholdUl))) tinyThreshold = next.tinyThresholdUl;
-    batchStep = "bench";
+    batchStep = step;
     expandedStocks.clear();
     render({ reset: true });
     dirty();
@@ -981,14 +1002,8 @@
   }
 
   function loadPreset(value) {
-    if (value === "example") replacePlan(fromPreset("batch"));
-    else if (value === "blank") {
-      const blank = { version: 1, title: "批量配液", scenario: "batch", stocks: [newStock("原液 1")],
-        plates: [newPlate("板 1")], groups: [] };
-      blank.groups.push(newGroup(blank));
-      replacePlan(blank);
-      batchStep = "edit";
-      render({ reset: true });
+    if (value === "blank") {
+      replacePlan(fromPreset("batch"), { step: "edit" });
     } else if (value.startsWith("template:")) {
       const template = read("templates", []).find(item => item.id === value.slice(9));
       if (template) replacePlan(template.plan);
