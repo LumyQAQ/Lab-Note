@@ -1,0 +1,53 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="theme-color" content="#f6f2ea" media="(prefers-color-scheme: light)">
+  <meta name="theme-color" content="#171f1b" media="(prefers-color-scheme: dark)">
+  <meta name="description" content="计算细胞配液量，逐组核对批量配液。">
+  <title>细胞配液</title>
+  <link rel="manifest" href="./manifest.webmanifest">
+  <link rel="icon" href="./icon-192.png" sizes="192x192">
+  <link rel="apple-touch-icon" href="./icon-192.png">
+  <link rel="stylesheet" href="./style.css?v=2">
+  <script defer src="./engine.js"></script>
+  <script defer src="./presets.js"></script>
+  <script defer src="./xlsx-writer.js"></script>
+  <script defer src="./qrcodegen.js"></script>
+  <script defer src="./bridge.js"></script>
+  <script defer src="./app.js?v=2"></script>
+</head>
+<body>
+  <header id="top-bar">
+    <div class="frame top-bar-inner">
+      <div class="brand">
+        <img alt="" width="28" height="28" src="./icon-192.png">
+        <h1>细胞配液</h1>
+        <span id="connection" role="status" aria-label="本机模式" title="本机模式" data-state="local"></span>
+      </div>
+      <div class="top-actions">
+        <button type="button" data-action="share-plan">发到手机</button>
+        <button type="button" data-action="more">更多 / 导出</button>
+      </div>
+    </div>
+  </header>
+  <nav class="frame pills" id="mode-bar" aria-label="配液场景">
+    <button type="button" data-scenario="quick" aria-pressed="true">快速算一管</button>
+    <button type="button" data-scenario="batch" aria-pressed="false">多组批量</button>
+    <button type="button" data-scenario="et_gradient" aria-pressed="false">E:T 梯度</button>
+  </nav>
+  <main class="frame" id="app">
+    <div id="workspace"></div>
+    <noscript><p class="panel">请启用 JavaScript 后打开细胞配液。</p></noscript>
+  </main>
+  <div id="notice" class="notice" role="status" hidden></div>
+  <dialog id="dialog" aria-labelledby="dialog-title">
+    <header class="section-heading">
+      <h2 id="dialog-title"></h2>
+      <button type="button" data-action="close-dialog">关闭</button>
+    </header>
+    <div id="dialog-content"></div>
+  </dialog>
+</body>
+</html>

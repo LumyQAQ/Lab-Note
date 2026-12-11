@@ -1,0 +1,1279 @@
+"use strict";
+
+(() => {
+  const engine = window.CellPrepEngine;
+  const bridge = window.CellPrepBridge;
+  const presets = window.CellPrepPresets;
+  const $ = (selector, root = document) => root.querySelector(selector);
+  const all = (selector, root = document) => Array.from(root.querySelectorAll(selector));
+  const workspace = $("#workspace");
+  const dialog = $("#dialog");
+  const publicUrl = "https://lumyqaq.github.io/Lab-Note/cell-prep/";
+  const key = (name) => `cell-prep.v1.${name}`;
+  const id = (prefix) => `${prefix}-${globalThis.crypto?.randomUUID?.() ?? Math.random().toString(36).slice(2)}`;
+  const html = (value) => String(value ?? "").replace(/[&<>"']/g, char => ({
+    "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;",
+  })[char]);
+  const numbers = new Intl.NumberFormat("zh-CN", { maximumSignificantDigits: 6 });
+  const modes = [["counter", "计数仪"], ["hemocytometer", "血球板"], ["total", "细胞总数"]];
+  const scenarios = ["quick", "batch", "et_gradient"];
+  const habits = [["per_square", "填 4 格"], ["tap_counter", "盲点 +1"], ["sum_total", "填总数"]];
+  const concUnits = [[1e5, "×10⁵/mL"], [1e6, "×10⁶/mL"], [1, "个/mL"]];
+  const totalUnits = [[1e4, "万"], [1e6, "×10⁶"], [1, "个"]];
+  const grids = [["neubauer_4", "四角 4 大格"], ["neubauer_5mid", "中央 5 中格"], ["neubauer_25mid", "中央 25 中格"], ["custom", "自定义格体积"]];
+  const gridSize = { neubauer_4: 4, neubauer_5mid: 5, neubauer_25mid: 25 };
+  const dfChips = [[1, "1×"], [2, "2× 台盼蓝"], [4, "4×"], [10, "10×"], ["custom", "自定义"]];
+
+  function read(name, fallback) {
+    try { return JSON.parse(localStorage.getItem(key(name))) ?? fallback; }
+    catch { return fallback; }
+  }
+
+  function write(name, value) {
+    try { localStorage.setItem(key(name), JSON.stringify(value)); return true; }
+    catch { notify("浏览器无法保存草稿，可导出方案 JSON"); return false; }
+  }
+
+  function fromPreset(scenario) {
+    const copy = structuredClone(presets.find(item => item.plan.scenario === scenario).plan);
+    if (scenario !== "batch") copy.stocks[0].mode = "counter";
+    if (scenario === "quick") {
+      copy.quick.targetConc = 2e5;
+      copy.quick.targetVolMl = 1;
+      copy.stocks[0].name = "细胞原液";
+      copy.example = true;
+    }
+    return copy;
+  }
+
+  const newStock = (name) => ({ id: id("stock"), name, mode: "counter", readings: [""], unit: 1e5 });
+  const newPlate = (name) => ({ id: id("plate"), name, enabled: true });
+  const newGroup = (plan) => ({
+    id: id("group"), name: `第 ${plan.groups.length + 1} 组`, stockId: plan.stocks[0]?.id ?? "",
+    plateWells: {}, cellsPerWell: 20000, volPerWellUl: 100, marginMode: "extra_pct", marginValue: 10,
+  });
+  const list = (value) => Array.isArray(value) ? value :
+    value == null || String(value).trim() === "" ? [] : String(value).trim().split(/[\s,，、;；]+/);
+  const stockMode = (stock) => stock.mode === "total_cells" ? "total" : stock.mode === "budget" ? "counter" : stock.mode || "counter";
+  const availableVolume = (stock) => stockMode(stock) === "total" && String(stock.volumeValue ?? "").trim()
+    ? Number(stock.volumeValue) / (stock.volumeUnit && stock.volumeUnit !== "mL" ? 1000 : 1)
+    : stock.stockVolMl ?? "";
+
+  function recover(incoming) {
+    const copy = structuredClone(engine.validatePlan(incoming));
+    copy.plates ??= [];
+    copy.groups ??= [];
+    for (const stock of copy.stocks) {
+      if (stockMode(stock) !== "total") continue;
+      if (stock.subMode !== "pellet_resuspend") stock.stockVolMl = availableVolume(stock);
+      else stock.stockVolMl = "";
+      delete stock.volumeValue;
+      delete stock.volumeUnit;
+    }
+    if (copy.scenario === "quick" && copy.quick.subMode === "target_conc" &&
+      copy.stocks.find(stock => stock.id === copy.quick.stockId)?.subMode === "pellet_resuspend" &&
+      !Number(copy.quick.targetVolMl)) copy.quick.subMode = "pellet_resuspend";
+    return copy;
+  }
+
+  const plans = {};
+  const saved = read("workspace-v2", {});
+  const legacy = read("draft", {});
+  let tinyThreshold = saved.tinyThreshold ?? legacy.plan?.tinyThresholdUl ?? 5;
+  let active = scenarios.includes(saved.active) ? saved.active : "quick";
+  const progress = saved.progress ?? {};
+  for (const candidate of Object.values(saved.plans ?? (legacy.plan ? { legacy: legacy.plan } : {}))) {
+    try {
+      const valid = recover(candidate);
+      plans[valid.scenario] = valid;
+      if (!saved.plans) active = valid.scenario;
+    } catch { /* An unreadable draft can be replaced by the built-in example. */ }
+  }
+  plans[active] ??= fromPreset(active);
+  let batchStep = "bench";
+  let result;
+  let draftTimer;
+  let toastTimer;
+  let modalOrigin;
+  let wakeLock;
+  let bridgeConnected = false;
+  let audio;
+  let activeHash = 0;
+  const tapStates = new WeakMap();
+  const tapSettings = read("tap-settings", {});
+  const customDf = new WeakSet();
+  const current = () => plans[active];
+
+  function notify(message) {
+    const toast = $("#notice");
+    toast.hidden = false;
+    toast.textContent = message;
+    clearTimeout(toastTimer);
+    toastTimer = setTimeout(() => { toast.hidden = true; }, 4000);
+  }
+
+  function saveDraft() {
+    clearTimeout(draftTimer);
+    draftTimer = null;
+    write("workspace-v2", { active, plans, progress, tinyThreshold });
+  }
+
+  function dirty() {
+    clearTimeout(draftTimer);
+    draftTimer = setTimeout(saveDraft, 180);
+  }
+
+  function button(action, label, attrs = "", className = "") {
+    return `<button type="button" data-action="${action}" class="${className}" ${attrs}>${html(label)}</button>`;
+  }
+
+  function field(name, label, value = "", { choices, numeric, type = "text", attrs = "", compact = false } = {}) {
+    const data = `data-field="${name}" ${attrs}`;
+    const control = choices ? `<select ${data}>${choices.map(([option, text]) =>
+      `<option value="${html(option)}"${String(value) === String(option) ? " selected" : ""}>${html(text)}</option>`).join("")}</select>` :
+      type === "textarea" ? `<textarea ${data} rows="4">${html(value)}</textarea>` :
+        `<input ${data} type="${type}"${numeric ? ` inputmode="${numeric}" autocomplete="off" spellcheck="false"` : ""}${type === "file" ? "" : ` value="${html(value)}"`}>`;
+    return `<label class="field${compact ? " field-compact" : ""}"><span${compact ? ' class="sr-only"' : ""}>${html(label)}</span>${control}</label>`;
+  }
+
+  const num = (name, label, value, options = {}) => field(name, label, value, { numeric: "decimal", ...options });
+  const select = (name, label, value, choices, compact = false) => field(name, label, value, { choices, compact });
+  const toggle = (name, label, checked) =>
+    `<label class="toggle"><input type="checkbox" data-field="${name}"${checked ? " checked" : ""}><span>${html(label)}</span></label>`;
+  const pills = (name, choices, value, label, className = "") => `<div class="pills ${className}" role="group" aria-label="${html(label)}">
+    ${choices.map(([choice, text]) => `<button type="button" data-choice="${name}" data-value="${html(choice)}" aria-pressed="${String(choice) === String(value)}">${html(text)}</button>`).join("")}</div>`;
+  const chips = (name, choices, value) => pills(name, choices, value, "常用值", "chips compact");
+  const details = (id, label, body, className = "more-box") =>
+    `<details class="${className}" data-detail="${html(id)}"><summary>${html(label)}</summary>${body}</details>`;
+  const margin = (group) => `<div class="margin-row">${num("marginValue", "余量", group.marginValue ?? 0)}
+    ${pills("marginMode", [["extra_pct", "%"], ["extra_wells", "孔"]], group.marginMode, "余量单位", "compact")}</div>`;
+  const panel = (title, body, extra = "") =>
+    `<section class="panel ${extra}"><div class="panel-head"><h2>${html(title)}</h2></div>${body}</section>`;
+
+  function dilutionFields(stock, hemo = false) {
+    const df = stock.df ?? (hemo ? 2 : 1);
+    const custom = customDf.has(stock) || !dfChips.some(([value]) => String(value) === String(df));
+    const byVolume = Boolean(stock.dfByVolume || String(stock.sampleUl ?? "").trim() || String(stock.diluentUl ?? "").trim());
+    return `<div class="dilution">
+      ${hemo ? `<div class="field-caption">稀释倍数</div>${chips("dfPreset", dfChips, custom || byVolume ? "custom" : df)}` : ""}
+      ${hemo && !custom && !byVolume ? "" : `<div class="field-grid">
+        ${byVolume ? num("sampleUl", "取样 (µL)", stock.sampleUl) + num("diluentUl", "稀释液 (µL)", stock.diluentUl) :
+          num("df", "稀释倍数 DF", df)}</div>
+        ${toggle("dfByVolume", "用体积比算 DF", byVolume)}`}
+    </div>`;
+  }
+
+  function counterReading(stock, index = 0, compact = false) {
+    const label = index ? `读数 ${index + 1}` : stock.subMode === "total_and_viability" && stock.mode !== "budget" ? "总细胞浓度" : "活细胞浓度";
+    const input = num("readings", label, list(stock.readings)[index], { attrs: `data-index="${index}"`, compact });
+    return index ? input : `<div class="unit-row">${input}${select("unit", "浓度单位", stock.unit ?? 1e5, concUnits, true)}</div>`;
+  }
+
+  function linkControls(stock) {
+    const label = stock.link ? `已关联 ${stock.link.name || stock.link.containerId} ${stock.link.well}` : "";
+    return `<div class="button-row">${button("link-container", "关联 Lab-Note 容器")}
+      ${stock.link ? button("unlink-container", "解除关联") : ""}</div>${label ? `<p class="muted">${html(label)}</p>` : ""}`;
+  }
+
+  function advancedCount(stock, reserveGroup) {
+    const counter = stockMode(stock) === "counter";
+    const total = stockMode(stock) === "total";
+    const readings = list(stock.readings);
+    const counterOptions = counter ? `
+      ${toggle("budgetMode", "预算暂代", stock.mode === "budget")}
+      ${stock.mode === "budget" ? "" :
+        toggle("enterTotal", "输入总浓度＋活率", stock.subMode === "total_and_viability")}
+      ${readings.slice(1).map((_, index) => counterReading(stock, index + 1)).join("")}
+      <div class="button-row">${button("add-reading", "添加读数求均值", readings.length >= 4 ? "disabled" : "")}
+      ${readings.length > 1 ? button("drop-reading", "删去最末读数") : ""}</div>
+      ${stock.mode === "budget" ? "" : dilutionFields(stock)}` : "";
+    const reserve = reserveGroup ? `<div data-reserve><div class="field-grid">
+      ${num("reserveCells", "额外留样（个）", reserveGroup.reserveCells)}
+      ${num("reserveVolMl", "额外留样 (mL)", reserveGroup.reserveVolMl)}</div></div>` : "";
+    return details(`count-${stock.id}`, counter ? "更多计数与留样设置（稀释倍数 / 活率 / 体积 / 留样）" : "更多计数与留样设置",
+      `<div class="input-stack advanced">${counterOptions}<div class="field-grid">
+      ${stockMode(stock) === "hemocytometer" ? "" : num("viabilityPct", "活率 (%)", stock.viabilityPct)}
+      ${total ? "" : num("stockVolMl", "现有悬液体积 (mL)", stock.stockVolMl)}</div>
+      ${toggle("useTotalOverride", "按总浓度配液（忽略活率）", stock.useTotalOverride)}
+      ${reserve}${linkControls(stock)}</div>`);
+  }
+
+  function squareCount(stock) {
+    const grid = stock.grid || "neubauer_4";
+    if (grid === "neubauer_25mid") return 25;
+    const value = Number(stock.squares || gridSize[grid] || 4);
+    return Math.max(1, Math.min(grid === "neubauer_4" ? 9 : 25, Math.floor(value) || 4));
+  }
+
+  function tapState(stock) {
+    if (!tapStates.has(stock)) tapStates.set(stock, { index: 0, undo: [] });
+    return tapStates.get(stock);
+  }
+
+  function tapPad(stock) {
+    const { index, undo } = tapState(stock);
+    const n = squareCount(stock);
+    const done = index >= n;
+    const live = list(stock.liveCounts), dead = list(stock.deadCounts);
+    return `<div class="tap-pad" data-tap-pad>
+      <p class="tally" role="status">${done ? "各格已记录" : `第 ${index + 1} / ${n} 格 · 活 ${html(live[index] || 0)} · 死 ${html(dead[index] || 0)}`}</p>
+      <div class="tap-grid">
+        ${button("tap-live", "+1 活细胞", done ? "disabled" : "", "primary")}
+        ${button("tap-dead", "+1 死细胞", done ? "disabled" : "")}
+        ${button("tap-undo", "撤销 −1", !undo.length ? "disabled" : "")}
+        ${button("tap-next", "下一格", done ? "disabled" : "")}
+      </div>
+      <p class="muted square-tally">${Array.from({ length: n }, (_, i) =>
+        `<span>格${i + 1} <strong>${html(live[i] === "" || live[i] == null ? "—" : live[i])}${dead[i] ? `/${html(dead[i])}` : ""}</strong></span>`).join("")}</p>
+      <div class="button-row">${toggle("tapVibrate", "振动", tapSettings.vibrate)}${toggle("tapBeep", "声音", tapSettings.beep)}</div>
+    </div>`;
+  }
+
+  function hemocytometer(stock) {
+    const n = squareCount(stock);
+    const habit = stock.habit ?? "per_square";
+    const showDead = stock.showDead ?? (list(stock.deadCounts).some(value => String(value ?? "").trim() !== "") ||
+      String(stock.deadTotal ?? "").trim() !== "");
+    const entry = (name, prefix) => `<div class="square-grid">${Array.from({ length: n }, (_, i) =>
+      num(name, `${prefix}${i + 1}`, list(stock[name])[i], { numeric: "numeric", attrs: `data-index="${i}"` })).join("")}</div>`;
+    const inputs = habit === "tap_counter" ? tapPad(stock) : habit === "sum_total" ?
+      `<div class="field-grid">${num("liveTotal", "合计计数 N", stock.liveTotal, { numeric: "numeric" })}
+        ${num("squares", "格数 n", n, { numeric: "numeric", attrs: stock.grid === "neubauer_25mid" ? "readonly" : "" })}
+        ${showDead ? num("deadTotal", "死细胞合计", stock.deadTotal, { numeric: "numeric" }) : ""}</div>` :
+      entry("liveCounts", "格") + (showDead ? entry("deadCounts", "死细胞格") : "");
+    const habitLabels = habits.map(([value, label]) => [value, value === "per_square" ? `填 ${n} 格` : label]);
+    return `<div class="input-stack hemo-panel">
+      ${pills("habit", habitLabels, habit, "血球板录入方式")}
+      ${inputs}
+      ${dilutionFields(stock, true)}
+      <div class="field-grid">${select("grid", "计数格", stock.grid ?? "neubauer_4", grids)}
+      ${stock.grid === "custom" ? num("squareVolUl", "单格体积 (µL)", stock.squareVolUl ?? 0.1) : ""}
+      ${stock.grid === "custom" && habit !== "sum_total" ? num("squares", "格数 n", stock.squares ?? n, { numeric: "numeric" }) : ""}</div>
+      ${habit === "tap_counter" ? "" : toggle("showDead", "记录死细胞", showDead)}
+    </div>`;
+  }
+
+  function totalFields(stock, pellet) {
+    return `<div class="unit-row">${num("totalCells", "细胞总数", stock.totalCells)}
+      ${select("totalUnit", "细胞总数单位", stock.totalUnit ?? 1e4, totalUnits, true)}</div>
+      ${pellet ? "" : num("stockVolMl", "现有悬液体积 (mL，留空=离心沉淀直接重悬)", stock.stockVolMl)}`;
+  }
+
+  function countWidget(stock, { pellet = false, reserveGroup = null } = {}) {
+    const mode = pellet ? "total" : stockMode(stock);
+    return `<div class="input-stack count-widget">
+      ${pellet ? "" : pills("mode", modes, mode, "计数方法")}
+      ${mode === "counter" ? counterReading(stock) : mode === "hemocytometer" ? hemocytometer(stock) : totalFields(stock, pellet)}
+      ${mode === "hemocytometer" ? '<div class="stock-feedback" data-stock-feedback></div>' : ""}
+      ${advancedCount(stock, reserveGroup)}
+    </div>`;
+  }
+
+  function quickView(plan) {
+    const { quick } = plan;
+    const subMode = quick.subMode || "plating";
+    const pellet = subMode === "pellet_resuspend";
+    const stock = plan.stocks.find(item => item.id === quick.stockId);
+    const targetUnit = Number(quick.targetUnit ?? (Number(quick.targetConc) >= 1e6 ? 1e6 : 1e5));
+    const targetValue = quick.targetConcValue ?? (Number(quick.targetConc) ? Number(quick.targetConc) / targetUnit : "");
+    const inputs = subMode === "plating" ? `<div class="field-grid quick-fields">
+      ${num("wells", "孔数", quick.wells, { numeric: "numeric" })}
+      <div>${num("cellsPerWell", "每孔细胞数", quick.cellsPerWell, { numeric: "numeric" })}
+      ${chips("cellsPerWell", [[10000, "1万"], [20000, "2万"], [40000, "4万"], [50000, "5万"]], quick.cellsPerWell)}</div>
+      <div>${num("volPerWellUl", "每孔体积 (µL)", quick.volPerWellUl)}
+      ${chips("volPerWellUl", [[50, "50"], [100, "100"], [200, "200"]], quick.volPerWellUl)}</div>
+      ${margin(quick)}</div>` :
+      `<div class="field-grid quick-fields"><div class="unit-row">${num("targetConcValue", "目标浓度", targetValue)}
+      ${select("targetUnit", "目标浓度单位", targetUnit, concUnits.slice(0, 2), true)}</div>
+      ${pellet ? "" : num("targetVolMl", "目标终体积 (mL)", quick.targetVolMl)}</div>`;
+    return `<div class="quick-layout"><aside id="quick-result" aria-label="配液结果"></aside>
+      <div class="input-stack">
+        <div data-owner="quick">${panel("我要配什么", `${pills("subMode", [
+          ["plating", "按孔铺板"], ["target_conc", "定浓度配液"], ["pellet_resuspend", "离心重悬"],
+        ], subMode, "配液方式")}${inputs}`)}</div>
+        <div data-stock-id="${html(stock?.id)}">${panel("刚测出多少", stock ?
+          countWidget(stock, { pellet, reserveGroup: quick }) : '<p class="muted">此方案缺少细胞原液，请重新导入。</p>')}</div>
+      </div></div>`;
+  }
+
+  const expandedStocks = new Set();
+
+  function stockChoices(plan, placeholder = "选择原液", omit = "") {
+    return [["", placeholder], ...plan.stocks.filter(stock => stock.id !== omit).map(stock => [stock.id, stock.name])];
+  }
+
+  function matchingFields(plan, params) {
+    return `<div class="input-stack">
+      ${toggle("carMatch", "启用 CAR⁺ 配平", params.matchMode === "car_match")}
+      ${params.matchMode === "car_match" ? `<div class="field-grid">
+        ${select("refStockId", "参考原液", params.refStockId, stockChoices(plan, "手填参考阳性率", params.stockId))}
+        ${params.refStockId ? "" : num("refPositivityPct", "参考 CAR⁺ (%)", params.refPositivityPct)}
+        ${select("utdStockId", "补足用 UTD", params.utdStockId, stockChoices(plan, "选择 UTD 原液", params.stockId))}</div>` : ""}
+      </div>`;
+  }
+
+  function positivityFields(stock) {
+    const byEvents = Boolean(stock.carByEvents || String(stock.singletEvents ?? "").trim() ||
+      String(stock.positiveEvents ?? "").trim());
+    return `<div class="input-stack">${toggle("carByEvents", "按双阳 / 单细胞事件数计算", byEvents)}
+      ${byEvents ? `<div class="field-grid">
+        ${num("positiveEvents", "双阳事件数", stock.positiveEvents, { numeric: "numeric" })}
+        ${num("singletEvents", "单细胞事件数", stock.singletEvents, { numeric: "numeric" })}</div>` :
+        num("positivityPct", "CAR⁺ 阳性率 (%)", stock.positivityPct)}
+      <div class="button-row">${button("select-flow", "从 Lab-Note 读取流式")}</div>
+      ${stock.flowSource ? `<p class="muted">${html(stock.flowSource.label)}</p>` : ""}
+    </div>`;
+  }
+
+  function stockEditor(stock, plan, canRemove = true) {
+    return `<div data-stock-id="${html(stock.id)}">${details(`edit-stock-${stock.id}`, stock.name || "未命名原液", `
+      <div class="input-stack editor-body">
+      ${field("name", "原液名称", stock.name)}
+      ${countWidget(stock)}
+      ${details(`car-stock-${stock.id}`, "CAR⁺ 阳性率与流式来源", positivityFields(stock))}
+      ${canRemove ? button("remove-stock", "移除原液", plan.stocks.length <= 1 ? "disabled" : "") : ""}</div>`, "editor-item")}</div>`;
+  }
+
+  function batchEditor(plan) {
+    const plates = plan.plates.map(plate => `<div class="editor-row" data-plate-id="${html(plate.id)}">
+      ${field("name", "板名", plate.name)}${toggle("enabled", "启用", plate.enabled !== false)}
+      ${button("remove-plate", "移除板")}</div>`).join("");
+    const groups = plan.groups.map(group => `<div data-group-id="${html(group.id)}">
+      ${details(`edit-group-${group.id}`, group.name || "未命名组", `<div class="input-stack editor-body">
+        ${toggle("enabled", "启用本组", group.enabled !== false)}
+        ${field("name", "组名", group.name)}
+        ${select("stockId", "主原液", group.stockId, stockChoices(plan))}
+        ${matchingFields(plan, group)}
+        <div class="field-grid">${plan.plates.map(plate =>
+          num("plateWells", `${plate.name || "板"}孔数`, group.plateWells?.[plate.id] ??
+            (!group.plateWells && group.plateId === plate.id ? group.wells : ""), {
+            numeric: "numeric", attrs: `data-plate-count="${html(plate.id)}"`,
+          })).join("")}
+          ${!group.plateWells && !group.plateId ? num("wells", "孔数", group.wells, { numeric: "numeric" }) : ""}
+          ${num("cellsPerWell", "每孔细胞数", group.cellsPerWell, { numeric: "numeric" })}
+          ${num("volPerWellUl", "每孔体积 (µL)", group.volPerWellUl)}
+          ${margin(group)}${num("reserveCells", "额外留样（个）", group.reserveCells)}
+          ${num("reserveVolMl", "额外留样 (mL)", group.reserveVolMl)}</div>
+        ${button("remove-group", "移除分组")}</div>`, "editor-item")}</div>`).join("");
+    return `<div class="input-stack">
+      <div data-owner="plan">${panel("批量方案", field("title", "方案名称", plan.title))}</div>
+      ${panel("板子", `<div class="editor-list">${plates}${button("add-plate", "+ 添加板子")}</div>`)}
+      ${panel("原液", `<div class="editor-list">${plan.stocks.map(stock => stockEditor(stock, plan)).join("")}
+        ${button("add-stock", "+ 添加原液")}</div>`)}
+      ${panel("配液分组", `<div class="editor-list">${groups}${button("add-group", "+ 添加分组")}</div>`)}
+    </div>`;
+  }
+
+  function batchStock(stock) {
+    const expanded = expandedStocks.has(stock.id);
+    const method = stockMode(stock);
+    const suffix = stock.mode === "budget" ? " · 预算" : "";
+    return `<div class="stock-row" data-stock-id="${html(stock.id)}">
+      <div class="stock-line">
+        <strong>${html(stock.name)}<span class="muted">${suffix}</span></strong>
+        ${button("stock-details", expanded ? "收起详情" : "计数详情", `aria-expanded="${expanded}" aria-label="${html(stock.name)} ${expanded ? "收起详情" : "切换计数法或展开详情"}"`)}
+      </div>
+      ${expanded ? countWidget(stock) : method === "counter" ? counterReading(stock, 0, true) :
+        '<div class="stock-feedback" data-stock-feedback></div>'}
+    </div>`;
+  }
+
+  function batchView(plan) {
+    return `<div class="bench-strip">
+      <div class="pills step-pick" role="group" aria-label="批量配液步骤">
+        <button type="button" data-batch-step="bench" aria-pressed="${batchStep === "bench"}">① 填数看加液</button>
+        <button type="button" data-batch-step="edit" aria-pressed="${batchStep === "edit"}">② 编辑分组</button>
+      </div>
+      ${select("loadPreset", "批量模板", "", [["", "模板"], ["example", "载入示例：三板杀伤含 CAR⁺ 配平"], ["blank", "新建空白批量单"],
+        ...read("templates", []).filter(item => item.plan?.scenario === "batch").map(item => [`template:${item.id}`, item.name])], true)}
+    </div>${batchStep === "edit" ? batchEditor(plan) : `<div class="work-layout">
+      <details class="panel count-list" id="count-list" data-detail="batch-count" open><summary><strong>快速填计数</strong>
+        <span>${plan.stocks.length} 管</span></summary><div class="stock-scroll">
+        ${plan.stocks.map(batchStock).join("") || '<p class="muted">请在编辑步骤添加原液。</p>'}</div></details>
+      <section class="result-list" aria-label="加液清单">
+        <div class="section-heading result-toolbar"><div><h2>加液清单</h2><p id="bench-progress"></p></div>
+          ${button("wake-lock", "屏幕常亮", `aria-pressed="${Boolean(wakeLock)}"`)}</div>
+        <div id="bench-results" class="input-stack"></div><div id="stock-check"></div>
+      </section></div>`}`;
+  }
+
+  function gradientView(plan) {
+    const { gradient } = plan;
+    const main = plan.stocks.find(stock => stock.id === gradient.stockId);
+    const car = `${matchingFields(plan, gradient)}${gradient.matchMode === "car_match" ? `
+      <div class="input-stack">
+        ${main ? `<div data-stock-id="${html(main.id)}">${details(`gradient-car-${main.id}`, "效应细胞 CAR⁺ 阳性率", positivityFields(main))}</div>` : ""}
+        ${plan.stocks.filter(stock => stock !== main).map(stock => stockEditor(stock, plan)).join("")}
+        ${button("add-stock", "+ 添加参考或 UTD 原液")}</div>` : ""}`;
+    return `<div class="work-layout">
+      <div class="input-stack">
+        <div data-owner="gradient" class="input-stack">
+          ${pills("strategy", [["independent", "各自独立配液"], ["serial", "逐级稀释（倍比）"]], gradient.strategy || "independent", "梯度配制方式")}
+          ${panel("梯度参数", `<div class="field-grid">
+            ${num("targetCellsPerWell", "每孔靶细胞", gradient.targetCellsPerWell, { numeric: "numeric" })}
+            ${num("effectorVolPerWellUl", "每孔效应体积 (µL)", gradient.effectorVolPerWellUl)}
+            ${field("ratios", "E:T 比例", gradient.ratios, { attrs: 'placeholder="10, 5, 2, 1, 0.5"' })}
+            ${num("wellsPerRatio", "每组孔数", gradient.wellsPerRatio, { numeric: "numeric" })}
+            ${margin(gradient)}</div>${details("gradient-car", "CAR⁺ 配平（可选）", car)}`)}
+        </div>
+        <div data-stock-id="${html(main?.id)}">${panel("效应细胞计数", main ? countWidget(main) :
+          '<p class="muted">此方案缺少效应细胞原液，请重新导入。</p>')}</div>
+      </div>
+      <section class="result-list" aria-label="梯度加液清单">
+        <div class="section-heading"><h2>梯度加液清单</h2><p id="bench-progress"></p></div>
+        <div id="bench-results" class="input-stack"></div>
+      </section>
+    </div>`;
+  }
+
+  function calculationPlan(plan) {
+    const pellet = plan.quick?.subMode === "pellet_resuspend";
+    const stocks = plan.stocks.map(stock => {
+      if (stockMode(stock) !== "total" && !(pellet && stock.id === plan.quick.stockId)) return stock;
+      const isPellet = (pellet && stock.id === plan.quick.stockId) || !String(stock.stockVolMl ?? "").trim();
+      return { ...stock, mode: "total", subMode: isPellet ? "pellet_resuspend" : "total_with_vol",
+        totalUnit: stock.totalUnit ?? 1e4 };
+    });
+    let quick = plan.quick;
+    if (quick && (pellet || quick.subMode === "target_conc")) {
+      const value = quick.targetConcValue;
+      const parsed = String(value ?? "").trim() === "" ? "" : Number(value) * Number(quick.targetUnit ?? 1e5);
+      quick = { ...quick, subMode: "target_conc", targetVolMl: pellet ? "" : quick.targetVolMl,
+        targetConc: value === undefined ? quick.targetConc : Number.isFinite(parsed) ? parsed : "" };
+    }
+    return { ...plan, quick, stocks, tinyThresholdUl: tinyThreshold };
+  }
+
+  function volume(ml, quick = false, useMl = false) {
+    if (!quick || !Number.isFinite(ml) || ml < 0) return engine.formatVolume(ml).primary;
+    if (useMl || ml >= 1) return `${(ml >= 0.01 ? ml.toFixed(2) : ml.toPrecision(3))} mL`;
+    const ul = ml * 1000;
+    return `${ul >= 100 ? ul.toFixed(0) : ul >= 1 ? ul.toFixed(1) : ul.toPrecision(3)} µL`;
+  }
+
+  const superscript = str => String(str).replace(/[\d-]/g, char => "⁰¹²³⁴⁵⁶⁷⁸⁹⁻"["0123456789-".indexOf(char)]);
+  function concentration(value) {
+    if (!value) return "0/mL";
+    const [coefficient, exponent] = value.toExponential(1).split("e");
+    return `${coefficient}×10${superscript(Number(exponent))}/mL`;
+  }
+
+  function volumeCell(label, ml, quick = false) {
+    const [amount, unit] = volume(ml, quick).split(" ");
+    return `<div><dt>${html(label)}</dt><dd><strong>${html(amount)}${unit ? ` <small>${html(unit)}</small>` : ""}</strong></dd></div>`;
+  }
+
+  function recoveryText(group) {
+    const recovery = group.concentrationRecovery;
+    const spin = recovery.spinUtdMl > 0 ?
+      `${volume(recovery.spinMainMl, true, true)} 主原液及 ${volume(recovery.spinUtdMl, true, true)} UTD` :
+      volume(recovery.spinMainMl, true, true);
+    return `先取 ${spin} 离心去上清 → 用 ${volume(recovery.resuspendMl, true, true)} 培养基重悬`;
+  }
+
+  function resultWarnings(group) {
+    const tips = (group.intermediates ?? []).map(item => item.feasible ?
+      `<p><strong>1:10 中间稀释</strong> · 取 ${html(item.stockName)} ${numbers.format(item.drawUl)} µL，加 ${numbers.format(item.diluentUl)} µL 培养基。混匀后取 ${numbers.format(item.takeUl)} µL，加培养基时扣除 ${volume(item.mediumReductionMl)}。</p>` :
+      `<p>当前存量或终体积无法使用 ${html(item.stockName)} 的 1:10 中间稀释，请调整配液量。</p>`).join("");
+    const recovery = group.concentrationRecovery ? `<p><strong>原液过稀</strong> · ${html(recoveryText(group))}</p>` : "";
+    const capacity = group.maxAchievableWells == null ? "" : `<p>按当前余量设置，最多可配 ${numbers.format(group.maxAchievableWells)} 孔。</p>`;
+    const notes = (group.warnings ?? []).filter(warning =>
+      !warning.startsWith("原液过稀") && !warning.startsWith("原液取样体积低于") &&
+      !warning.startsWith("各格差异") && !warning.startsWith("计数偏少") &&
+      !warning.startsWith("过密") && !warning.startsWith("读数 CV"));
+    const content = recovery + capacity + tips + notes.map(warning => `<p>${html(warning)}</p>`).join("");
+    return content ? `<div class="warning result-warnings">${content}</div>` : "";
+  }
+
+  function emptyCount(stock) {
+    if (!stock) return true;
+    const mode = stockMode(stock);
+    const values = mode === "total" ? [stock.totalCells] : mode === "hemocytometer" ?
+      (stock.habit === "sum_total" ? [stock.liveTotal] : list(stock.liveCounts)) : list(stock.readings);
+    return !values.some(value => String(value ?? "").trim());
+  }
+
+  function quickResult(plan) {
+    const group = result.groups[0];
+    const stock = plan.stocks.find(stock => stock.id === plan.quick.stockId);
+    const heading = `<div class="hero-head"><h2>${plan.quick.subMode === "pellet_resuspend" ? "离心重悬" : "配液结果"}${plan.example ? '<span class="sample-label">示例</span>' : ""}</h2>
+      ${button("copy-summary", "复制", group && !group.error && group.enabled ? "" : "disabled")}</div>`;
+    if (!group?.enabled || group.error) {
+      const pending = emptyCount(stock) || (stockMode(stock) === "hemocytometer" && /第 \d+ 格/.test(group?.error ?? ""));
+      const message = pending ? "填入细胞计数即可显示加液量" : group?.error || result.errors[0] || "填入配液参数即可显示加液量";
+      return `<article class="result-card hero is-empty">${heading}<p class="result-empty">${html(message)}</p></article>`;
+    }
+    const recovery = group.concentrationRecovery;
+    const normal = !recovery && !group.pellet;
+    const instructions = recovery ? "" : group.pellet ?
+      volumeCell("重悬应加培养基", group.pelletResuspendMl, true) :
+      `${volumeCell("吸细胞", group.mainVolMl, true)}<div class="volume-plus" aria-hidden="true">+</div>
+      ${volumeCell("加培养基", group.mediumVolMl, true)}`;
+    const pipette = normal ? engine.formatVolume(group.mainVolMl).pipette : "";
+    const tube = group.finalVolMl <= 2 ? "2mL 管" : group.finalVolMl <= 5 ? "5mL 管" : group.finalVolMl <= 15 ? "15mL 管" :
+      group.finalVolMl <= 50 ? "50mL 管" : "";
+    const tools = [pipette, tube].filter(Boolean).join(" / ");
+    const meta = `终体积 ${volume(group.finalVolMl, true, true)} · 工作浓度 ${concentration(group.targetConc)}`;
+    return `<article class="result-card hero${recovery ? " is-warm" : ""}">${heading}
+      ${instructions ? `<dl class="volume-grid${normal ? " hero-volumes" : ""}">${instructions}</dl>` : ""}
+      ${recovery ? resultWarnings(group) : ""}
+      <p class="result-meta">${html(meta)}${tools ? ` · <span>建议 ${html(tools)}</span>` : ""}</p>
+      ${group.reserveDrawMl > 0 ? `<p class="result-meta">${group.pellet ? "重悬后另留样" : "另取原液留样"} ${volume(group.reserveDrawMl, true)}</p>` : ""}
+      ${group.pellet && group.wellPlan && group.pelletResuspendMl > group.finalVolMl ?
+        `<p class="result-meta">重悬后取 ${volume(group.finalVolMl, true)} 铺板</p>` : ""}
+      ${recovery ? "" : resultWarnings(group)}</article>`;
+  }
+
+  const checkSignature = group => JSON.stringify([
+    group.name, group.stockId, group.utdStockId, group.wellPlan?.wells, group.mainVolMl, group.utdVolMl,
+    group.mediumVolMl, group.finalVolMl, group.targetConc, group.transferFromPrevMl,
+    group.carryoverMl, group.reserveDrawMl, group.warnings, group.intermediates,
+  ]);
+  const completed = group => progress[active]?.[group.id] === checkSignature(group);
+
+  function benchCard(group, index, gradient) {
+    const done = completed(group);
+    const heading = `<div class="result-head"><h3>${gradient ? `<span class="step-number">第 ${index + 1} 管</span>` : ""}${html(group.name)}</h3>
+      ${group.error ? "" : button("complete", done ? "已配完 · 撤销" : "已配完", `aria-pressed="${done}"`)}</div>`;
+    const meta = [
+      group.wellPlan?.wells ? `${group.wellPlan.wells} 孔` : "",
+      `终体积 ${volume(group.finalVolMl)}`,
+      group.referencePositivityPct != null ? `参考阳性率 ${numbers.format(group.referencePositivityPct)}%` : "",
+    ].filter(Boolean).join(" · ");
+    let content = "";
+    if (group.error) content = `<p class="muted">${html(group.error)}</p>`;
+    else if (done) content = `<p class="result-meta">${html(meta)}</p>`;
+    else {
+      const transfers = group.transferFromPrevMl != null;
+      const recovery = Boolean(group.concentrationRecovery);
+      const media = transfers ? group.diluentMediumMl : group.mediumVolMl;
+      const draws = recovery ? "" : transfers ?
+        volumeCell(`从 ${group.previousName} 转入`, group.transferFromPrevMl) : group.pellet ?
+          volumeCell("重悬加培养基", group.pelletResuspendMl) : volumeCell("主原液", group.mainVolMl) +
+            (group.utdVolMl > 0 ? volumeCell("补 UTD", group.utdVolMl) : "");
+      const prep = [
+        group.carryoverMl > 0 ? `向下一梯度预留 ${volume(group.carryoverMl)}` : "",
+        gradient && group.retainVolMl > 0 ? `本管实留 ${volume(group.retainVolMl)}` : "",
+        group.reserveDrawMl > 0 ? `另留样 ${volume(group.reserveDrawMl)}` : "",
+      ].filter(Boolean);
+      const stockLabel = !recovery && !transfers && group.stockName && (group.stockName !== group.name || group.utdStockName) ?
+        ` · ${html(group.stockName)}${group.utdStockName ? ` + ${html(group.utdStockName)}` : ""}` : "";
+      content = `<p class="result-meta">${html(meta)}${stockLabel}</p>
+        <dl class="volume-grid">${draws}
+          ${!recovery && !group.pellet ? volumeCell("培养基", media) : volumeCell("终体积", group.finalVolMl)}</dl>
+        ${prep.length ? `<p class="result-meta">${html(prep.join(" · "))}</p>` : ""}
+        ${resultWarnings(group)}`;
+    }
+    return `<article class="result-card${done ? " is-complete" : ""}" data-result-id="${html(group.id)}">${heading}${content}</article>`;
+  }
+
+  function stockCheck() {
+    const ledger = result.stockLedger.filter(item => item.status !== "未使用");
+    const warnings = ledger.filter(item => item.status === "存量不足");
+    const unknown = ledger.filter(item => item.status === "存量待录入").length;
+    const status = warnings.length ? `${warnings.length} 管存量不足` :
+      unknown ? `已核对 ${ledger.length - unknown} 管 · ${unknown} 管待录入体积` :
+        ledger.length ? `${ledger.length} 管原液存量足够` : "有配液结果后可核对原液存量";
+    return `<section class="panel ledger"><h2>原液余量核对</h2>
+      <p class="${warnings.length ? "warning" : "muted"}">${html(status)}</p>
+      ${warnings.map(item => `<p class="warning"><strong>${html(item.name)}</strong> · 共需 ${volume(item.demandVolMl)}，现有 ${volume(item.availableVolMl)}${item.deficitVolMl > 0 ? `，缺 ${volume(item.deficitVolMl)}` : ""}</p>`).join("")}
+    </section>`;
+  }
+
+  function refreshResults() {
+    result = engine.calculate(calculationPlan(current()));
+    const quick = $("#quick-result");
+    if (quick) quick.innerHTML = quickResult(current());
+    const list = $("#bench-results");
+    if (list) {
+      const groups = result.groups.filter(group => group.enabled);
+      list.innerHTML = groups.map((group, index) => benchCard(group, index, active === "et_gradient")).join("") ||
+        `<p class="panel muted">${html(result.errors[0] || "填写孔数与计数后即可查看加液量。")}</p>`;
+      $("#bench-progress").textContent = `已配完 ${groups.filter(completed).length} / ${groups.length}`;
+      if ($("#stock-check")) $("#stock-check").innerHTML = stockCheck();
+    }
+    const stocks = new Map(result.stocks.map(stock => [stock.id, stock]));
+    for (const target of all("[data-stock-feedback]", workspace)) {
+      const stock = stocks.get(target.closest("[data-stock-id]").dataset.stockId);
+      const hemo = Boolean(target.closest(".count-widget"));
+      if (!stock || stock.error) {
+        target.textContent = hemo ? "填完各格即可查看浓度" : "展开后填写计数";
+        continue;
+      }
+      target.innerHTML = `<strong>${stock.pellet ? `细胞总数 ${numbers.format(stock.availableCells)} 个` :
+        `活浓度 ${numbers.format(stock.liveConc)} cells/mL`}</strong>
+        ${stock.cvPct != null ? `<span class="cv-badge">CV ${numbers.format(stock.cvPct)}%</span>` : ""}
+        ${stock.viabilityPct != null ? `<span>活率 ${numbers.format(stock.viabilityPct)}%</span>` : ""}
+        ${hemo && stock.warnings.length ? `<p class="warning">${html(stock.warnings.join(" · "))}</p>` : ""}`;
+    }
+  }
+
+  function render({ reset = false } = {}) {
+    const open = reset ? null : new Map(all("details[data-detail]", workspace).map(node => [node.dataset.detail, node.open]));
+    for (const control of all("[data-scenario]")) control.setAttribute("aria-pressed", String(control.dataset.scenario === active));
+    const plan = current();
+    workspace.innerHTML = active === "quick" ? quickView(plan) : active === "batch" ? batchView(plan) : gradientView(plan);
+    if (open) for (const node of all("details[data-detail]", workspace)) {
+      if (open.has(node.dataset.detail)) node.open = open.get(node.dataset.detail);
+    }
+    refreshResults();
+  }
+
+  function modal(title, content) {
+    if (!dialog.open) modalOrigin = document.activeElement;
+    $("#dialog-title").textContent = title;
+    const body = $("#dialog-content");
+    body.innerHTML = content;
+    if (!dialog.open) dialog.showModal();
+    return body;
+  }
+
+  dialog.addEventListener("close", () => {
+    if (dialog.open) return;
+    if (modalOrigin?.isConnected) modalOrigin.focus({ preventScroll: true });
+    modalOrigin = null;
+  });
+
+  async function doAction(callback) {
+    try { await callback(); }
+    catch (error) {
+      if (!dialog.open) return notify(error.message || "操作未完成");
+      const body = $("#dialog-content");
+      let status = $("[data-dialog-error]", body);
+      if (!status) {
+        status = document.createElement("p");
+        status.className = "note";
+        status.dataset.dialogError = "";
+        status.setAttribute("role", "status");
+        body.append(status);
+      }
+      status.textContent = error.message || "操作未完成";
+    }
+  }
+
+  function portablePlan() {
+    const plan = calculationPlan(current());
+    const quick = current().quick?.subMode === "pellet_resuspend" ? { ...plan.quick, subMode: "pellet_resuspend" } : plan.quick;
+    return { ...plan, quick, stocks: plan.stocks.map(({ link, flowSource, ...stock }) => stock) };
+  }
+
+  async function copyText(text) {
+    try {
+      if (!navigator.clipboard) throw new Error();
+      await navigator.clipboard.writeText(text);
+    } catch {
+      const origin = document.activeElement;
+      const buffer = document.createElement("textarea");
+      buffer.value = text;
+      buffer.className = "sr-only";
+      (dialog.open ? dialog : document.body).append(buffer);
+      buffer.select();
+      let copied = false;
+      try { copied = document.execCommand("copy"); }
+      finally { buffer.remove(); origin?.focus({ preventScroll: true }); }
+      if (!copied) throw new Error("剪贴板不可用，请选中文字手动复制。");
+    }
+    notify("已复制");
+  }
+
+  function download(name, data, type) {
+    const url = URL.createObjectURL(new Blob([data], { type }));
+    const anchor = document.createElement("a");
+    anchor.href = url;
+    anchor.download = name;
+    anchor.click();
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
+  }
+
+  const jsonExport = () => download("cell-prep.json", JSON.stringify(portablePlan(), null, 2), "application/json");
+
+  function graphic(url) {
+    try {
+      const qr = qrcodegen.QrCode.encodeText(url, qrcodegen.QrCode.Ecc.LOW);
+      let path = "";
+      for (let y = 0; y < qr.size; y++) {
+        for (let x = 0; x < qr.size; x++) {
+          if (qr.getModule(x, y)) path += `M${x},${y}h1v1h-1z`;
+        }
+      }
+      const size = qr.size + 8;
+      return `<svg class="qr" role="img" aria-label="分享方案二维码" viewBox="-4 -4 ${size} ${size}" shape-rendering="crispEdges">
+        <rect x="-4" y="-4" width="${size}" height="${size}" fill="white"/><path d="${path}" fill="black"/></svg>`;
+    } catch {
+      return '<p class="note">方案链接过长，无法生成二维码。可复制链接或导出 JSON。</p>';
+    }
+  }
+
+  function encodeBytes(bytes) {
+    let binary = "";
+    for (let i = 0; i < bytes.length; i += 8192) binary += String.fromCharCode(...bytes.subarray(i, i + 8192));
+    return btoa(binary).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
+  }
+
+  async function shortCode(encoded) {
+    if (typeof CompressionStream !== "function") return encoded;
+    const stream = new Blob([encoded]).stream().pipeThrough(new CompressionStream("gzip"));
+    return `z_${encodeBytes(new Uint8Array(await new Response(stream).arrayBuffer()))}`;
+  }
+
+  async function decode(input) {
+    const text = input.trim();
+    if (text.startsWith("{")) return JSON.parse(text);
+    const marker = text.indexOf("#plan=");
+    const payload = marker >= 0 ? text.slice(marker + 6) : text.replace(/^plan=/, "");
+    if (!payload.startsWith("z_")) return engine.decodePlan(payload);
+    if (!/^[\w-]{1,360000}$/.test(payload.slice(2))) throw new Error("配液方案码无效");
+    if (typeof DecompressionStream !== "function") throw new Error("当前浏览器无法读取压缩方案码，请导入 JSON。");
+    const bytes = Uint8Array.from(atob(payload.slice(2).replace(/-/g, "+").replace(/_/g, "/")), char => char.charCodeAt(0));
+    const reader = new Blob([bytes]).stream().pipeThrough(new DecompressionStream("gzip")).getReader();
+    const decoder = new TextDecoder();
+    let size = 0;
+    let expanded = "";
+    try {
+      for (;;) {
+        const { value, done } = await reader.read();
+        if (done) return engine.decodePlan(expanded + decoder.decode());
+        size += value.byteLength;
+        if (size > 350000) throw new Error("方案过大");
+        expanded += decoder.decode(value, { stream: true });
+      }
+    } finally { await reader.cancel().catch(() => {}); }
+  }
+
+  function sharePlan() {
+    const encoded = engine.encodePlan(portablePlan()).slice(6);
+    const currentUrl = `${location.origin}${location.pathname}`;
+    const local = ["localhost", "127.0.0.1", "::1", "[::1]"].includes(location.hostname) ||
+      location.hostname.endsWith(".localhost");
+    const isWeb = ["https:", "http:"].includes(location.protocol);
+    const base = location.protocol === "https:" && !local ? currentUrl : publicUrl;
+    const link = (code, useCurrent) => `${useCurrent ? currentUrl : base}#plan=${code}`;
+    let code = encoded;
+    const loading = encoded.length > 950;
+    const body = modal("发到手机", `<div class="share-graphic" data-share-graphic>
+      ${loading ? '<p class="muted" role="status">正在生成二维码…</p>' : graphic(link(code, false))}</div>
+      <p class="muted" data-share-note></p>
+      ${isWeb && base !== currentUrl ? toggle("currentShareUrl", "改用当前网址", false) : ""}
+      ${field("shareUrl", "分享链接", loading ? "" : link(code, false), { attrs: "readonly" })}
+      <div class="share-actions button-row">
+        ${button("copy-link", "复制链接", loading ? "disabled" : "", "primary")}
+        ${button("copy-code", "复制纯文本方案码", loading ? "disabled" : "")}
+        ${button("export-json", "导出 JSON")}
+        ${button("import-plan", "导入方案码")}
+      </div>`);
+    const urlField = $("[data-field=shareUrl]", body);
+    const useCurrent = $("[data-field=currentShareUrl]", body);
+    const shareNote = $("[data-share-note]", body);
+    const note = () => useCurrent?.checked ?
+      (local ? "此网址仅能在当前设备打开" : "手机需能访问此服务器") :
+      (base === publicUrl ? "手机扫码直接打开公网离线版（无需连电脑，断网可用）" : "手机扫码打开此页面，首次加载后可离线使用");
+    const updateShare = () => {
+      if (!dialog.open || !urlField.isConnected) return;
+      const url = link(code, useCurrent?.checked);
+      $("[data-share-graphic]", body).innerHTML = graphic(url);
+      urlField.value = url;
+      shareNote.textContent = note();
+      $("[data-action=copy-link]", body).disabled = false;
+      $("[data-action=copy-code]", body).disabled = false;
+    };
+    shareNote.textContent = note();
+    if (useCurrent) useCurrent.onchange = updateShare;
+    $("[data-action=copy-link]", body).onclick = () => doAction(() => copyText(urlField.value));
+    $("[data-action=copy-code]", body).onclick = () => doAction(() => copyText(code));
+    if (loading) return shortCode(encoded).then(value => { code = value; }, () => {}).then(updateShare);
+  }
+
+  function replacePlan(incoming, { checks } = {}) {
+    const next = recover(incoming);
+    active = next.scenario;
+    plans[active] = next;
+    progress[active] = checks ?? Object.create(null);
+    if (next.tinyThresholdUl != null && Number.isFinite(Number(next.tinyThresholdUl))) tinyThreshold = next.tinyThresholdUl;
+    batchStep = "bench";
+    expandedStocks.clear();
+    render({ reset: true });
+    dirty();
+    window.scrollTo(0, 0);
+  }
+
+  function importPlan() {
+    const body = modal("导入方案码或 JSON", `${field("planImport", "粘贴链接、方案码或 JSON", "", { type: "textarea" })}
+      ${field("planFile", "选择 JSON 文件", "", { type: "file", attrs: 'accept=".json,application/json"' })}
+      <div class="button-row">${button("confirm-import", "导入", "", "primary")}</div>`);
+    const confirm = $("[data-action=confirm-import]", body);
+    confirm.onclick = () => doAction(async () => {
+      confirm.disabled = true;
+      try {
+        const file = $("[data-field=planFile]", body).files[0];
+        if (file?.size > 400000) throw new Error("方案过大，请使用 400 KB 以内的 JSON 文件。");
+        const incoming = await decode(file ? await file.text() : $("[data-field=planImport]", body).value);
+        if (!dialog.open || !confirm.isConnected) return;
+        replacePlan(incoming);
+        dialog.close();
+        notify("已导入方案");
+      } finally { confirm.disabled = false; }
+    });
+  }
+
+  function moreMenu() {
+    modal("更多 / 导出", `<div class="menu-grid">
+      ${button("copy-summary", "复制中文汇总")}
+      ${button("export-xlsx", "导出 .xlsx")}
+      ${button("history", "历史记录")}
+      ${button("import-plan", "导入方案码 / JSON")}
+      ${button("lab-note", "Lab-Note 联动")}
+      ${button("write-count", "核对并回写计数")}
+      </div><div class="field-grid">
+      ${num("tinyThreshold", "微量提醒阈值 (µL)", tinyThreshold)}
+      ${select("theme", "外观", read("theme", "auto"), [["auto", "跟随系统"], ["light", "浅色"], ["dark", "深色"]])}
+      </div>`);
+  }
+
+  function setTheme(value) {
+    if (value === "light" || value === "dark") document.documentElement.dataset.theme = value;
+    else delete document.documentElement.dataset.theme;
+  }
+
+  function historyMenu() {
+    const records = read("records", []);
+    const rows = records.map(record => `<li><div><strong>${html(record.plan?.title || "配液方案")}</strong>
+      <p class="muted">${html(new Date(record.savedAt).toLocaleString("zh-CN"))}</p></div>
+      ${button("restore-record", "恢复", `data-id="${html(record.id)}"`)}</li>`).join("");
+    modal("历史记录", `<div class="button-row">${button("save-record", "保存本次方案", "", "primary")}</div>
+      ${rows ? `<ul class="history-list">${rows}</ul>` : '<p class="muted">暂无本机配液记录。</p>'}`);
+  }
+
+  function updateConnection() {
+    const dot = $("#connection");
+    const status = navigator.onLine === false ? "offline" : bridgeConnected ? "online" : "local";
+    const label = { offline: "离线", online: "已连接 Lab-Note", local: "本机计算" }[status];
+    dot.dataset.state = status;
+    dot.setAttribute("aria-label", label);
+    dot.title = label;
+  }
+
+  async function linkContainer(stock) {
+    const containers = await bridge.listContainers();
+    bridgeConnected = true;
+    updateConnection();
+    const body = modal("关联 Lab-Note 容器", `${select("container", "在培养容器", "", [["", "选择容器"],
+      ...containers.map(item => [item.id, item.name || item.id])])}<div data-well-picker></div>
+      ${containers.length ? "" : '<p class="muted">暂无可关联的在培养容器。</p>'}
+      <div class="button-row">${button("confirm-container", "确认关联", "disabled", "primary")}</div>`);
+    const picker = $("[data-well-picker]", body);
+    const confirm = $("[data-action=confirm-container]", body);
+    let container;
+    $("[data-field=container]", body).onchange = event => {
+      container = containers.find(item => item.id === event.target.value);
+      confirm.disabled = true;
+      picker.innerHTML = container ? select("well", "孔位", "", [["", "选择孔位"],
+        ...container.wells.map(item => [item.well, `${item.well} · ${item.cell}`])]) : "";
+    };
+    picker.onchange = event => { confirm.disabled = !event.target.value; };
+    confirm.onclick = () => {
+      stock.link = { containerId: container.id, name: container.name, well: $("[data-field=well]", picker).value };
+      dialog.close();
+      render();
+      dirty();
+    };
+  }
+
+  async function selectFlow(stock) {
+    const listing = await bridge.listFlowRecords();
+    bridgeConnected = true;
+    updateConnection();
+    const body = modal("读取 Lab-Note 流式结果", `${select("flowRecord", "流式记录", "", [["", "选择流式记录"],
+      ...listing.map(item => [item.id, `${item.id} · ${item.title}`])])}<div data-flow-picker></div>
+      <div class="button-row">${button("confirm-flow", "采用阳性率", "disabled", "primary")}</div>`);
+    const record = $("[data-field=flowRecord]", body);
+    const picker = $("[data-flow-picker]", body);
+    const confirm = $("[data-action=confirm-flow]", body);
+    let results = [];
+    let request = 0;
+    record.onchange = () => doAction(async () => {
+      const selected = record.value;
+      const version = ++request;
+      confirm.disabled = true;
+      picker.textContent = "";
+      if (!selected) return;
+      const rows = await bridge.readFlow(selected);
+      if (version !== request || !dialog.open || !record.isConnected) return;
+      results = rows;
+      picker.innerHTML = rows.length ? select("flowResult", "阳性率结果", "", [["", "选择结果"],
+        ...rows.map((item, index) => [index, `${item.label} · ${item.percent}%`])]) :
+        '<p class="muted">该记录没有可用的阳性率。</p>';
+    });
+    picker.onchange = event => { confirm.disabled = event.target.value === ""; };
+    confirm.onclick = () => {
+      const selected = results[$("[data-field=flowResult]", picker).value];
+      stock.positivityPct = selected.percent;
+      stock.positiveEvents = "";
+      stock.singletEvents = "";
+      stock.carByEvents = false;
+      stock.flowSource = { recordId: record.value, label: selected.label };
+      dialog.close();
+      render();
+      dirty();
+    };
+  }
+
+  function labNoteMenu() {
+    const plan = current();
+    modal("Lab-Note 联动", `<p class="muted">选择本方案的原液及在培养孔位。</p>
+      ${select("bridgeStock", "原液", plan.stocks[0]?.id, plan.stocks.map(stock => [stock.id, stock.name]))}
+      <div class="button-row">${button("bridge-link", "关联容器", plan.stocks.length ? "" : "disabled", "primary")}
+      ${button("write-count", "核对并回写计数")}</div>`);
+  }
+
+  function writeCount() {
+    const candidates = current().stocks.filter(stock => stock.link &&
+      result.stocks.some(item => item.id === stock.id && !item.budget && !item.error));
+    if (!candidates.length) {
+      throw new Error("请先录入有效计数，并在 Lab-Note 联动中关联容器和孔位。");
+    }
+    const body = modal("写入计数到 Lab-Note", `${select("countStock", "原液", candidates[0].id, candidates.map(stock => [stock.id, stock.name]))}
+      ${field("countTime", "计数时间（北京时间，可选）", "", { type: "datetime-local" })}
+      ${field("countDetails", "计数说明", "", { type: "textarea" })}
+      <div class="button-row">${button("preview-count", "核对写入内容", "", "primary")}</div>`);
+    const preview = $("[data-action=preview-count]", body);
+    preview.onclick = () => doAction(async () => {
+      preview.disabled = true;
+      try {
+        const stock = candidates.find(item => item.id === $("[data-field=countStock]", body).value);
+        const count = result.stocks.find(item => item.id === stock.id);
+        const total = count.pellet;
+        const prepared = await bridge.prepareCount({
+          link: stock.link, mode: total ? "total" : "concentration",
+          coefficient: total ? count.availableCells : count.effectiveConc, exponent: 0,
+          unit: total ? "cells" : "cells/mL", volumeValue: count.stockVolMl ?? "", volumeUnit: "mL",
+          measuredAt: $("[data-field=countTime]", body).value,
+          details: $("[data-field=countDetails]", body).value || count.methodSummary,
+        });
+        if (!dialog.open || !preview.isConnected) return;
+        const { target, cellCount } = prepared;
+        const review = modal("确认写入计数", `<p><strong>${html(target.name)} · ${html(target.well)}</strong> · ${html(target.cell)}</p>
+          <p>${html(numbers.format(Number(cellCount.coefficient)))} ${html(cellCount.unit)}
+          ${cellCount.volume_value ? ` · ${html(cellCount.volume_value)} ${html(cellCount.volume_unit)}` : ""}</p>
+          <p>${html(cellCount.measured_at.replace("T", " "))} · ${html(prepared.details)}</p>
+          <div class="button-row">${button("confirm-count", "确认写入 Lab-Note", "", "primary")}</div>`);
+        const confirm = $("[data-action=confirm-count]", review);
+        confirm.onclick = () => doAction(async () => {
+          confirm.disabled = true;
+          try {
+            const receipt = await bridge.postCount(prepared);
+            if (dialog.open && confirm.isConnected) dialog.close();
+            notify(`已写入 Lab-Note · 版本 ${receipt.revision}`);
+          } finally { confirm.disabled = false; }
+        });
+      } finally { preview.disabled = false; }
+    });
+  }
+
+  function ownerOf(node) {
+    const plan = current();
+    const row = node.closest("[data-stock-id], [data-plate-id], [data-group-id], [data-owner]");
+    if (!row) return;
+    const { stockId, plateId, groupId, owner } = row.dataset;
+    if (stockId) return plan.stocks.find(stock => stock.id === stockId);
+    if (plateId) return plan.plates.find(plate => plate.id === plateId);
+    if (groupId) return plan.groups.find(group => group.id === groupId);
+    return owner === "plan" ? plan : plan[owner];
+  }
+
+  function loadPreset(value) {
+    if (value === "example") replacePlan(fromPreset("batch"));
+    else if (value === "blank") {
+      const blank = { version: 1, title: "批量配液", scenario: "batch", stocks: [newStock("原液 1")],
+        plates: [newPlate("板 1")], groups: [] };
+      blank.groups.push(newGroup(blank));
+      replacePlan(blank);
+      batchStep = "edit";
+      render({ reset: true });
+    } else if (value.startsWith("template:")) {
+      const template = read("templates", []).find(item => item.id === value.slice(9));
+      if (template) replacePlan(template.plan);
+    }
+  }
+
+  const structural = {
+    mode(stock, value) {
+      if (stockMode(stock) === value) return;
+      stock.mode = value;
+      stock.subMode = value === "total" ? "total_with_vol" : "live_conc";
+    },
+    habit(stock, value) {
+      stock.habit = value;
+      tapStates.delete(stock);
+    },
+    grid(stock, value) {
+      stock.grid = value;
+      stock.squares = gridSize[value] ?? stock.squares ?? 4;
+      tapStates.delete(stock);
+    },
+    dfPreset(stock, value) {
+      customDf.delete(stock);
+      if (value === "custom") customDf.add(stock);
+      else {
+        stock.df = Number(value);
+        structural.dfByVolume(stock, false);
+      }
+    },
+    dfByVolume(stock, value) {
+      stock.dfByVolume = value;
+      if (!value) stock.sampleUl = stock.diluentUl = "";
+    },
+    carByEvents(stock, value) {
+      stock.carByEvents = value;
+      if (!value) stock.positiveEvents = stock.singletEvents = "";
+    },
+    budgetMode(stock, value) { stock.mode = value ? "budget" : "counter"; },
+    enterTotal(stock, value) { stock.subMode = value ? "total_and_viability" : "live_conc"; },
+    carMatch(group, value) { group.matchMode = value ? "car_match" : ""; },
+  };
+
+  function updateValue(node, name, value, redraw = false) {
+    const owner = node.closest("[data-reserve]") ? current().quick : ownerOf(node);
+    if (!owner) return;
+    current().example = false;
+    if (Object.hasOwn(structural, name)) {
+      structural[name](owner, value);
+      redraw = true;
+    } else if (node.dataset.index != null) {
+      const entries = [...list(owner[name])];
+      entries[Number(node.dataset.index)] = value;
+      owner[name] = entries;
+    } else if (name === "plateWells") {
+      owner.plateWells ??= owner.plateId ? { [owner.plateId]: owner.wells } : {};
+      Object.defineProperty(owner.plateWells, node.dataset.plateCount,
+        { value, enumerable: true, writable: true, configurable: true });
+    } else {
+      owner[name] = value;
+      if (name === "targetUnit" && owner.targetConcValue === undefined) {
+        const valueField = $("[data-field=targetConcValue]", workspace);
+        owner.targetConcValue = valueField.value;
+      }
+    }
+    if (redraw || ["showDead", "refStockId"].includes(name)) render();
+    else refreshResults();
+    dirty();
+  }
+
+  function handleField(event) {
+    const node = event.target;
+    const name = node.dataset.field;
+    const discrete = node.matches('select, input[type="checkbox"]');
+    if (!name || (event.type === "change") !== discrete) return;
+    const value = node.type === "checkbox" ? node.checked : node.value;
+    if (name === "theme") {
+      setTheme(value);
+      write("theme", value);
+    } else if (name === "tinyThreshold") {
+      tinyThreshold = value;
+      refreshResults();
+      dirty();
+    } else if (name === "loadPreset") doAction(() => loadPreset(value));
+    else if (name === "tapVibrate" || name === "tapBeep") {
+      tapSettings[name === "tapVibrate" ? "vibrate" : "beep"] = value;
+      write("tap-settings", tapSettings);
+    } else if (workspace.contains(node)) updateValue(node, name, value);
+  }
+
+  function feedback() {
+    if (tapSettings.vibrate) navigator.vibrate?.(20);
+    if (!tapSettings.beep || !window.AudioContext) return;
+    audio ??= new AudioContext();
+    audio.resume().catch(() => {});
+    const oscillator = audio.createOscillator();
+    const gain = audio.createGain();
+    gain.gain.value = 0.05;
+    oscillator.frequency.value = 660;
+    oscillator.connect(gain).connect(audio.destination);
+    oscillator.start();
+    oscillator.stop(audio.currentTime + 0.05);
+  }
+
+  function tap(stock, control) {
+    const state = tapState(stock);
+    const action = control.dataset.action;
+    if (action === "tap-undo") {
+      const last = state.undo.pop();
+      if (!last) return;
+      state.index = last.index;
+      stock.liveCounts = last.liveCounts;
+      stock.deadCounts = last.deadCounts;
+    } else {
+      const { index } = state;
+      if (index >= squareCount(stock)) return;
+      state.undo.push({ index, liveCounts: stock.liveCounts, deadCounts: stock.deadCounts });
+      const next = action === "tap-next";
+      for (const [name, increment] of [["liveCounts", "tap-live"], ["deadCounts", "tap-dead"]]) {
+        const entries = [...list(stock[name])];
+        if (next || action === increment) entries[index] = Number(entries[index] || 0) + Number(!next);
+        stock[name] = entries;
+      }
+      if (next) state.index++;
+      else feedback();
+    }
+    const pad = control.closest("[data-tap-pad]");
+    const parent = pad.parentElement;
+    pad.outerHTML = tapPad(stock);
+    const replacement = $("[data-tap-pad]", parent);
+    ($(`[data-action="${action}"]:enabled`, replacement) || $("button:enabled", replacement))?.focus({ preventScroll: true });
+    current().example = false;
+    refreshResults();
+    dirty();
+  }
+
+  async function toggleWakeLock() {
+    if (wakeLock) return wakeLock.release();
+    if (!navigator.wakeLock) throw new Error("当前浏览器不支持屏幕常亮。");
+    const lock = await navigator.wakeLock.request("screen");
+    wakeLock = lock;
+    $("[data-action=wake-lock]")?.setAttribute("aria-pressed", "true");
+    lock.addEventListener("release", () => {
+      if (wakeLock !== lock) return;
+      wakeLock = null;
+      $("[data-action=wake-lock]")?.setAttribute("aria-pressed", "false");
+    }, { once: true });
+  }
+
+  function saveRecord() {
+    const record = { id: id("prep"), plan: current(), checks: progress[active], savedAt: new Date().toISOString() };
+    if (write("records", [record, ...read("records", [])])) {
+      historyMenu();
+      notify("配液记录已保存");
+    }
+  }
+
+  function restoreRecord(control) {
+    const record = read("records", []).find(item => item.id === control.dataset.id);
+    if (!record) return;
+    replacePlan(record.plan, { checks: record.checks });
+    dialog.close();
+  }
+
+  const actions = {
+    "close-dialog": () => dialog.close(),
+    "share-plan": sharePlan,
+    more: moreMenu,
+    history: historyMenu,
+    "save-record": saveRecord,
+    "restore-record": (_, control) => restoreRecord(control),
+    "import-plan": importPlan,
+    "export-json": jsonExport,
+    "export-xlsx": () => download("cell-prep.xlsx", window.CellPrepXlsx.buildWorkbook(calculationPlan(current()), result),
+      "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"),
+    "copy-summary": () => copyText(engine.summary(calculationPlan(current()), result)),
+    "lab-note": labNoteMenu,
+    "bridge-link": () => linkContainer(current().stocks.find(stock => stock.id === $("[data-field=bridgeStock]", dialog).value)),
+    "link-container": linkContainer,
+    "select-flow": selectFlow,
+    "write-count": writeCount,
+    "wake-lock": toggleWakeLock,
+    complete: (_, control) => {
+      const group = result.groups.find(item => item.id === control.closest("[data-result-id]").dataset.resultId);
+      if (!group || group.error) return;
+      const checks = progress[active] ??= Object.create(null);
+      if (completed(group)) delete checks[group.id];
+      else Object.defineProperty(checks, group.id,
+        { value: checkSignature(group), enumerable: true, writable: true, configurable: true });
+      refreshResults();
+      const card = all("[data-result-id]", workspace).find(item => item.dataset.resultId === group.id);
+      $("[data-action=complete]", card)?.focus({ preventScroll: true });
+      dirty();
+    },
+  };
+
+  const editActions = {
+    "stock-details": stock => {
+      if (!expandedStocks.delete(stock.id)) expandedStocks.add(stock.id);
+    },
+    "add-reading": stock => { stock.readings = [...list(stock.readings), ""].slice(0, 4); },
+    "drop-reading": stock => { stock.readings = list(stock.readings).slice(0, -1); },
+    "unlink-container": stock => { delete stock.link; },
+    "add-stock": (_, plan) => plan.stocks.push(newStock(`原液 ${plan.stocks.length + 1}`)),
+    "remove-stock": (stock, plan) => {
+      if (plan.stocks.length <= 1) return;
+      plan.stocks = plan.stocks.filter(item => item !== stock);
+      expandedStocks.delete(stock.id);
+      for (const group of [plan.quick, plan.gradient, ...plan.groups].filter(Boolean)) {
+        for (const name of ["stockId", "refStockId", "utdStockId"]) {
+          if (group[name] === stock.id) group[name] = "";
+        }
+      }
+    },
+    "add-plate": (_, plan) => plan.plates.push(newPlate(`板 ${plan.plates.length + 1}`)),
+    "remove-plate": (plate, plan) => {
+      plan.plates = plan.plates.filter(item => item !== plate);
+      for (const group of plan.groups) {
+        if (group.plateId === plate.id) group.plateWells ??= {};
+        if (group.plateWells) delete group.plateWells[plate.id];
+      }
+    },
+    "add-group": (_, plan) => plan.groups.push(newGroup(plan)),
+    "remove-group": (group, plan) => { plan.groups = plan.groups.filter(item => item !== group); },
+  };
+
+  document.addEventListener("input", handleField);
+  document.addEventListener("change", handleField);
+  document.addEventListener("click", event => {
+    const control = event.target.closest("button");
+    if (!control || control.disabled) return;
+    const { action, scenario, batchStep: step, choice, value } = control.dataset;
+    if (scenario && scenario !== active) {
+      active = scenario;
+      plans[active] ??= fromPreset(active);
+      if (active !== "batch") wakeLock?.release().catch(() => {});
+      render({ reset: true });
+      dirty();
+      window.scrollTo(0, 0);
+    } else if (step && step !== batchStep) {
+      batchStep = step;
+      render({ reset: true });
+      $(`[data-batch-step="${step}"]`)?.focus({ preventScroll: true });
+    } else if (choice) {
+      const label = control.closest("[role=group]").getAttribute("aria-label");
+      updateValue(control, choice, value, true);
+      all(`[data-choice="${choice}"]`, workspace).find(button =>
+        button.dataset.value === value && button.closest("[role=group]").getAttribute("aria-label") === label &&
+        ownerOf(button) === ownerOf(control))?.focus({ preventScroll: true });
+    } else if (action && Object.hasOwn(actions, action)) doAction(() => actions[action](ownerOf(control), control));
+    else if (action?.startsWith("tap-")) doAction(() => tap(ownerOf(control), control));
+    else if (action && Object.hasOwn(editActions, action)) {
+      editActions[action](ownerOf(control), current());
+      render();
+      dirty();
+    }
+  });
+  workspace.addEventListener("keydown", event => {
+    const pad = event.target.closest("[data-tap-pad]");
+    if (!pad || event.key !== "Enter" || event.target.matches("button, input")) return;
+    event.preventDefault();
+    $("[data-action=tap-next]", pad).click();
+  });
+
+  function loadHash() {
+    const hash = location.hash;
+    const request = ++activeHash;
+    if (!hash.startsWith("#plan=")) return;
+    doAction(async () => {
+      const incoming = await decode(hash);
+      if (request !== activeHash || location.hash !== hash) return;
+      replacePlan(incoming);
+      history.replaceState(null, "", location.pathname + location.search);
+      notify("已导入分享方案");
+    });
+  }
+
+  window.addEventListener("hashchange", loadHash);
+  window.addEventListener("online", updateConnection);
+  window.addEventListener("offline", updateConnection);
+  window.addEventListener("pagehide", () => { if (draftTimer != null) saveDraft(); });
+  setTheme(read("theme", "auto"));
+  updateConnection();
+  render();
+  loadHash();
+  if (navigator.serviceWorker && ["http:", "https:"].includes(location.protocol)) {
+    navigator.serviceWorker.register("./sw.js").catch(() => {});
+  }
+})();

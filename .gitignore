@@ -330,3 +330,16 @@
 !/app/desktop_updater.py
 !/desktop-tauri/src-tauri/src/updater.rs
 !/tests/test_desktop_updater.py
+!/docs/cell-prep/
+!/docs/cell-prep/app.js
+!/docs/cell-prep/bridge.js
+!/docs/cell-prep/engine.js
+!/docs/cell-prep/icon-192.png
+!/docs/cell-prep/icon-512.png
+!/docs/cell-prep/index.html
+!/docs/cell-prep/manifest.webmanifest
+!/docs/cell-prep/presets.js
+!/docs/cell-prep/qrcodegen.js
+!/docs/cell-prep/style.css
+!/docs/cell-prep/sw.js
+!/docs/cell-prep/xlsx-writer.js

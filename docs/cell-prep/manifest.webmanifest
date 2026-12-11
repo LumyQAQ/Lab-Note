@@ -1,0 +1,16 @@
+{
+  "id": "./",
+  "name": "Cell Prep · 细胞备液",
+  "short_name": "Cell Prep",
+  "description": "细胞计数、铺板配液和实验台操作记录",
+  "lang": "zh-CN",
+  "start_url": "./",
+  "scope": "./",
+  "display": "standalone",
+  "background_color": "#f4efe5",
+  "theme_color": "#214a43",
+  "icons": [
+    {"src": "./icon-192.png", "sizes": "192x192", "type": "image/png", "purpose": "any"},
+    {"src": "./icon-512.png", "sizes": "512x512", "type": "image/png", "purpose": "any maskable"}
+  ]
+}
