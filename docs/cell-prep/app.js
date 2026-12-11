@@ -9,6 +9,7 @@
   const workspace = $("#workspace");
   const dialog = $("#dialog");
   const publicUrl = "https://lumyqaq.github.io/Lab-Note/cell-prep/";
+  const publicEdition = document.documentElement.dataset.edition === "public";
   const key = (name) => `cell-prep.v1.${name}`;
   const id = (prefix) => `${prefix}-${globalThis.crypto?.randomUUID?.() ?? Math.random().toString(36).slice(2)}`;
   const html = (value) => String(value ?? "").replace(/[&<>"']/g, char => ({
@@ -188,6 +189,7 @@
   }
 
   function linkControls(stock) {
+    if (publicEdition) return button("about-lab", "了解 Lab Note 的孔位记录", 'aria-haspopup="dialog"', "lab-link");
     const label = stock.link ? `已关联 ${stock.link.name || stock.link.containerId} ${stock.link.well}` : "";
     return `<div class="button-row">${button("link-container", "关联 Lab-Note 容器")}
       ${stock.link ? button("unlink-container", "解除关联") : ""}</div>${label ? `<p class="muted">${html(label)}</p>` : ""}`;
@@ -338,7 +340,7 @@
         ${num("positiveEvents", "双阳事件数", stock.positiveEvents, { numeric: "numeric" })}
         ${num("singletEvents", "单细胞事件数", stock.singletEvents, { numeric: "numeric" })}</div>` :
         num("positivityPct", "CAR⁺ 阳性率 (%)", stock.positivityPct)}
-      <div class="button-row">${button("select-flow", "从 Lab-Note 读取流式")}</div>
+      ${publicEdition ? "" : `<div class="button-row">${button("select-flow", "从 Lab-Note 读取流式")}</div>`}
       ${stock.flowSource ? `<p class="muted">${html(stock.flowSource.label)}</p>` : ""}
     </div>`;
   }
@@ -836,14 +838,50 @@
     });
   }
 
+  function aboutLab() {
+    const site = new URL("../", publicUrl).href;
+    const examples = [
+      ["A1", "初始培养", "Day 0", "登记接种", "Day 2", "转入 B1、B2"],
+      ["A2", "对照组", "Day 0", "登记接种", "Day 2", "完成换液"],
+      ["A3", "对照组", "Day 0", "登记接种", "Day 2", "记录显微观察"],
+      ["B1", "实验组", "Day 2", "从 A1 传入", "Day 4", "关联流式检测"],
+      ["B2", "实验组", "Day 2", "从 A1 传入", "Day 4", "计数 1.2 × 10⁶ 个/mL"],
+      ["B3", "留样组", "Day 1", "登记接种", "Day 4", "冻存至 2 号盒 C3"],
+    ];
+    const body = modal("Lab Note 实验工作台", `<div class="lab-intro">
+      <p>把计数记到具体孔位，之后就能沿着这个孔查到细胞来源、培养过程和实验结果。</p>
+      <div class="lab-demo">
+        <p class="lab-demo-label">示例孔板 · 点选孔位查看记录</p>
+        <div class="lab-demo-grid" role="group" aria-label="示例孔板">
+          ${examples.map(([well]) => `<button type="button" data-demo-well="${well}" aria-pressed="false">${well}</button>`).join("")}
+        </div>
+        <div class="lab-example" aria-live="polite" aria-atomic="true"></div>
+      </div>
+      <p class="muted">Lab Note 在电脑本地保存实验记录，手机可配对访问。当前网页版的配液方案保存在此浏览器中。</p>
+      <div class="lab-intro-links">
+        <a href="${site}#workbench" target="_blank" rel="noopener noreferrer">查看工作台 <span aria-hidden="true">↗</span></a>
+        <a href="${site}#versions" target="_blank" rel="noopener noreferrer">下载与安装 <span aria-hidden="true">↗</span></a>
+      </div>
+    </div>`);
+    const wells = all("[data-demo-well]", body);
+    function selectWell(index) {
+      const [well, group, first, from, last, to] = examples[index];
+      wells.forEach((node, i) => node.setAttribute("aria-pressed", String(index === i)));
+      $(".lab-example", body).innerHTML = `<strong>${well} · ${group}</strong>
+        <div><span>${first}</span>${from}</div><div><span>${last}</span>${to}</div>`;
+    }
+    wells.forEach((node, index) => node.onclick = () => selectWell(index));
+    selectWell(4);
+  }
+
   function moreMenu() {
     modal("更多 / 导出", `<div class="menu-grid">
       ${button("copy-summary", "复制中文汇总")}
       ${button("export-xlsx", "导出 .xlsx")}
       ${button("history", "历史记录")}
       ${button("import-plan", "导入方案码 / JSON")}
-      ${button("lab-note", "Lab-Note 联动")}
-      ${button("write-count", "核对并回写计数")}
+      ${publicEdition ? button("about-lab", "了解 Lab Note 实验工作台", "", "lab-discover") :
+        button("lab-note", "Lab-Note 联动") + button("write-count", "核对并回写计数")}
       </div><div class="field-grid">
       ${num("tinyThreshold", "微量提醒阈值 (µL)", tinyThreshold)}
       ${select("theme", "外观", read("theme", "auto"), [["auto", "跟随系统"], ["light", "浅色"], ["dark", "深色"]])}
@@ -861,7 +899,8 @@
       <p class="muted">${html(new Date(record.savedAt).toLocaleString("zh-CN"))}</p></div>
       ${button("restore-record", "恢复", `data-id="${html(record.id)}"`)}</li>`).join("");
     modal("历史记录", `<div class="button-row">${button("save-record", "保存本次方案", "", "primary")}</div>
-      ${rows ? `<ul class="history-list">${rows}</ul>` : '<p class="muted">暂无本机配液记录。</p>'}`);
+      ${rows ? `<ul class="history-list">${rows}</ul>` : '<p class="muted">暂无本机配液记录。</p>'}
+      ${publicEdition ? button("about-lab", "用 Lab Note 按孔位追踪计数 ›", "", "lab-link") : ""}`);
   }
 
   function updateConnection() {
@@ -1168,6 +1207,7 @@
   }
 
   const actions = {
+    "about-lab": aboutLab,
     "close-dialog": () => dialog.close(),
     "share-plan": sharePlan,
     more: moreMenu,

@@ -141,6 +141,56 @@ select:dir(rtl) { background-position: left .65rem center; }
 .brand { gap: .4rem; min-width: 0; }
 .brand h1 { white-space: nowrap; }
 .brand img { flex: none; border-radius: 7px; }
+.brand-intro {
+  display: flex;
+  align-items: center;
+  gap: .4rem;
+  padding: 0;
+  border: 0;
+  font: inherit;
+  text-align: start;
+}
+.brand-intro small {
+  display: block;
+  color: var(--accent);
+  font-size: .75rem;
+  font-weight: 600;
+  line-height: 1.35;
+}
+.lab-discover { grid-column: 1 / -1; background: var(--quiet); color: var(--accent); }
+.lab-link { padding: 0; color: var(--accent); border: 0; text-align: start; }
+.lab-intro { display: grid; gap: 16px; margin-top: 12px; line-height: 1.6; }
+.lab-demo { background: var(--quiet); padding: 16px; border-radius: var(--radius); }
+.lab-demo-label { color: var(--muted); font-size: .875rem; }
+.lab-demo-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 10px;
+  max-width: 17rem;
+  margin: 16px auto;
+}
+.lab-demo-grid button { justify-self: center; width: 48px; height: 48px; border-radius: 50%; }
+.lab-example { padding-block-start: 12px; border-block-start: 1px solid var(--line); }
+.lab-example div { display: flex; gap: 12px; font-size: .9rem; margin-top: 5px; }
+.lab-example div span { flex: none; color: var(--muted); font-variant-numeric: tabular-nums; }
+.lab-intro-links { display: flex; gap: 8px; flex-wrap: wrap; }
+.lab-intro-links a {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex: 1 1 116px;
+  min-height: var(--touch);
+  font-weight: 600;
+  font-size: .9rem;
+  text-decoration: none;
+  gap: .35em;
+  border: 1px solid var(--control-line);
+  border-radius: 8px;
+}
+.lab-intro-links a:first-child { background: var(--accent); color: var(--accent-ink); border-color: var(--accent); }
+@media (hover: hover) {
+  .lab-intro-links a:hover, .lab-link:hover, .brand-intro:hover small { text-decoration: underline; }
+}
 .top-actions { gap: .38rem; }
 .top-actions button { padding-inline: .55rem; font-size: .8125rem; white-space: nowrap; }
 

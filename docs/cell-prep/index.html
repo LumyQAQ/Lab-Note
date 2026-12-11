@@ -1,29 +1,31 @@
 <!doctype html>
-<html lang="zh-CN">
+<html lang="zh-CN" data-edition="public">
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
   <meta name="theme-color" content="#f6f2ea" media="(prefers-color-scheme: light)">
   <meta name="theme-color" content="#171f1b" media="(prefers-color-scheme: dark)">
   <meta name="description" content="计算细胞配液量，逐组核对批量配液。">
-  <title>细胞配液</title>
+  <title>细胞配液 · Lab Note</title>
   <link rel="manifest" href="./manifest.webmanifest">
   <link rel="icon" href="./icon-192.png" sizes="192x192">
   <link rel="apple-touch-icon" href="./icon-192.png">
-  <link rel="stylesheet" href="./style.css?v=2">
+  <link rel="stylesheet" href="./style.css?v=4">
   <script defer src="./engine.js"></script>
   <script defer src="./presets.js?v=3"></script>
   <script defer src="./xlsx-writer.js"></script>
   <script defer src="./qrcodegen.js"></script>
   <script defer src="./bridge.js"></script>
-  <script defer src="./app.js?v=3"></script>
+  <script defer src="./app.js?v=4"></script>
 </head>
 <body>
   <header id="top-bar">
     <div class="frame top-bar-inner">
       <div class="brand">
-        <img alt="" width="28" height="28" src="./icon-192.png">
-        <h1>细胞配液</h1>
+        <h1><button class="brand-intro" type="button" data-action="about-lab" aria-haspopup="dialog" aria-label="细胞配液，了解 Lab Note">
+          <img alt="" width="30" height="30" src="./icon-192.png">
+          <span>细胞配液<small>Lab Note 出品 <span aria-hidden="true">›</span></small></span>
+        </button></h1>
         <span id="connection" role="status" aria-label="本机模式" title="本机模式" data-state="local"></span>
       </div>
       <div class="top-actions">
