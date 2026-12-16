@@ -19,7 +19,7 @@ ROOT = Path(__file__).resolve().parent.parent
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
-from agent_api import discover_runtime, validate_loopback_url
+from agent_api import BATCH_CONTEXT_LIMIT, discover_runtime, validate_loopback_url
 from update_check import read_app_version
 
 SUPPORTED_PROTOCOLS = ('2025-03-26', '2024-11-05')
@@ -29,6 +29,40 @@ class _NoRedirect(urllib.request.HTTPRedirectHandler):
 
 
 _DIRECT_OPENER = urllib.request.build_opener(urllib.request.ProxyHandler({}), _NoRedirect())
+
+BATCH_TARGET_IDS = {
+    'type': 'array', 'uniqueItems': True, 'maxItems': BATCH_CONTEXT_LIMIT,
+    'items': {'type': 'string', 'minLength': 1, 'maxLength': 128},
+}
+BATCH_DRAFT_PROPERTIES = {
+    'revision': {'type': 'integer', 'minimum': 0, 'description': '批量上下文返回的记录版本'},
+    'items': {
+        'type': 'array', 'minItems': 1, 'maxItems': 300,
+        'items': {
+            'type': 'object',
+            'properties': {
+                'action': {
+                    'type': 'string',
+                    'enum': ['check', 'activity', 'plate_contents', 'well_group_save', 'rename', 'record_note'],
+                },
+                'payload': {
+                    'type': 'object',
+                    'description': (
+                        'check 仅需 id；rename 需 id、name；well_group_save 需 id、name、wells；'
+                        'record_note 需实验记录 id、当前 version 与待追加的 details。'
+                        'activity 需 id、wells、occurred_at（实际发生的北京时间，YYYY-MM-DDTHH:MM）及 kind'
+                        '（observe、topup、medium_change、count、note），按需传 details、'
+                        'volume_value 和 volume_unit、exchange_kind（full 或 half）或 cell_count。'
+                        'plate_contents 需 id、wells 与 kind（target_medium、target_effector、medium、pbs），'
+                        '只为尚未登记布局的孔补充已知信息。同批日常操作须使用同一发生时间。'
+                    ),
+                },
+            },
+            'required': ['action', 'payload'],
+            'additionalProperties': False,
+        },
+    },
+}
 
 TOOLS = [
     {
@@ -115,6 +149,54 @@ TOOLS = [
                 'confirm_checked': {'type': 'boolean', 'default': True, 'description': '补液或换液后同时标记今日已核对'},
             },
             'required': ['container_id', 'mode'],
+            'additionalProperties': False,
+        },
+    },
+    {
+        'name': 'lab_note_batch_context',
+        'description': '按完整编号核对批量登记对象。返回记录版本、孔位和培养组，以及指定实验记录的摘要与版本。两类编号合计最多 30 个。',
+        'inputSchema': {
+            'type': 'object',
+            'properties': {'container_ids': BATCH_TARGET_IDS, 'record_ids': BATCH_TARGET_IDS},
+            'anyOf': [{'required': ['container_ids']}, {'required': ['record_ids']}],
+            'additionalProperties': False,
+        },
+    },
+    {
+        'name': 'lab_note_batch_preview',
+        'description': '校验拟登记的批量操作，返回摘要与一次预览对应的票据。预览不写日记。常规交接优先使用 lab_note_offer_draft，让用户在网页核对并保存。',
+        'inputSchema': {
+            'type': 'object',
+            'properties': BATCH_DRAFT_PROPERTIES,
+            'required': ['revision', 'items'],
+            'additionalProperties': False,
+        },
+    },
+    {
+        'name': 'lab_note_offer_draft',
+        'description': '把经过校验的批量草稿交给本机 Lab Note 网页，供用户核对与保存。草稿暂存并自动过期，工具本身不向日记写入。',
+        'inputSchema': {
+            'type': 'object',
+            'properties': BATCH_DRAFT_PROPERTIES,
+            'required': ['revision', 'items'],
+            'additionalProperties': False,
+        },
+    },
+    {
+        'name': 'lab_note_batch_commit',
+        'description': '【写操作·仅在用户明确要求代为提交并确认本批预览后使用】原样提交已确认的 revision、items 与 ticket。连接中断后仅原样重试同一请求。版本冲突时需重查、重新预览并确认。',
+        'inputSchema': {
+            'type': 'object',
+            'properties': {
+                **BATCH_DRAFT_PROPERTIES,
+                'ticket': {'type': 'string', 'pattern': '^[a-f0-9]{64}$', 'description': '本批 lab_note_batch_preview 返回的票据'},
+                'confirmed': {'type': 'boolean', 'const': True},
+                'client_request_id': {
+                    'type': 'string', 'minLength': 1, 'maxLength': 128,
+                    'description': '为本次提交生成的唯一编号，同一次请求重试保留原值',
+                },
+            },
+            'required': ['revision', 'items', 'ticket', 'confirmed', 'client_request_id'],
             'additionalProperties': False,
         },
     },
@@ -227,6 +309,14 @@ TOOLS = [
 ]
 
 
+BATCH_TOOL_PATHS = {
+    'lab_note_batch_context': '/api/v1/actions/batch-context',
+    'lab_note_batch_preview': '/api/v1/actions/batch-preview',
+    'lab_note_offer_draft': '/api/v1/actions/batch-offer',
+    'lab_note_batch_commit': '/api/v1/actions/batch-commit',
+}
+
+
 class LabNoteClient:
     def __init__(self, *, url=None, token=None, data_dir=None, auto_start=False):
         self.explicit_url = (url or os.environ.get('LAB_NOTE_URL') or '').rstrip('/')
@@ -329,6 +419,8 @@ class LabNoteClient:
             return self.request('GET', f'/api/v1/records/{urllib.parse.quote(rid, safe="")}')
         if name == 'lab_note_log_culture_action':
             return self.request('POST', '/api/v1/actions/culture-check', body=args)
+        if name in BATCH_TOOL_PATHS:
+            return self.request('POST', BATCH_TOOL_PATHS[name], body=args)
         if name == 'lab_note_cryo_store':
             return self.request('POST', '/api/v1/actions/cryo-store', body=args)
         if name == 'lab_note_cryo_withdraw':

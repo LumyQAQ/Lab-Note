@@ -102,11 +102,12 @@ function bindCreateRecipe(){
 function mediumEditorMarkup(wells,defaults=null,force=false,namespace=''){
   const hasDefaults=!!defaults&&Object.keys(defaults).length>0;
   const defaulted=hasDefaults&&(force||wells.every(w=>!w.medium));
+  const libraryLink=namespace===''?(window.RecipeVersions?.inline(wells)||''):'';
   if(defaulted)wells=wells.map(w=>({...w,medium:defaults}));
   const field=(key,label,control)=>{const {mixed,value}=mediumCommon(wells,key);return `<div class="medium-field" data-medium-section="${key}"><label class="medium-apply"><input type="checkbox" data-medium-apply="${key}">${label}</label>${mixed?'<small class="medium-mixed">多个值 · 勾选后统一替换</small>':''}${control(value)}</div>`;};
   const choice=(key,value)=>`<select id="medium-${key}" data-medium-field="${key}" aria-label="${{ps:'双抗',triple:'三抗',extra:'额外添加'}[key]}">${[['unknown','未记录'],['yes','是'],['no','否']].map(([v,label])=>`<option value="${v}" ${v===value?'selected':''}>${label}</option>`).join('')}</select>`;
   const list=(key,label)=>field(key,label,rows=>`<p class="medium-list-note">${mediumCommon(wells,key).mixed?'所选孔的列表不同；编辑或勾选后，以下整组内容会替换所选孔的列表。':'勾选后保存整组列表；未勾选时保留各孔原记录。'}</p><div data-medium-list="${key}">${mediumRowsMarkup(key,rows)}</div><button type="button" class="text-button medium-add" data-medium-add="${key}">＋ 添加${key==='cytokines'?'细胞因子':'额外成分'}</button>`);
-  const markup=`<section id="medium-editor" class="medium-editor" data-medium-defaulted="${defaulted}" aria-labelledby="medium-heading"><h3 id="medium-heading">培养基组成</h3><p class="medium-help">${defaulted?'已带入本容器默认配方并勾选，可逐项修改；点击保存后才写入。细胞计数不沿用。':'仅保存勾选的项目。已有配方保持原值，空白及“未记录”表示尚未记录。'}</p>${namespace!=='create-'&&boot.medium_recipes?.length?`<div class="recipe-picker"><label>按基础培养基查找<select data-medium-preset-base><option value="">请选择基础培养基</option>${recipeBases(boot.medium_recipes).map(base=>`<option value="${esc(base)}">${esc(base)}</option>`).join('')}</select></label><label>选用完整配方<select data-medium-preset disabled><option value="">先选择基础培养基</option></select></label><p class="muted" data-medium-preset-info></p></div>`:''}${hasDefaults?'<button type="button" class="text-button" data-medium-reuse>沿用本容器默认配方</button>':''}
+  const markup=`<section id="medium-editor" class="medium-editor" data-medium-defaulted="${defaulted}" aria-labelledby="medium-heading"><h3 id="medium-heading">培养基组成</h3>${libraryLink}<p class="medium-help">${defaulted?'已带入本容器默认配方并勾选，可逐项修改；点击保存后才写入。细胞计数不沿用。':'仅保存勾选的项目。已有配方保持原值，空白及“未记录”表示尚未记录。'}</p>${namespace!=='create-'&&!namespace.startsWith('rv-')&&boot.medium_recipes?.length?`<div class="recipe-picker"><label>按基础培养基查找<select data-medium-preset-base><option value="">请选择基础培养基</option>${recipeBases(boot.medium_recipes).map(base=>`<option value="${esc(base)}">${esc(base)}</option>`).join('')}</select></label><label>选用完整配方<select data-medium-preset disabled><option value="">先选择基础培养基</option></select></label><p class="muted" data-medium-preset-info></p></div>`:''}${hasDefaults?'<button type="button" class="text-button" data-medium-reuse>沿用本容器默认配方</button>':''}
     ${field('base','基础培养基',value=>mediumAutocompleteInput('medium-base','data-medium-field="base" aria-label="基础培养基" placeholder="输入名称或选择历史记录"',value))}
     <div class="medium-pair">${['fbs','hs'].map(key=>field(key,(key==='fbs'?'FBS 胎牛血清':'HS 马血清')+'（%）',value=>`<input id="medium-${key}" data-medium-field="${key}" aria-label="${key.toUpperCase()} 百分比" type="number" min="0" max="100" step="any" inputmode="decimal" placeholder="未记录" value="${esc(value)}">`)).join('')}</div>
     <div class="medium-pair">${field('ps','双抗 P/S',value=>choice('ps',value))}${field('triple','三抗',value=>choice('triple',value))}</div>
@@ -122,10 +123,12 @@ function mediumReadRows(root,key){
 }
 function bindMediumEditor(wells,defaults=null,root=$('#medium-editor'),namespace=''){
   if(!root)return;
+  const libraryButton=root.querySelector('[data-rv-open-selected]');
+  if(libraryButton)libraryButton.onclick=()=>window.RecipeVersions.openSelected();
   if(root.dataset.mediumDefaulted==='true')root.querySelectorAll('[data-medium-apply]').forEach(box=>{box.checked=true;box.closest('.medium-field').classList.add('enabled');});
   const reuse=root.querySelector('[data-medium-reuse]');
   if(reuse)reuse.onclick=()=>{const id=root.id;root.outerHTML=mediumEditorMarkup(wells,defaults,true,namespace);bindMediumEditor(wells,defaults,document.getElementById(id),namespace);dirty=true;};
-  const markDirty=()=>{if(namespace!=='create-'&&namespace!=='thaw-')dirty=true;};
+  const markDirty=()=>{if(namespace!=='create-'&&namespace!=='thaw-'&&!namespace.startsWith('rv-'))dirty=true;};
   const apply=key=>root.querySelector(`[data-medium-apply="${key}"]`);
   const enable=key=>{apply(key).checked=true;root.querySelector(`[data-medium-section="${key}"]`).classList.add('enabled');markDirty();};
   const extra=root.querySelector('[data-medium-field="extra"]');

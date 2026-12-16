@@ -37,8 +37,17 @@
   <link rel="stylesheet" href="/gel-workbench.css">
   <link rel="stylesheet" href="/gel-images.css">
   <link rel="stylesheet" href="/archived-cultures.css">
+  <link rel="stylesheet" href="/provenance.css">
+  <link rel="stylesheet" href="/recipe-versions.css">
+  <link rel="stylesheet" href="/document-review.css">
+  <link rel="stylesheet" href="/batch-desk.css">
+  <link rel="stylesheet" href="/desk-files.css">
+  <link rel="stylesheet" href="/desk-basket.css">
   <link rel="stylesheet" href="/theme-dark.css">
   <link rel="stylesheet" href="/theme-palettes.css">
+  <link rel="stylesheet" href="/workspace-ui.css">
+  <link rel="stylesheet" href="/home-shortcuts.css">
+  <link rel="stylesheet" href="/first-tour.css">
 </head>
 <body>
 <a class="skip skip-link" href="#main">跳到主要内容</a>
@@ -60,6 +69,8 @@
   <symbol id="icon-update" viewBox="0 0 18 18"><circle cx="9" cy="9" r="7"/><path d="M9 12.6V5.4m-3 3 3-3 3 3"/></symbol>
   <symbol id="icon-more" viewBox="0 0 18 18"><circle cx="3" cy="9" r=".9"/><circle cx="9" cy="9" r=".9"/><circle cx="15" cy="9" r=".9"/></symbol>
   <symbol id="icon-close" viewBox="0 0 18 18"><path d="m4 4 10 10M14 4 4 14"/></symbol>
+  <symbol id="icon-cell-prep" viewBox="0 0 16 16"><path d="m9.5 5.2 1-2a2.1 2.1 0 0 1 3.4 2.5l-1.6 1.6M8.4 4.2l4.8 4.8M10.3 8 6 12.4l-2.5.8.8-2.5 4.3-4.3M2.3 14.1h.1"/></symbol>
+  <symbol id="icon-faq" viewBox="0 0 16 16"><circle cx="8" cy="8" r="6.2"/><path d="M6 6a2 2 0 0 1 4 .3c0 1.4-2 1.5-2 3"/><circle cx="8" cy="11.4" r=".65" fill="currentColor" stroke="none"/></symbol>
 </svg>
 <aside class="sidebar">
   <a class="brand" href="/" aria-label="Lab Note 首页"><span class="brand-mark" aria-hidden="true">c<span>·</span></span><span>LAB<br><strong>NOTE</strong></span></a>
@@ -70,6 +81,7 @@
       <button type="button" data-view="home" class="nav active" aria-current="page" title="首页"><svg class="shell-icon" aria-hidden="true" focusable="false"><use href="#icon-home"/></svg>首页</button>
       <button type="button" data-view="work" class="nav" title="今日工作"><svg class="shell-icon" aria-hidden="true" focusable="false"><use href="#icon-work"/></svg>今日工作</button>
       <button type="button" data-view="today" class="nav" title="当前培养"><svg class="shell-icon" aria-hidden="true" focusable="false"><use href="#icon-culture"/></svg>当前培养</button>
+      <a class="nav" href="/cell-prep/" title="细胞配液计算器"><svg class="shell-icon" aria-hidden="true" focusable="false"><use href="#icon-cell-prep"/></svg>细胞配液计算器</a>
     </div>
     <div class="nav-group" role="group" aria-labelledby="nav-group-1">
       <div class="nav-group-title" id="nav-group-1">实验与资产</div>
@@ -82,6 +94,7 @@
       <div class="nav-group-title" id="nav-group-2">溯源与系统</div>
       <button type="button" data-view="history" class="nav" title="历史日记"><svg class="shell-icon" aria-hidden="true" focusable="false"><use href="#icon-history"/></svg>历史日记</button>
       <button type="button" data-view="events" class="nav" title="操作记录"><svg class="shell-icon" aria-hidden="true" focusable="false"><use href="#icon-events"/></svg>操作记录</button>
+      <button type="button" data-view="faq" class="nav" title="常见问题"><svg class="shell-icon" aria-hidden="true" focusable="false"><use href="#icon-faq"/></svg>常见问题</button>
       <button type="button" data-view="backup" data-host-only hidden class="nav" title="数据与备份"><svg class="shell-icon" aria-hidden="true" focusable="false"><use href="#icon-backup"/></svg>数据与备份</button>
       <a href="/devices" class="nav device-link" data-host-only hidden title="连接手机 / 平板"><svg class="shell-icon" aria-hidden="true" focusable="false"><use href="#icon-devices"/></svg>连接手机 / 平板</a>
     </div>
@@ -93,9 +106,9 @@
   </div>
 </aside>
 <main id="main" tabindex="-1" aria-labelledby="view-title">
-  <header class="topbar">
+  <header class="topbar ws-header">
     <h1 id="view-title">首页</h1>
-    <div class="header-utilities">
+    <div class="header-utilities ws-tools">
       <time class="today-date" id="today-date"></time>
       <button type="button" class="button secondary" id="update-indicator" aria-label="有新版本" hidden><svg class="shell-icon" aria-hidden="true" focusable="false"><use href="#icon-update"/></svg><span class="utility-label">有新版本</span></button>
       <div class="theme-controls">
@@ -107,14 +120,70 @@
         </div>
         <button type="button" class="button secondary theme-toggle" id="theme-toggle" aria-label="切换到深色模式" title="切换到深色模式"><svg class="shell-icon" aria-hidden="true" focusable="false"><use href="#icon-moon"/></svg><span class="utility-label">深色</span></button>
       </div>
+      <button type="button" id="ws-release-notice" class="ws-plain" aria-haspopup="dialog" hidden>新功能</button>
       <button type="button" id="lab-recovery-open" class="button secondary" aria-haspopup="dialog" hidden>实验恢复稿</button>
       <button type="button" class="button secondary" id="undo-last" aria-label="撤销上一步" disabled><svg class="shell-icon" aria-hidden="true" focusable="false"><use href="#icon-undo"/></svg><span class="utility-label">撤销上一步</span></button>
+      <button type="button" id="workspace-settings" class="ws-plain" aria-label="工作台设置" aria-haspopup="dialog" aria-controls="ws-settings-dialog" disabled>
+        <svg viewBox="0 0 20 20" width="18" height="18" aria-hidden="true"><path d="M2 5h3m4 0h9M2 15h9m4 0h3"/><circle cx="7" cy="5" r="2.25"/><circle cx="13" cy="15" r="2.25"/></svg><span>设置</span></button>
     </div>
   </header>
+  <dialog class="ws-dialog" id="ws-settings-dialog" aria-labelledby="ws-settings-title">
+    <div class="dialog-head"><h2 id="ws-settings-title">工作台设置</h2><button type="button" class="icon-button" data-ws-close aria-label="关闭设置">×</button></div>
+    <div class="ws-body">
+      <section><h3>本设备</h3>
+        <div class="ws-line"><div><strong>首页常用操作</strong><small>在这台设备上选择和排列按钮</small></div><button type="button" class="button secondary" id="ws-edit-pins">编辑常用</button></div>
+        <div class="ws-line" id="ws-pair-row"><strong>设备配对</strong><a class="button secondary" id="device-access" href="/devices" data-host-only hidden>连接手机 / 平板</a></div>
+      </section>
+      <section><h3>上手与更新</h3>
+        <div class="ws-line"><div><strong>新手教程</strong><small>在示例中练习，不会影响实验记录</small></div><button class="button secondary" type="button" id="tutorial-replay">全部练习</button></div>
+        <button class="text-button" type="button" id="tutorial-current" hidden>练习本页</button>
+        <label class="ws-switch"><input id="ws-disable-tour" type="checkbox"><span>以后不再自动提示新手教程</span></label>
+        <div class="ws-line"><strong>版本新功能</strong><button class="button secondary" type="button" id="ws-show-news">查看新功能</button></div>
+        <label class="ws-switch"><input id="ws-disable-news" type="checkbox"><span>不再提醒版本新功能</span></label>
+        <small>提示设置随本机工作台保存，配对设备共用。随时可以手动重看。</small>
+      </section>
+      <div role="status" id="ws-settings-status"></div>
+      <div class="ws-bottom"><button class="text-button" type="button" id="ws-help">快速入门与常见问题</button><small>北京时间 · Asia/Shanghai</small></div>
+    </div>
+  </dialog>
   <div role="status" id="connection" class="connection" hidden></div>
   <div id="update-banner" class="update-banner" role="status" hidden></div>
   <div id="content"></div>
 </main>
+<dialog id="faq-dialog" aria-labelledby="faq-title">
+  <div class="dialog-head"><h2 id="faq-title"></h2><form method="dialog"><button class="icon-button" aria-label="关闭答案" autofocus>×</button></form></div>
+  <div id="faq-answer"></div>
+</dialog>
+<template data-faq-question="如何把常用操作固定在首页？">
+  <p>点首页「全部操作」里的「编辑常用」，勾选要显示的操作，拖动或用上下箭头排列，再点「保存」。屏幕较窄时，放不下的按钮仍在「全部操作」里。</p>
+  <p>常用操作和配色保存在当前浏览器。新手练习进度和提示设置由同一工作台的配对设备共用。</p>
+</template>
+<template data-faq-question="练习时保存或撤销，会改动我的记录吗？">
+  <p>不会。练习使用独立的示例数据，退出后仅记住学习进度和提示设置。想再试一次，可以从「工作台设置」进入「全部练习」。</p>
+</template>
+<template data-faq-question="怎样区分批量操作的录入来源？">
+  <p>在「操作记录」用录入来源筛选。展开批量记录可以核对明细。标注的来源由客户端声明，无法用来确认操作人员身份。</p>
+</template>
+<template data-faq-question="同组培养孔中只有一个孔换了培养基或添加了成分，怎样只改这一孔？">
+  <ol><li>在「当前培养」打开孔板，切换到「单孔」，取消原来的选择，再点目标孔。</li>
+  <li>看右侧「编辑所选」，确认只列出这一个孔。勾选培养基字段，修改这孔的培养基或额外成分，核对后保存。</li></ol>
+  <p>保存后，培养条件不同的孔会从原来的绑定组分开。其他孔保留各自的记录。</p>
+</template>
+<template data-faq-question="刚保存的上一步操作有误，怎样撤销并保留历史记录？">
+  <p>点页面右上角「撤销上一步」，先核对弹窗中的操作、时间和容器。确实是要回退的那一条，再点「撤销这次修改」。</p>
+  <p>撤销针对最近一条尚未撤销的修改，操作日志和已保存的快照会保留。如果预览显示的是另一项操作，点「取消」。</p>
+</template>
+<template data-faq-question="实验被标成了「已完成」，怎样把它改回进行中？">
+  <p>打开「实验记录」，把「记录状态」筛选切到「已完成」，按标题或编号找到该实验。在这一行的状态选项里选「进行中」，核对弹窗里的实验名称和目标状态后确认。</p>
+  <p>回到「未完成」筛选就能看到这项实验。</p>
+</template>
+<template data-faq-question="培养结束后首页找不到这组细胞了，在哪里能查到原记录？">
+  <p>打开「历史日记」，在日记列表下方找到「已结束培养」。输入容器名称、原编号、细胞名或孔位，即可打开保留的培养记录，也可以查看日志或流转凭据。</p>
+  <p>如果要还原某一天看到的状态，在同页按日期找到那天的快照，点「打开日记」。</p>
+</template>
+<template data-faq-question="怎样避免练习和正式备份混淆？">
+  <p>练习中的备份只供预览。需要保留正式数据时，在工作台电脑打开「数据与备份」，创建并下载完整备份。备份只包含已保存的记录。</p>
+</template>
 <dialog id="update-prompt" aria-labelledby="update-prompt-title" aria-describedby="update-prompt-description"></dialog>
 <dialog id="cryo-dialog" class="transfer-dialog" aria-label="冻存库存操作"></dialog>
 <dialog id="create-dialog" aria-label="添加培养容器"><form id="create-form"><div class="dialog-head"><div><span class="eyebrow">NEW CULTURE</span><h2>添加培养容器</h2></div><button type="button" class="icon-button" id="close-create" aria-label="关闭">×</button></div><label>容器名称<input name="name" required maxlength="120" placeholder="例如：PBMC 第 1 批扩增"></label><div class="two"><label>培养容器<select name="type" id="container-type"></select></label><label>存放位置<input name="location" placeholder="例如：培养箱 1 · 上层"></label></div><label class="group-quantity-field">瓶 / 皿数量<input name="quantity" id="container-quantity" type="number" min="1" max="100" step="1" value="1" required disabled><small class="muted" id="create-quantity-help">孔板按一块记录。</small></label><label class="recipe-picker">基础培养基<select id="create-recipe-base"></select></label><label class="recipe-picker">完全培养基配方<select id="create-recipe"></select><small class="muted">新填写的孔、瓶或皿将带入所选配方。</small></label><details id="create-recipe-details" hidden><summary>查看或修改配方</summary><div id="create-recipe-fields"></div></details><p class="muted">创建后，点击孔位填写细胞和 Day 0。同一块孔板可以记录不同细胞和处理。</p><div class="dialog-actions"><button type="button" class="button secondary" id="cancel-create">取消</button><button class="button primary" type="submit">创建容器</button></div></form></dialog>
@@ -195,11 +264,13 @@
   <div class="mobile-more-panel">
     <div class="mobile-more-head"><h2 id="mobile-more-title">更多功能</h2><button type="button" class="icon-button" id="mobile-more-close" aria-label="关闭更多功能" autofocus><svg class="shell-icon" aria-hidden="true" focusable="false"><use href="#icon-close"/></svg></button></div>
     <div class="mobile-more-grid">
+      <a class="m-sheet-item" href="/cell-prep/" title="细胞配液计算器"><svg class="shell-icon" aria-hidden="true" focusable="false"><use href="#icon-cell-prep"/></svg>细胞配液计算器</a>
       <button type="button" class="m-sheet-item" data-mobile-view="labs"><svg class="shell-icon" aria-hidden="true" focusable="false"><use href="#icon-records"/></svg>实验记录</button>
       <button type="button" class="m-sheet-item" data-mobile-view="animals"><svg class="shell-icon" aria-hidden="true" focusable="false"><use href="#icon-animals"/></svg>动物实验</button>
       <button type="button" class="m-sheet-item" data-mobile-view="drugs" aria-label="药物配制 / 存储"><svg class="shell-icon" aria-hidden="true" focusable="false"><use href="#icon-drugs"/></svg>药物配制</button>
       <button type="button" class="m-sheet-item" data-mobile-view="history"><svg class="shell-icon" aria-hidden="true" focusable="false"><use href="#icon-history"/></svg>历史日记</button>
       <button type="button" class="m-sheet-item" data-mobile-view="events"><svg class="shell-icon" aria-hidden="true" focusable="false"><use href="#icon-events"/></svg>操作记录</button>
+      <button type="button" data-mobile-view="faq" class="m-sheet-item" title="常见问题"><svg class="shell-icon" aria-hidden="true" focusable="false"><use href="#icon-faq"/></svg>常见问题</button>
       <button type="button" class="m-sheet-item" data-mobile-view="backup" data-host-only hidden><svg class="shell-icon" aria-hidden="true" focusable="false"><use href="#icon-backup"/></svg>数据与备份</button>
       <a class="m-sheet-item" href="/devices" data-host-only hidden><svg class="shell-icon" aria-hidden="true" focusable="false"><use href="#icon-devices"/></svg>连接手机 / 平板</a>
     </div>
@@ -208,5 +279,16 @@
 </dialog>
 <script src="/backup-import.js"></script>
 <script src="/automation.js"></script>
+<script src="/provenance.js"></script>
+<script src="/recipe-versions.js"></script>
+<script src="/document-review.js"></script>
+<script src="/batch-desk.js"></script>
+<script src="/desk-language.js"></script>
+<script src="/desk-draft.js"></script>
+<script src="/desk-files.js"></script>
+<script src="/desk-basket.js"></script>
+<script src="/home-shortcuts.js"></script>
+<script src="/first-tour.js"></script>
+<script src="/workspace-ui.js"></script>
 <script src="/app.js"></script>
 </body></html>

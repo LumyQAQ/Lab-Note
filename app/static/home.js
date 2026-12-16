@@ -164,9 +164,10 @@ function homeCultureContent() {
   const reviewable = all.filter(c => c.status === 'active' && !layoutOnlyPlate(c));
   const checked = reviewable.filter(c => c.checked_date === boot.today).length;
   const pending = reviewable.length - checked;
-  const check = reviewable.length ? `<button type="button" class="home-check-inline ${pending ? '' : 'is-done'}" id="home-check-inline" title="打开今日工作核对">
-    <span>今日核对</span><b>${checked}/${reviewable.length}</b><span class="home-check-mini-track" aria-hidden="true"><i style="width:${Math.round(checked / reviewable.length * 100)}%"></i></span>
-    <small>${pending ? '待核对 '+pending : '已全部核对'}</small></button>` : '';
+  const hint = pending ? '待核对 '+pending : '已全部核对';
+  const check = reviewable.length ? `<button type="button" class="home-check-inline ${pending ? '' : 'is-done'}" id="home-check-inline"
+       title="今日工作 · ${hint}" aria-label="今日核对 ${checked}/${reviewable.length}，${hint}，打开今日工作">
+    <span>今日核对</span><b>${checked}/${reviewable.length}</b><span class="home-check-mini-track" aria-hidden="true"><i style="width:${Math.round(checked / reviewable.length * 100)}%"></i></span></button>` : '';
   const byContainer = homeMode === 'containers';
   let groups = [], list;
   if (byContainer) {
@@ -188,8 +189,10 @@ function bindHomeCultures(root, {all, groups}) {
   bindHomeActions(root);
   const check = root.querySelector('#home-check-inline');
   if (check) check.onclick = () => switchView('work');
-  root.querySelector('#home-create').onclick = showCreate;
-  root.querySelector('#home-merge').onclick = () => openManualGroup();
+  if(!window.HomeShortcuts){
+    root.querySelector('#home-create').onclick = showCreate;
+    root.querySelector('#home-merge').onclick = () => openManualGroup();
+  }
   const first = root.querySelector('#home-first');
   if (first) first.onclick = showCreate;
   root.querySelectorAll('[data-home-well]').forEach(b => b.onclick = () => openHomeTarget(b.dataset.homeContainer,[b.dataset.homeWell]));
@@ -224,30 +227,43 @@ function renderHome() {
   const animalMode = Object.hasOwn(homeAnimalFilters, homeMode);
   const cell = animalMode ? null : homeCultureContent();
   const filter = animalMode ? homeAnimalFilters[homeMode] : homeStatus;
+  const shortLabels = {containers:'细胞',experiments:'分组',animal_studies:'动物实验',breeding_cages:'繁殖笼'};
   const filterLabel = homeViews.find(([key])=>key===homeMode)[1] + '状态筛选';
   const tabs = homeViews.map(([key, label])=>{
     const current = key === homeMode;
     return `<button type="button" id="home-tab-${key}" role="tab" aria-selected="${current}" aria-controls="home-panel-${key}" tabindex="${current ? 0 : -1}" data-home-mode="${key}">
-      ${label}${Object.hasOwn(homeAnimalFilters,key) ? `<span class="home-tab-badge" data-home-badge="${key}" hidden></span>` : ''}</button>`;
+      <span class="ws-tab-label">${label}</span><span class="ws-tab-compact" aria-hidden="true">${shortLabels[key]}</span>${Object.hasOwn(homeAnimalFilters,key) ? `<span class="home-tab-badge" data-home-badge="${key}" hidden></span>` : ''}</button>`;
   }).join('');
   const panels = homeViews.map(([key])=>{
     const current = key === homeMode;
     return `<section class="home-tab-panel" role="tabpanel" id="home-panel-${key}" aria-labelledby="home-tab-${key}" ${current ? 'tabindex="0"' : 'hidden'}>
       ${current ? animalMode ? '<div data-home-animal-content></div>' : cell.html : ''}</section>`;
   }).join('');
-  root.innerHTML = `<section class="home-page home-page-compact">
-    <div class="home-heading"><h2>培养与实验总览</h2><div class="actions">
+  const shortcuts = window.HomeShortcuts;
+  const fallback = shortcuts ? '' : `<div class="home-heading"><div class="actions">
+      ${window.LabBasket?.button() || ''}
       ${cell ? '<button type="button" class="button secondary" id="home-merge">手动合并培养组</button>' : ''}
       <button type="button" class="button secondary" id="home-work">今日工作 ↗</button>
       ${cell ? '<button type="button" class="button primary" id="home-create">＋ 新增容器</button>' : ''}
     </div></div>
+    ${cell ? window.BatchDesk?.shortcuts() || '' : ''}`;
+  root.innerHTML = `<section class="home-page home-page-compact ws-home" aria-label="培养与实验总览">
+    ${fallback}
     <div class="home-toolbar"><div class="home-tabs" role="tablist" aria-label="首页总览">${tabs}</div>
-      <div class="home-toolbar-options">${cell?.check || ''}<label class="home-filter">显示
+      <div class="home-toolbar-options">${cell?.check || ''}<label class="home-filter">
         <select id="home-status" aria-label="${esc(filterLabel)}">${homeFilterOptions(homeMode).map(([value,label])=>
           `<option value="${value}"${filter===value ? ' selected' : ''}>${label}</option>`).join('')}</select>
-      </label></div></div>${panels}</section>`;
+      </label></div>
+      ${shortcuts ? `<div class="ws-action-slot">${shortcuts.markup(homeMode)}</div>` : ''}</div>
+      ${panels}</section>`;
   if (cell) bindHomeCultures(root, cell);
-  root.querySelector('#home-work').onclick = () => switchView('work');
+  if(shortcuts)shortcuts.bind(root);
+  else{
+    if (cell) window.BatchDesk?.bind(root);
+    window.LabBasket?.bind(root);
+    root.querySelector('#home-work').onclick = () => switchView('work');
+  }
+  window.WorkspaceUI?.home(root,homeMode);
   root.querySelector('#home-status').onchange = event => {
     if (animalMode) homeAnimalFilters[homeMode] = event.target.value;
     else homeStatus = event.target.value;

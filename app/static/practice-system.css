@@ -1,0 +1,32 @@
+/* Animal, history and backup practice use the notebook's palette and type scale. */
+.ps-app{container-type:inline-size;min-width:0}
+.ps-app :where(h3,p,small,span,code,strong){overflow-wrap:anywhere}
+.ps-app .ps-between,.ps-app .ps-row{display:flex;align-items:center;gap:6px 14px;flex-wrap:wrap;justify-content:space-between}
+.ps-app .ps-row{padding-block:9px}
+.ps-app .ps-row+.ps-row,.ps-app .ps-log+.ps-log{border-top:1px solid var(--line)}
+.ps-app .ps-row:first-child{padding-top:0}
+.ps-app .ps-row:last-child{padding-bottom:0}
+.ps-app .ps-mouse{display:block;width:76px;height:38px;max-width:100%;flex-shrink:1}
+.ps-app .ps-mice,.ps-app .ps-pedigree{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px}
+.ps-app .ps-mice>div{display:flex;flex-direction:column;text-align:center}
+.ps-app .ps-mice .pr-choice{display:grid;grid-template-columns:minmax(0,1fr);justify-items:center;padding:8px;gap:2px}
+.ps-app .ps-mice small{font-size:13px;color:var(--secondary)}
+.ps-app .ps-pedigree .text-button,.ps-app .ps-time{font-variant-numeric:tabular-nums}
+.ps-app .ps-tint{padding:11px 13px;background:var(--pr-tone);border-radius:10px;overflow-wrap:anywhere}
+.ps-app .ps-time{display:grid;align-content:start;gap:2px;color:var(--secondary);font-size:13px;padding-top:6px}
+.ps-app .ps-log{display:grid;grid-template-columns:minmax(46px,max-content) minmax(0,1fr);gap:14px;padding-block:12px}
+.ps-app .ps-log .pr-choice{min-width:46px;font-weight:650;color:var(--green)}
+.ps-app .ps-log p{margin-block:6px}
+.ps-app .ps-log summary{cursor:pointer;color:var(--green);font-size:14px;padding-block:4px}
+.ps-app .pr-line>.pr-field{flex:1 1 175px}
+.ps-app input{max-width:100%;min-width:0}
+.ps-app code{font-family:var(--numeric);font-size:13px}
+@container (max-width:420px){
+  .ps-app .ps-row{gap:4px 10px}
+  .ps-app .ps-row>div:first-child{flex-basis:100%}
+  .ps-app .ps-log{gap:9px}
+  .ps-app .ps-pedigree{gap:6px}
+  .ps-app .ps-tint{padding:9px}
+  .ps-app .pr-line{gap:6px}
+  .ps-app .pr-line .pr-choice{padding-inline:8px}
+}

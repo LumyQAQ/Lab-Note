@@ -9,7 +9,7 @@ description: 通过受控 MCP 工具连接本机 Lab Note 细胞培养、全生�
 
 ## 调用通道（优先原生 MCP，未配置时自动用内置脚本开箱即用）
 
-1. **优先方式（已配置 `lab-note` MCP 连接器）**：直接调用 12 项 `lab_note_*` MCP 工具。
+1. **优先方式（已配置 `lab-note` MCP 连接器）**：按当前服务列出的工具操作。1.9.0 工作台提供 16 项工具。批量登记先用 `lab_note_batch_context` 核对目标，用 `lab_note_batch_preview` 预览，再用 `lab_note_offer_draft` 交给用户在工作台核对。只有用户明确确认该批内容后才可以用 `lab_note_batch_commit` 提交，重试必须使用原请求号和同一批内容。
 2. **零配置直连方式（仅导入本技能包、尚未配置 MCP 时）**：直接运行技能包内置的零依赖 Python 3 脚本 `scripts/lab_note_cli.py`（自动发现本机 `runtime.json`，仅连 `127.0.0.1`）：
    - `python3 scripts/lab_note_cli.py health`（核对本机 Lab Note 服务在线）
    - `python3 scripts/lab_note_cli.py today`（对应 `lab_note_today_summary`）

@@ -2,8 +2,8 @@
   "name": "lab-note",
   "zip_file": "lab-note-agent-skill.zip",
   "skill_md_file": "lab-note-agent-skill.md",
-  "size_bytes": 8324,
-  "sha256": "a83e757b5e015826a5e3162b78b9ba3e81a137947985dfbb107f17937267ec5d",
+  "size_bytes": 8485,
+  "sha256": "915dd1ae037e0ddb667dd4523a8bb17bcb586bd473f1c09c2e485839908289b0",
   "files": [
     "SKILL.md",
     "scripts/lab_note_cli.py",

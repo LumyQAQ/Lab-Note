@@ -6,7 +6,7 @@ on:
       tag:
         description: Reviewed desktop Beta tag
         required: true
-        default: v1.9.0-beta.2
+        default: v1.9.0-beta.3
       publish_release:
         description: Publish only after both installed desktop builds pass
         type: boolean
@@ -353,6 +353,7 @@ jobs:
           }
           (root/'latest.json').write_text(json.dumps(manifest, ensure_ascii=False, indent=2) + '\n', encoding='utf-8')
           PY
+          GENERATION=$(python -c 'import json,os; print(next(r["generation"] for r in json.load(open("docs/releases.json")) if r["version"]==os.environ["TAG"].lstrip("v")))')
           # Existing releases/assets are never overwritten. The tag must match this build.
           if gh release view "$TAG" >/dev/null 2>&1; then
             echo 'Release already exists; refusing to overwrite published assets.' >&2
@@ -376,7 +377,7 @@ jobs:
             "release-assets/latest.json" \
             release-assets/BUILD-*.json \
             --target "$COMMIT" --prerelease --latest=false "${EXTRA_FLAGS[@]}" \
-            --title "Lab Note ${TAG} · 桌面客户端 Beta" \
+            --title "Lab Note 桌面版 Beta ${GENERATION}" \
             --notes-file docs/desktop-beta-release-notes.md
 
           if [ "$DRAFT" != "true" ]; then
@@ -384,12 +385,12 @@ jobs:
               gh release upload desktop-beta-latest release-assets/latest.json --clobber
               gh release edit desktop-beta-latest \
                 --title "Lab Note 桌面 Beta 应用内更新索引" \
-                --notes "当前最新桌面 Beta：${TAG}（自动由发布流水线同步，请勿手动删除）。"
+                --notes "当前桌面安装版为 Beta ${GENERATION}。此索引用于应用内更新。"
             else
               gh release create desktop-beta-latest release-assets/latest.json \
                 --target "$COMMIT" --prerelease --latest=false \
                 --title "Lab Note 桌面 Beta 应用内更新索引" \
-                --notes "当前最新桌面 Beta：${TAG}（自动由发布流水线同步，请勿手动删除）。"
+                --notes "当前桌面安装版为 Beta ${GENERATION}。此索引用于应用内更新。"
             fi
             python - <<'PY'
           import hashlib, json, os, pathlib, time, urllib.request

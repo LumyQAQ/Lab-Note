@@ -60,12 +60,15 @@ test('installation links follow their release channel; guides and commands survi
   assert.equal(await page.locator('#install-tab-mac').getAttribute('aria-selected'),'true');
   assert.ok(await page.locator('#macos-portable').isVisible());
   assert.equal(await page.locator('.version-choice-grid .is-recommended').count(),1);
-  assert.equal(await page.locator('#guide-mac-dl').getAttribute('href'),'downloads/lab-note-v1.8.3.zip');
+  assert.equal(await page.locator('#guide-mac-dl').getAttribute('href'),'downloads/lab-note-v1.9.0.zip');
 
   live=false;
   await page.reload();
   await page.waitForFunction(() => document.querySelector('#hero-download').href.endsWith('-Windows-x64-Setup.exe'));
-  assert.match(await cta.getAttribute('href'),/v1\.9\.0-beta\.2/);
+  assert.match(await cta.getAttribute('href'),/v1\.9\.0-beta\.3/);
+  assert.equal(await page.locator('#hero-version-text').textContent(), '桌面安装版 Beta 6');
+  assert.equal(await page.locator('#hero-mac-ver').textContent(), 'Beta 6');
+  assert.equal(await page.locator('#release-timeline-beta .release-ver').first().textContent(), 'Beta 6');
   const n=apiRequests;
   await page.goto(site+'verification.html');
   assert.equal(apiRequests,n);
@@ -106,8 +109,8 @@ test('installation links follow their release channel; guides and commands survi
   const macErrors=[];
   macPage.on('pageerror',error=>macErrors.push(error.message));
   await macPage.goto(site+'index.html');
-  assert.match(await macPage.locator('#hero-download').getAttribute('href'),/lab-note-v1\.8\.3\.zip$/);
-  assert.match(await macPage.locator('#hero-version-text').textContent(),/v1\.8\.3/);
+  assert.match(await macPage.locator('#hero-download').getAttribute('href'),/lab-note-v1\.9\.0\.zip$/);
+  assert.match(await macPage.locator('#hero-version-text').textContent(),/v1\.9\.0/);
 
   // 4-palette theme preview: topbar orbs & workbench showcase cards stay synced across light/dark & reload.
   assert.equal(await macPage.locator('#site-palette-picker .site-palette-swatch').count(), 4);

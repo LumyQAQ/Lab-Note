@@ -54,7 +54,7 @@ function bindPhaseThreeEditor(editor){
     const tplPicker=tpls.length
       ? `<label class="word-tpl-select">导出模版<select data-word-tpl-select>${tpls.map(t=>`<option value="${esc(t.id)}" ${t.id===(activeTpl?.id||'')?'selected':''}>${esc(t.name)}${t.is_default?'（默认）':''}</option>`).join('')}</select></label>`
       : '';
-    const actions=`<button type="button" class="button secondary" data-word-download>按模版生成 Word</button><button type="button" class="text-button" data-word-format>调整本次栏目</button>${activeTpl?`<a class="text-button" href="/api/word-templates/${encodeURIComponent(activeTpl.id)}/download">下载空白模版</a>`:''}`;
+    const actions=`<button type="button" class="button secondary" data-word-download>按模版生成 Word</button><button type="button" class="text-button" data-word-format>调整本次栏目</button>${!editor.readonly&&window.DocumentReview?'<button type="button" class="button secondary" data-word-review>核对本地 Word / 待补</button>':''}${activeTpl?`<a class="text-button" href="/api/word-templates/${encodeURIComponent(activeTpl.id)}/download">下载空白模版</a>`:''}`;
     const formatState=`${editor.readonly?'快照':'当前'} v${r.version} ${current.length?'已出稿 · '+current.length+' 份':'未出稿'}`;
     const headerState=form.querySelector('[data-lab-word-state]');
     if(headerState){
@@ -73,6 +73,8 @@ function bindPhaseThreeEditor(editor){
     if(sel)sel.onchange=()=>{selectedTemplateId=sel.value;draw();};
     host.querySelector('[data-word-download]').onclick=()=>cfg.confirm_before_export?options():download(savedLayout(),false);
     host.querySelector('[data-word-format]').onclick=options;
+    const review=host.querySelector('[data-word-review]');
+    if(review)review.onclick=()=>{if(clean())window.DocumentReview.open(r.id);};
     host.querySelectorAll('[data-word-archive]').forEach(b=>b.onclick=async()=>{
       if(!clean()||!confirm('请先在本机自行归档这份 Word。确认已经归档？此处仅登记确认，不会移动文件或更改实验状态。'))return;
       busy=true;try{const ed=current.find(a=>a.id===b.dataset.wordArchive);

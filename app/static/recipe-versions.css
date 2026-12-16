@@ -1,0 +1,54 @@
+#recipe-versions-dialog {
+  width: min(720px, calc(100vw - 28px));
+  max-height: min(88dvh, 900px);
+  overflow: auto;
+  padding: clamp(16px, 4vw, 30px);
+  color: var(--ink);
+}
+
+.rv-inline { display: grid; justify-items: start; gap: 7px; margin: 9px 0; }
+.rv-inline small, .rv-meta, .rv-target span { color: var(--muted); font-size: 12px; }
+.rv-target, .rv-card, .rv-impact, .rv-override, .rv-audit {
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  padding: 12px 15px;
+  margin: 12px 0;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.rv-card, .rv-target, .rv-impact {
+  background: color-mix(in srgb, var(--green) 5%, transparent);
+}
+.rv-card header, .rv-target, .rv-audit summary {
+  display: flex; align-items: baseline; justify-content: space-between; gap: 8px 16px; flex-wrap: wrap;
+}
+.rv-target p { width: 100%; font-size: 12px; margin: 0; color: var(--muted); }
+.rv-card .medium-details { margin-bottom: 0; }
+.rv-card .medium-details h4, .rv-compare .medium-details h4 { display: none; }
+.rv-card .rv-meta { margin: 10px 0 0; }
+.rv-tabs { display: flex; flex-wrap: wrap; gap: 6px; padding: 6px 0 14px; border-bottom: 1px solid var(--line); margin: 0 0 18px; }
+.rv-tabs button { border: 1px solid transparent; border-radius: 8px; padding: 8px 12px; color: var(--muted); background: transparent; font-size: 13px; }
+.rv-tabs button:hover { border-color: var(--line); color: var(--ink); }
+.rv-tabs button[aria-pressed="true"] { border-color: var(--line); background: color-mix(in srgb, var(--green) 12%, transparent); color: var(--ink); font-weight: 650; }
+.rv-choice, .rv-compare { display: grid; grid-template-columns: minmax(0, 1.8fr) minmax(0, 1fr); gap: 12px; }
+.rv-compare { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+.rv-empty { display: grid; justify-items: start; gap: 14px; padding: 20px 0; color: var(--muted); }
+.rv-form .dialog-actions { flex-wrap: wrap; }
+.rv-form .medium-editor h3, .rv-form .medium-editor .medium-help, .rv-form .medium-editor .medium-list-note,
+.rv-form .medium-apply input, .rv-form .medium-editor .medium-extra-note { display: none; }
+.rv-form .medium-editor { margin: 9px 0 0; padding: 11px 0 0; }
+.rv-override summary, .rv-audit summary { cursor: pointer; font-size: 13px; font-weight: 600; }
+.rv-override > .text-button { margin-top: 10px; }
+.rv-audit summary small { color: var(--muted); font-weight: 400; }
+.rv-scopes { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 0 12px; padding: 5px 12px; border: 1px solid var(--line); border-radius: 10px; margin: 14px 0; }
+.rv-scopes legend { color: var(--ink); font-size: 12px; padding: 0 5px; }
+.rv-scopes label { margin: 5px 0; }
+.rv-impact ul { display: grid; gap: 0; list-style: none; margin: 8px 0; padding: 0; max-height: 230px; overflow: auto; }
+.rv-impact li { border-top: 1px solid var(--line); padding: 7px 0; font-size: 12px; }
+.rv-impact small { display: inline-block; color: var(--muted); margin-inline-start: 10px; }
+.rv-impact p { margin: 4px 0; color: var(--muted); font-size: 12px; }
+
+@media (max-width: 520px) {
+  .rv-choice, .rv-compare, .rv-scopes { grid-template-columns: 1fr; gap: 0; }
+  .rv-tabs button { padding-inline: 8px; }
+}

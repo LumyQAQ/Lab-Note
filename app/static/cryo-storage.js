@@ -290,18 +290,56 @@ function cryoStorage() {
   return {devices: s?.devices || [], racks: s?.racks || [], boxes: s?.boxes || [], templates: s?.templates || []};
 }
 function cryoStockGroupKey(lot) {
-  const res = [...new Set((lot?.resistance_tags || []).map(t => String(t || '').trim().toLowerCase()).filter(Boolean))].sort().join('\x1f');
-  return [
-    cryoBatchCategory(lot),
+  const category = cryoBatchCategory(lot);
+  const tx = cryoNormTreatments(lot), res = cryoNormResistance(lot);
+  return JSON.stringify([
+    category,
     String(lot?.source_subject || '').trim().toLowerCase(),
     String(lot?.specimen_type || '').trim().toLowerCase(),
     cryoNormCell(lot),
-    cryoNormTreatments(lot).join('\x1f'),
+    tx,
     res,
     String(lot?.subclone || '').trim().toLowerCase(),
-    String(lot?.donor || lot?.source_subject || '').trim().toLowerCase()
-  ].join('|');
+    String(lot?.donor || lot?.source_subject || '').trim().toLowerCase(),
+    category === 'cell' && !tx.length && !res.length ? lot.id : ''
+  ]);
 }
+function cryoBindStockPreview(form) {
+  const out = document.createElement('p');
+  out.className = 'notice';
+  out.setAttribute('role','status');
+  out.dataset.stockPreview = '';
+  const value = name => form.elements.namedItem(name)?.value?.trim() || '';
+  form.querySelector('[name="vials"]').closest('label').parentElement.after(out);
+  function update() {
+    const name = value('name');
+    const cat = form.querySelector('[data-cryo-cat-select]')?.value || 'cell';
+    out.hidden = !name || cat !== 'cell';
+    if(out.hidden)return;
+    const lot = {name, sample_category:'cell', special_treatments:cryoReadTreatmentRows(form),
+      resistance_tags:cryoReadResistance(form), donor:value('donor') || value('source_subject'), subclone:value('subclone'),
+      source_subject:value('source_subject'), specimen_type:value('specimen_type')};
+    const family = cryoCellFacetLabel(lot).toLowerCase(), key = cryoStockGroupKey(lot);
+    let matching=0, others=0, unknown=0;
+    for(const item of state.frozen_batches||[]) {
+      if(cryoBatchCategory(item)!=='cell'||cryoCellFacetLabel(item).toLowerCase()!==family)continue;
+      const n=Math.max(0,cryoBatchRemaining(item));
+      if(!cryoNormTreatments(item).length&&!cryoNormResistance(item).length)unknown+=n;
+      else if(cryoStockGroupKey(item)===key)matching+=n;
+      else others+=n;
+    }
+    const qty=Number(value('vials'));
+    const known=lot.special_treatments.length||lot.resistance_tags.length;
+    const current=known ? '同名同标注现有 '+matching+' 管'+(Number.isInteger(qty)&&qty>0?'，登记后 '+(matching+qty)+' 管':'')
+      : '未填写处理和抗性，按未标注保存，不计入 WT';
+    out.textContent=[current,others?'同一亲本其他标注 '+others+' 管':'',unknown?'身份待核 '+unknown+' 管':''].filter(Boolean).join(' · ');
+  }
+  form.addEventListener('input',update);
+  form.addEventListener('change',update);
+  form.addEventListener('click',()=>queueMicrotask(update));
+  update();
+}
+
 function cryoStockGroupRemainingMap() {
   const lots = state?.frozen_batches || [];
   const totals = new Map();
@@ -356,21 +394,51 @@ function cryoFormatCount(lot) {
 }
 const CRYO_GENETIC_MOD_EN_RE = /(?<![a-z0-9])(ko|ki|kd|oe|car|tcr|crispr|cas9|shrna|sirna|sgrna|luc|luci|luciferase|gfp|egfp|zsgreen|mcherry|rfp|yfp|bfp|tdtomato|halotag|lentivirus|lenti|aav|ev|empty\s+vector|mock|scramble)(?![a-z0-9])|(?:[-+]\/[-+])/i;
 const CRYO_GENETIC_MOD_ZH_KEYWORDS = ['敲除', '敲入', '敲低', '过表达', '稳转', '转导', '慢病毒', '逆转录病毒', '病毒感染', '转染', '基因编辑', '定点整合', '荧光素酶', '荧光标记', '空载'];
+const CRYO_NEUTRAL_TREATMENTS = new Set(['wt', '无特殊处理', '不适用']);
+const CRYO_NEUTRAL_RESISTANCE = new Set(['无抗性', '不适用']);
 function cryoHasGeneticModification(treatments, resistanceTags = []) {
-  if ((resistanceTags || []).some(t => String(t || '').trim())) return true;
+  if (cryoCleanLabels(resistanceTags).some(t => !CRYO_NEUTRAL_RESISTANCE.has(t.toLowerCase()))) return true;
   for (const raw of treatments || []) {
     const s = String(raw || '').trim();
-    if (!s || s.toLowerCase() === 'wt' || s === '无特殊处理') continue;
+    if (!s || CRYO_NEUTRAL_TREATMENTS.has(s.toLowerCase())) continue;
     if (CRYO_GENETIC_MOD_EN_RE.test(s) || CRYO_GENETIC_MOD_ZH_KEYWORDS.some(kw => s.includes(kw))) return true;
   }
   return false;
 }
 function cryoNormCell(lot) { return String(lot?.name || '').trim().toLowerCase(); }
+function cryoCleanLabels(values) {
+  return (values || []).map(t => String(t || '').trim()).filter(Boolean);
+}
 function cryoNormTreatments(lot) {
-  return [...new Set((lot?.special_treatments || []).map(t => String(t || '').trim().toLowerCase()).filter(Boolean))].sort();
+  return [...new Set(cryoCleanLabels(lot?.special_treatments).map(t => t.toLowerCase()))].sort();
 }
 function cryoNormResistance(lot) {
-  return [...new Set((lot?.resistance_tags || []).map(t => String(t || '').trim().toLowerCase()).filter(Boolean))].sort();
+  return [...new Set(cryoCleanLabels(lot?.resistance_tags).map(t => t.toLowerCase()))].sort();
+}
+function cryoIdentityFieldOptions(lot, field) {
+  const labels = cryoCleanLabels(lot[field]);
+  if (!labels.length) {
+    return [cryoBatchCategory(lot) === 'cell'
+      ? {key:'__unknown__', label:'未标注'}
+      : {key:'不适用', label:'不适用'}];
+  }
+  return labels.map(label => {
+    const key = label.toLowerCase();
+    return {key, label: key === 'wt' ? 'WT（明确标注）' : label};
+  });
+}
+function cryoIdentityText(lot, field) {
+  return cryoIdentityFieldOptions(lot, field).map(x => x.label).join(' / ');
+}
+function cryoIdentityStatus(lot) {
+  if (cryoBatchCategory(lot) !== 'cell') return '细胞身份不适用';
+  const tx = cryoNormTreatments(lot), resistance = cryoNormResistance(lot);
+  if (cryoHasGeneticModification(tx, resistance)) return tx.includes('wt') ? 'WT 标注冲突' : '衍生 / 抗性标注';
+  if (tx.includes('wt')) return '明确标注 WT';
+  if (tx.length === 1 && tx[0] === '不适用' && resistance.length === 1 && resistance[0] === '不适用') return '身份标注不适用';
+  if (lot.subclone || tx.some(t => !CRYO_NEUTRAL_TREATMENTS.has(t))) return '衍生 / 处理标注';
+  if (tx.length || resistance.length) return '基因型未标注';
+  return '身份未标注';
 }
 function cryoDonorCompatible(a, b) {
   const da = String(a?.donor || a?.source_subject || '').trim().toLowerCase();
@@ -393,10 +461,10 @@ function cryoRelationTier(anchor, other) {
   const sameDay = String(anchor.at || '').slice(0, 10) === String(other.at || '').slice(0, 10);
   if (sameTx && sameRes && sameClone && sameDay) return 'strong';
   if (sameTx && sameRes && (sameClone || sameDay)) return 'weak';
-  const nonWtB = new Set(txListB.filter(t => t !== 'wt'));
-  const sharedTx = txListA.some(t => t !== 'wt' && nonWtB.has(t));
+  const nonWtB = new Set(txListB.filter(t => !CRYO_NEUTRAL_TREATMENTS.has(t)));
+  const sharedTx = txListA.some(t => nonWtB.has(t));
   const resSetB = new Set(resListB);
-  const sharedRes = resListA.some(r => resSetB.has(r));
+  const sharedRes = resListA.some(r => !CRYO_NEUTRAL_RESISTANCE.has(r) && resSetB.has(r));
   if (sharedTx || sharedRes) return 'weaker';
   return null;
 }
@@ -578,6 +646,7 @@ function cryoHistoryKinds() {
 function cryoHistoryTreatments() {
   const seen = new Map();
   const add = v => { const t = String(v || '').trim(); if (t && !seen.has(t.toLowerCase())) seen.set(t.toLowerCase(), t); };
+  for (const label of ['WT', '无特殊处理', '不适用']) add(label);
   for (const lot of state?.frozen_batches || []) for (const tx of lot.special_treatments || []) add(tx);
   return [...seen.values()].sort((a, b) => a.localeCompare(b, 'zh-Hans-CN'));
 }
@@ -591,6 +660,7 @@ function cryoTreatmentRowsMarkup(values = [], listId = 'cryo-tx-list') {
     <span class="cryo-tx-field-label">特殊处理 / 修饰标注（可选，每行填写一项）</span>
     <div class="cryo-tx-list" data-tx-list>${items.map(v => cryoTreatmentRowHtml(v, listId)).join('')}</div>
     <button type="button" class="text-button cryo-tx-add" data-tx-add>＋ 添加一项特殊处理</button>
+    <small class="muted">留空显示未标注。已确认的 WT 或无特殊处理可明确填写。</small>
     <p class="muted" data-tx-wt-hint hidden style="margin:4px 0 0;font-size:11px"></p>
     <datalist id="${esc(listId)}">${history.map(tx => `<option value="${esc(tx)}">`).join('')}</datalist>
   </div>`;
@@ -663,6 +733,7 @@ function cryoHistoryResistance() {
     const k = t.toLowerCase();
     if (!seen.has(k)) { seen.add(k); out.push(t); }
   };
+  for (const value of ['无抗性', '不适用']) add(value);
   for (const b of state?.frozen_batches || []) (b.resistance_tags || []).forEach(add);
   return out;
 }
@@ -1000,30 +1071,27 @@ function cryoBindTemplateBar(root, form, onChange = null, onStateUpdated = null)
 
 // --- Filtering & Bidirectional Facets ---
 
+const CRYO_CELL_FAMILY_SUFFIX_RE = /(?:[-_\s]+(?:WT|[a-z][a-z0-9]{1,15}[-_\s]+(?:high|low|pos(?:itive)?|neg(?:ative)?)|(?:pGk[-_\s]+)?Luc(?:iferase|i)?(?:[-_\s]+Puro)?))+(?:[-_\s]+Batch\s*\d+)?$/i;
+
+function cryoCellFacetLabel(lot) {
+  const name = String(lot?.name || '').trim();
+  if (cryoBatchCategory(lot) !== 'cell' || /\s[+＋]\s/.test(name)) return name;
+  // Browse by parent line. Inventory and contamination checks still use the exact lot name.
+  return name.replace(CRYO_CELL_FAMILY_SUFFIX_RE, '') || name;
+}
+
 function cryoBatchKind(lot) {
   if (lot?.cell_kind) return lot.cell_kind;
   const kinds = [...new Set((lot?.sources || []).map(s => s.snapshot?.kind).filter(Boolean))];
   return kinds.length === 1 ? kinds[0] : '';
 }
-// WT and missing treatment annotations share a search facet only.
-function cryoTreatmentFacets(lot) {
-  const items = (lot.special_treatments || []).map(t => String(t || '').trim()).filter(Boolean);
-  const hasRes = (lot.resistance_tags || []).some(t => String(t || '').trim());
-  const facets = new Map();
-  for (const text of items.length ? items : (hasRes ? [] : [''])) {
-    const key = !text || text === '无特殊处理' ? 'wt' : text.toLowerCase();
-    facets.set(key, key === 'wt' ? 'WT / 未填或无特殊处理' : text);
-  }
-  return facets;
-}
 function cryoBatchSearchHaystack(lot) {
   const placed = cryoBatchPlacedSlots(lot.id).map(p => `${cryoBoxLabel(p.box)} ${p.slot} ${p.entry.vial_label || ''}`).join(' ');
-  const txText = [...(lot.special_treatments || []), ...cryoTreatmentFacets(lot).keys()].join(' ');
   const catSpec = cryoCategorySpec(cryoBatchCategory(lot));
   const metaVals = Object.values(lot.sample_meta || {}).join(' ');
   return [
     lot.name, catSpec.label, catSpec.short, lot.specimen_type, lot.source_subject, lot.disease_model, metaVals,
-    cryoBatchKind(lot), txText, (lot.resistance_tags || []).join(' '), lot.subclone,
+    cryoBatchKind(lot), cryoIdentityText(lot, 'special_treatments'), cryoIdentityText(lot, 'resistance_tags'), cryoIdentityStatus(lot), lot.subclone,
     lot.passage, lot.donor, lot.suggested_vessel, lot.labels, lot.location, lot.notes, lot.id, placed,
     (lot.sources || []).map(src => [src.name, src.well].join(' ')).join(' ')
   ].join(' ').toLowerCase();
@@ -1035,14 +1103,12 @@ function cryoMatchesQueryAndKind(lot) {
   return true;
 }
 function cryoMatchesTreatment(lot, txFilter) {
-  if (!txFilter) return true;
-  return cryoTreatmentFacets(lot).has(txFilter === '__none__' ? 'wt' : txFilter);
+  return !txFilter || cryoIdentityFieldOptions(lot, 'special_treatments')
+    .some(item => item.key === (txFilter === '__none__' ? '__unknown__' : txFilter));
 }
 function cryoMatchesResistance(lot, resFilter) {
-  if (!resFilter) return true;
-  const tags = (lot?.resistance_tags || []).map(t => String(t || '').trim().toLowerCase()).filter(Boolean);
-  if (resFilter === '__none__') return tags.length === 0;
-  return tags.includes(resFilter);
+  return !resFilter || cryoIdentityFieldOptions(lot, 'resistance_tags')
+    .some(item => item.key === (resFilter === '__none__' ? '__unknown__' : resFilter));
 }
 function cryoMatchesLowStock(lot, groupRemMap) {
   if (!cryoUi.lowStockOnly) return true;
@@ -1058,7 +1124,7 @@ function cryoMatchesMinus80Alert(lot, m80Map = null) {
 }
 function cryoMatchesCell(lot, cellFilter) {
   if (!cellFilter) return true;
-  return cryoNormCell(lot) === cellFilter;
+  return cryoCellFacetLabel(lot).toLowerCase() === cellFilter;
 }
 function cryoMatchesAllFilters(lot, groupRemMap = null, m80Map = null) {
   const gMap = groupRemMap || (cryoUi.lowStockOnly ? cryoStockGroupRemainingMap() : null);
@@ -1082,9 +1148,10 @@ function cryoFacetOptions() {
     if (!cryoMatchesQueryAndKind(lot) || !cryoMatchesTreatment(lot, cryoUi.treatmentFilter)
       || !cryoMatchesResistance(lot, cryoUi.resistanceFilter) || !cryoMatchesLowStock(lot, gMap)
       || !cryoMatchesMinus80Alert(lot, m80Map)) continue;
-    const key = cryoNormCell(lot);
+    const label = cryoCellFacetLabel(lot);
+    const key = label.toLowerCase();
     if (!key) continue;
-    const prev = cellMap.get(key) || {key, label: lot.name.trim(), remaining: 0, batches: 0};
+    const prev = cellMap.get(key) || {key, label, remaining: 0, batches: 0};
     prev.remaining += cryoBatchRemaining(lot);
     prev.batches += 1;
     cellMap.set(key, prev);
@@ -1096,7 +1163,10 @@ function cryoFacetOptions() {
       || !cryoMatchesResistance(lot, cryoUi.resistanceFilter) || !cryoMatchesLowStock(lot, gMap)
       || !cryoMatchesMinus80Alert(lot, m80Map)) continue;
     const rem = cryoBatchRemaining(lot);
-    for (const [key, label] of cryoTreatmentFacets(lot)) {
+    const seenInLot = new Set();
+    for (const {key, label} of cryoIdentityFieldOptions(lot, 'special_treatments')) {
+      if (seenInLot.has(key)) continue;
+      seenInLot.add(key);
       const prev = txMap.get(key) || {key, label, remaining: 0, batches: 0};
       prev.remaining += rem;
       prev.batches += 1;
@@ -1110,13 +1180,11 @@ function cryoFacetOptions() {
       || !cryoMatchesTreatment(lot, cryoUi.treatmentFilter) || !cryoMatchesLowStock(lot, gMap)
       || !cryoMatchesMinus80Alert(lot, m80Map)) continue;
     const rem = cryoBatchRemaining(lot);
-    const tags = (lot.resistance_tags || []).map(x => String(x || '').trim()).filter(Boolean);
     const seenInLot = new Set();
-    for (const raw of tags) {
-      const key = raw.toLowerCase();
+    for (const {key, label} of cryoIdentityFieldOptions(lot, 'resistance_tags')) {
       if (seenInLot.has(key)) continue;
       seenInLot.add(key);
-      const prev = resMap.get(key) || {key, label: raw, remaining: 0, batches: 0};
+      const prev = resMap.get(key) || {key, label, remaining: 0, batches: 0};
       prev.remaining += rem;
       prev.batches += 1;
       resMap.set(key, prev);
@@ -1259,6 +1327,8 @@ function renderCryoTop() {
       <div class="cryo-summary-stats">${lots.length} 批 · 账面剩余 ${totalRem} 管（冻存盒 ${placedCount} 管 · 暂存盒 ${grad.totalVials} 管${unassignedCount ? ` · 未定位 ${unassignedCount} 管` : ''}）</div>
     </div>
     <div class="cryo-header-actions">
+      ${window.Provenance ? '<button type="button" class="button secondary" id="cryo-review" aria-haspopup="dialog">库存核查</button>' : ''}
+      <button type="button" class="button secondary" id="cryo-import-excel" aria-haspopup="dialog">从 Excel 导入</button>
       <button type="button" class="button secondary" id="cryo-add-stock">＋ 登记已有冻存</button>
       <button type="button" class="button primary" id="cryo-add-setup">＋ 新建设备 / 冻存盒</button>
     </div>
@@ -1274,6 +1344,8 @@ function renderCryoTop() {
     <span class="cryo-gradient-cta">${grad.totalVials > 0 ? '查看内容 / 转入库位 →' : '查看详情'}</span>
   </button>`;
 
+  $('#cryo-import-excel').onclick = openCryoExcelImport;
+  if ($('#cryo-review')) $('#cryo-review').onclick = () => window.Provenance.openInventory();
   $('#cryo-add-stock').onclick = () => openCryoStockDialog([]);
   $('#cryo-add-setup').onclick = () => openCryoSetupDialog();
   $('#cryo-gradient-status').onclick = () => openCryoGradientDialog();
@@ -1950,6 +2022,9 @@ function cryoInspectorMarkup(box, lotsById, risks, groupRemMap = null, m80Alerts
     ['样本大类', catSpec.label + (lot.specimen_type ? ` · ${lot.specimen_type}` : '')],
     ['冻存时间', (lot.at || '').replace('T', ' ')],
     ['本批余量', `剩 ${rem} / ${lot.vials} 管`],
+    ['身份标注', cryoIdentityStatus(lot)],
+    ['特殊处理', cryoIdentityText(lot, 'special_treatments')],
+    ['抗性', cryoIdentityText(lot, 'resistance_tags')],
   ];
   if (lot.source_subject) metaItems.push(['患者 / 供体 / 动物', lot.source_subject]);
   if (lot.disease_model) metaItems.push(['疾病 / 模型', lot.disease_model]);
@@ -1977,6 +2052,7 @@ function cryoInspectorMarkup(box, lotsById, risks, groupRemMap = null, m80Alerts
     <div class="cryo-meta-grid">
       ${metaItems.map(([k, v]) => `<div class="cryo-meta-item"><small>${esc(k)}</small><strong>${esc(v)}</strong></div>`).join('')}
     </div>
+    ${sameBatch ? window.Provenance?.lotMarkup(lot.id) || '' : ''}
     ${lot.notes ? `<p class="muted">备注：${esc(lot.notes)}</p>` : ''}
     <div class="actions" style="margin:10px 0">
       ${isCell
@@ -2377,7 +2453,9 @@ function cryoBatchesMarkup() {
       ${m80 ? `<div class="cryo-alert-box is-m80-${m80.level}"><strong>🧊 ${m80.level === 'warning' ? '-80°C 保存条件核查' : '-80°C 保存时长提醒'}</strong>：${esc(m80.reason)}</div>` : ''}
       ${risk.level !== 'none' ? `<div class="cryo-alert-box risk-${risk.level}"><strong>${risk.level === 'red' ? `⛔ 污染高危（关联 ${risk.hits} 次污染）` : '⚠ 污染预警（关联 1 次污染）'}</strong>：${risk.events.map(ev => esc(ev.reason + ' - ' + ev.sourceName + ' ' + (ev.sourceAt || '').slice(0, 10))).join('；')}</div>` : ''}
       <div class="cryo-meta-grid">
-        <div class="cryo-meta-item"><small>${isCell ? '细胞类型 / 亚克隆 / 抗性 / 特殊处理' : '样本大类 / 细分类型 / 抗性'}</small><strong>${esc((isCell ? [cryoBatchKind(f) || '未分类', f.subclone ? '克隆 ' + f.subclone : '', ...(f.resistance_tags || []).map(t => '抗性 ' + t), ...(f.special_treatments || [])] : [catSpec.label, f.specimen_type, ...(f.resistance_tags || []).map(t => '抗性 ' + t)]).filter(Boolean).join(' · '))}</strong></div>
+        <div class="cryo-meta-item"><small>身份标注</small><strong>${esc(cryoIdentityStatus(f))}</strong></div>
+        <div class="cryo-meta-item"><small>特殊处理 / 抗性</small><strong>${esc('处理 ' + cryoIdentityText(f, 'special_treatments') + ' · 抗性 ' + cryoIdentityText(f, 'resistance_tags'))}</strong></div>
+        <div class="cryo-meta-item"><small>${isCell ? '细胞类型 / 亚克隆' : '样本大类 / 细分类型'}</small><strong>${esc((isCell ? [cryoBatchKind(f) || '未分类', f.subclone ? '克隆 ' + f.subclone : ''] : [catSpec.label, f.specimen_type]).filter(Boolean).join(' · '))}</strong></div>
         <div class="cryo-meta-item"><small>${isCell ? '代次 / 供者来源' : '患者·供体 / 疾病·模型'}</small><strong>${esc((isCell ? [f.passage || '未填代次', f.donor || f.source_subject || '未填供者'] : [f.source_subject || f.donor || '未填来源', f.disease_model || '未填模型']).join(' · '))}</strong></div>
         <div class="cryo-meta-item"><small>${isCell ? '管内细胞数' : '关键参数（浓度/滴度/体积等）'}</small><strong>${esc(isCell ? (cryoFormatCount(f) || '未记录') : (cryoSampleMetaSummary(f) || '未记录'))}</strong></div>
         ${isCell ? `<div class="cryo-meta-item"><small>复苏容器备注</small><strong>${esc(f.suggested_vessel || '未记录')}</strong></div>` : ''}
@@ -2399,6 +2477,7 @@ function cryoBatchesMarkup() {
         ${w.contamination?.cleared_by_clean_thaw ? ' <span class="state-badge is-clean-verified">黄色预警已通过复苏记录解除</span> ' + esc(w.contamination.cleared_by_clean_thaw.at) : ''}
         ${cryoCanClearYellowWithWithdrawal(w.id, risks, byId) ? `<button type="button" class="text-button" data-clear-by-withdrawal="${esc(w.id)}">核对复苏记录并解除黄色预警</button>` : ''}
         <button type="button" class="text-button" data-flag-withdrawal="${esc(w.id)}">${w.contamination ? '查看 / 修改污染标记' : '标记污染'}</button></p>`).join('')}
+      ${window.Provenance?.lotMarkup(f.id) || ''}
       <p>冻存管编号：${esc(f.labels || '未记录')}</p>
       ${f.sources?.length ? `<p>来源：${esc(f.sources.map(src => [src.name, src.well].join(' / ')).join('、'))}</p>${f.sources.map(s => `<p>${esc(s.name + ' / ' + s.well)}${s.group_name ? ' · ' + esc(s.group_name) : ''} · Day 0 ${esc(s.snapshot?.day0 || '未记录')}　${typeof lineageUnitButton === 'function' ? lineageUnitButton(s.id, s.well) : ''}</p>`).join('')}` : '<p class="muted">直接盘点录入的历史冻存库存</p>'}
       ${cryoAnimalOrigin(f)}
@@ -2462,6 +2541,258 @@ function startCryoPlaceMode(lotId) {
 // --- Modal Dialogs (#cryo-dialog) ---
 
 function cryoDialog() { return $('#cryo-dialog'); }
+
+const CRYO_IMPORT_REQUIRED = {
+  name: '样本名称', at: '冻存日期', vials: '管数'
+};
+const CRYO_IMPORT_OPTIONAL = {
+  device: '设备', rack: '架 / 提篮', box: '冻存盒', slots: '格位', location: '存放位置',
+  storage_stage: '存放状态', sample_category: '样本大类', cell_kind: '细胞类型', specimen_type: '样本类型',
+  donor: '供者', source_subject: '来源个体 / 编号', disease_model: '疾病模型', passage: '代次',
+  per_vial: '每管含量', day0: 'Day 0', subclone: '亚克隆', special_treatments: '特殊处理',
+  resistance_tags: '抗性标签', suggested_vessel: '建议复苏容器', labels: '标签 / 批次编号', notes: '备注'
+};
+
+function cryoReadWorkbook(file) {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => resolve(reader.result.split(',')[1]);
+    reader.onerror = () => reject(new Error('读取 Excel 文件失败，请重新选择文件。'));
+    reader.readAsDataURL(file);
+  });
+}
+
+function cryoImportRowTable(preview) {
+  if (!preview.rows.length) return '<p class="muted">当前表头下没有数据行。</p>';
+  const boxes = new Map(cryoStorage().boxes.map(box => [box.id, box]));
+  const boxLabels = new Map();
+  const boxLabel = (id, fallback) => {
+    if (!boxLabels.has(id)) boxLabels.set(id, boxes.has(id) ? cryoBoxLabel(boxes.get(id)) : fallback || id);
+    return boxLabels.get(id);
+  };
+  const cell = (row, field) => row.values?.[preview.mapping[field]] ?? '';
+  const details = Object.entries(CRYO_IMPORT_OPTIONAL).filter(([field]) => preview.mapping[field]);
+  return `<div class="cryo-import-table" role="region" aria-label="Excel 行预览" tabindex="0">
+    <table>
+      <thead><tr><th scope="col">Excel 行</th><th scope="col">样本名称</th><th scope="col">冻存日期</th><th scope="col">管数</th><th scope="col">库位</th><th scope="col">校验结果</th></tr></thead>
+      <tbody>${preview.rows.map(row => {
+        const stock = row.stock;
+        const placements = stock?.placements || [];
+        const location = placements.length
+          ? `${boxLabel(placements[0].box_id, cell(row, 'box'))} · ${placements.map(item => item.slot).join('、')}`
+          : [stock?.storage_stage === 'gradient' ? '梯度冻存盒' : '', cell(row, 'box'), cell(row, 'slots'),
+            stock?.location || cell(row, 'location')].filter(Boolean).join(' · ');
+        const mapped = details.map(([field, label]) => [label, cell(row, field)]).filter(([, value]) => String(value) !== '');
+        const extra = mapped.length ? `<details><summary>其他已映射字段</summary><dl>${mapped.map(([label, value]) =>
+          `<div><dt>${esc(label)}</dt><dd>${esc(value)}</dd></div>`).join('')}</dl></details>` : '';
+        const issues = row.errors.length ? `<ul class="cryo-import-issues">${row.errors.map(issue =>
+          `<li>${esc(issue.message)}</li>`).join('')}</ul>` : '<span class="cryo-import-ready">可导入</span>';
+        return `<tr><th scope="row">${esc(row.row_number)}</th><td>${esc(stock?.name || cell(row, 'name') || '—')}${extra}</td>
+          <td>${esc(String(stock?.at || cell(row, 'at') || '—').replace('T', ' '))}</td>
+          <td>${esc(stock?.vials ?? (cell(row, 'vials') === '' ? '—' : cell(row, 'vials')))}</td><td>${esc(location || '未定位')}</td><td>${issues}</td></tr>`;
+      }).join('')}</tbody>
+    </table>
+  </div>`;
+}
+
+function openCryoExcelImport() {
+  const existing = $('#cryo-import-dialog');
+  if (existing) {
+    if (!existing.open) existing.showModal();
+    return;
+  }
+  const dialog = document.createElement('dialog');
+  dialog.id = 'cryo-import-dialog';
+  dialog.className = 'transfer-dialog cryo-import-dialog';
+  dialog.setAttribute('aria-labelledby', 'cryo-import-title');
+  dialog.innerHTML = `<div class="dialog-head">
+      <h2 id="cryo-import-title">导入冻存库存</h2>
+      <button type="button" class="icon-button" data-cryo-import-close aria-label="关闭">×</button>
+    </div>
+    <form id="cryo-import-settings">
+      <div class="cryo-import-upload">
+        <label>Excel 文件<input type="file" name="workbook" accept=".xlsx,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" aria-describedby="cryo-import-file-help" autofocus></label>
+        <a href="/api/cryo/import-template.xlsx" download>下载空白模板</a>
+      </div>
+      <p class="muted" id="cryo-import-file-help">支持 .xlsx、5 MB 以内。单次导入一张工作表，最多 500 行。</p>
+      <div class="cryo-import-settings" id="cryo-import-sheet-settings" hidden>
+        <label>工作表<select name="sheet"></select></label>
+        <label>表头行<input type="number" name="header" min="1" max="100" step="1" value="1" required></label>
+      </div>
+      <div id="cryo-import-mapping" hidden></div>
+      <div class="actions"><button type="submit" class="button secondary" id="cryo-import-preview" hidden>更新预览</button></div>
+    </form>
+    <p id="cryo-import-error" class="cryo-import-error" role="alert" hidden></p>
+    <p id="cryo-import-status" class="muted" role="status"></p>
+    <div id="cryo-import-result" hidden></div>
+    <div class="dialog-actions">
+      <button type="button" class="button secondary" data-cryo-import-close>取消</button>
+      <button type="button" class="button primary" id="cryo-import-confirm" disabled>确认导入</button>
+    </div>`;
+  document.body.append(dialog);
+
+  const form = dialog.querySelector('form');
+  const file = form.elements.namedItem('workbook');
+  const sheet = form.elements.namedItem('sheet');
+  const header = form.elements.namedItem('header');
+  const mappingPanel = dialog.querySelector('#cryo-import-mapping');
+  const previewButton = dialog.querySelector('#cryo-import-preview');
+  const confirmButton = dialog.querySelector('#cryo-import-confirm');
+  const result = dialog.querySelector('#cryo-import-result');
+  const status = dialog.querySelector('#cryo-import-status');
+  const error = dialog.querySelector('#cryo-import-error');
+  const closeButtons = [...dialog.querySelectorAll('[data-cryo-import-close]')];
+  let workbookBase64 = '', preview = null, attempt = null;
+  let previewing = false, saving = false, uncertain = false;
+
+  function showError(message = '') {
+    error.textContent = message;
+    error.hidden = !message;
+  }
+
+  function updateControls() {
+    const locked = previewing || saving || uncertain;
+    form.querySelectorAll('input, select').forEach(input => { input.disabled = locked; });
+    previewButton.disabled = locked;
+    confirmButton.disabled = !attempt || previewing || saving;
+    closeButtons.forEach(button => { button.disabled = saving; });
+    result.setAttribute('aria-busy', String(previewing || saving));
+  }
+
+  function renderMapping(data) {
+    const optional = mappingPanel.querySelector('details');
+    const expanded = optional?.open;
+    const options = data.columns.map(({key, label}) =>
+      `<option value="${esc(key)}">${esc(key)} · ${esc(label || '无表头')}</option>`).join('');
+    const field = ([key, label], required = false) => `<div>
+      <label for="cryo-import-map-${key}">${esc(label)}${required ? '（必填）' : ''}</label>
+      <select id="cryo-import-map-${key}" data-cryo-import-field="${key}"><option value="">${required ? '请选择列' : '不导入'}</option>${options}</select></div>`;
+    mappingPanel.innerHTML = `<fieldset><legend>对应 Excel 列</legend>
+      <div class="cryo-import-settings">${Object.entries(CRYO_IMPORT_REQUIRED).map(entry => field(entry, true)).join('')}</div>
+      <details ${expanded ? 'open' : ''}><summary>库位及其他字段</summary>
+        <div class="cryo-import-settings">${Object.entries(CRYO_IMPORT_OPTIONAL).map(entry => field(entry)).join('')}</div>
+        <p class="muted">填写冻存盒及格位可直接入盒。冻存盒可用已建盒名或盒 ID，同名时再对应设备和架。</p>
+      </details></fieldset>`;
+    for (const select of mappingPanel.querySelectorAll('select')) {
+      select.value = data.mapping[select.dataset.cryoImportField] || '';
+    }
+  }
+
+  function sameSheet() {
+    return preview && sheet.value === preview.sheet && header.valueAsNumber === preview.header_row;
+  }
+
+  function invalidatePreview() {
+    attempt = null;
+    mappingPanel.hidden = !sameSheet();
+    result.hidden = true;
+    status.textContent = '设置已更改，请更新预览。';
+    showError();
+    updateControls();
+  }
+
+  async function loadPreview() {
+    const workbook = file.files[0];
+    if (!workbook || previewing || saving || uncertain || !form.reportValidity()) return;
+    showError();
+    attempt = null;
+    result.hidden = true;
+    if (!/\.xlsx$/i.test(workbook.name) || workbook.size > 5 * 1024 * 1024 || !workbook.size) {
+      status.textContent = '';
+      showError('请选择 5 MB 以内且有内容的 .xlsx 工作簿。');
+      updateControls();
+      return;
+    }
+    const mapping = sameSheet() ? Object.fromEntries(
+      [...mappingPanel.querySelectorAll('select')].map(select => [select.dataset.cryoImportField, select.value])
+    ) : undefined;
+    previewing = true;
+    status.textContent = '正在校验 Excel 数据…';
+    updateControls();
+    try {
+      workbookBase64 ||= await cryoReadWorkbook(workbook);
+      if (!dialog.open) return;
+      const data = await api('/api/cryo/import-preview', {
+        filename: workbook.name, workbook_base64: workbookBase64,
+        sheet: sheet.value || undefined, header_row: header.valueAsNumber, mapping
+      });
+      if (!dialog.open) return;
+      preview = data;
+      sheet.innerHTML = data.sheets.map(name => `<option>${esc(name)}</option>`).join('');
+      sheet.value = data.sheet;
+      header.value = data.header_row;
+      dialog.querySelector('#cryo-import-sheet-settings').hidden = false;
+      renderMapping(data);
+      mappingPanel.hidden = false;
+      const {total, ready, blocked} = data.summary;
+      status.textContent = `${total} 行 · ${ready} 行可导入 · ${blocked} 行待修正。${blocked ? '请修正对应关系或更新 Excel 文件，再重新预览。' : ''}`;
+      result.innerHTML = cryoImportRowTable(data);
+      result.hidden = false;
+      if (data.can_import && data.confirmation) {
+        const requestId = globalThis.crypto?.randomUUID?.() || `${Date.now()}-${Math.random().toString(36).slice(2)}`;
+        attempt = {
+          action: 'cryo_stock_import', payload: data.confirmation, revision: data.confirmation.revision,
+          client_request_id: `cryo-import-${requestId}`
+        };
+      }
+    } catch (issue) {
+      status.textContent = '';
+      showError(issue.status ? issue.message : '无法预览工作簿，请检查连接或重新选择文件。');
+    } finally {
+      previewing = false;
+      updateControls();
+    }
+  }
+
+  file.onchange = () => {
+    workbookBase64 = '';
+    preview = null;
+    sheet.replaceChildren();
+    header.value = 1;
+    dialog.querySelector('#cryo-import-sheet-settings').hidden = true;
+    mappingPanel.replaceChildren();
+    invalidatePreview();
+    previewButton.hidden = !file.files.length;
+    if (file.files.length) loadPreview();
+    else status.textContent = '';
+  };
+  sheet.onchange = mappingPanel.onchange = header.oninput = invalidatePreview;
+  form.onsubmit = event => { event.preventDefault(); loadPreview(); };
+  closeButtons.forEach(button => { button.onclick = () => dialog.close(); });
+  dialog.oncancel = event => { if (saving) event.preventDefault(); };
+  dialog.onclose = () => { if (!uncertain && !dialog.open) dialog.remove(); };
+  confirmButton.onclick = async () => {
+    if (busy || !attempt || previewing || saving) return;
+    saving = busy = true;
+    showError();
+    status.textContent = '正在写入冻存库…';
+    updateControls();
+    let saved;
+    try {
+      saved = await api('/api/command', attempt);
+      state = saved.state;
+      uncertain = false;
+      dialog.close();
+    } catch (issue) {
+      status.textContent = '';
+      uncertain = !issue.status || issue.status >= 500;
+      if (uncertain) showError('暂未确认导入结果。请点击「确认导入」重试同一次提交。关闭后可从冻存库重新打开此窗口。');
+      else {
+        attempt = null;
+        showError(issue.status === 409 ? '工作台已有更新。请重新预览并核对库位后再确认导入。' : issue.message);
+      }
+    } finally {
+      saving = busy = false;
+      updateControls();
+      if (typeof renderUndoControl === 'function') renderUndoControl();
+    }
+    if (saved) {
+      if (view === 'cryo') renderCryoDynamic();
+      toast(`已导入 ${preview.summary.ready} 批冻存库存。`);
+    }
+  };
+  dialog.showModal();
+}
 
 function openCryoGradientDialog() {
   const dialog = cryoDialog();
@@ -2768,6 +3099,7 @@ function openCryoStockDialog(preselectedSlots = []) {
 
   const form = dialog.querySelector('form'), errEl = dialog.querySelector('#cryo-stock-error');
   cryoGuardFormEnter(form);
+  cryoBindStockPreview(form);
   cryoBindSuggestedVessel(form);
   cryoBindTreatmentRows(form);
   cryoBindResistance(form);
@@ -3105,6 +3437,10 @@ function openCryoBatchEditDialog(lot, slotContext = null) {
     const isSplit = canSplit && form.querySelector('input[name="edit_scope"]:checked')?.value === 'split';
     const cat = v('sample_category') || 'cell';
     const count = cat === 'cell' ? cryoReadSciCount(form) : null;
+    const inputTreatments = cryoReadTreatmentRowValues(form).flatMap(cryoParseTreatmentsInput);
+    const inputResistance = cryoReadResistance(form);
+    const changedTreatment = cryoNormTreatments({special_treatments:inputTreatments}).join('\0') !== cryoNormTreatments(lot).join('\0');
+    const changedResistance = cryoNormResistance({resistance_tags:inputResistance}).join('\0') !== cryoNormResistance(lot).join('\0');
     const payload = {
       lot_id: lot.id,
       sample_category: cat,
@@ -3113,8 +3449,8 @@ function openCryoBatchEditDialog(lot, slotContext = null) {
       disease_model: v('disease_model'),
       sample_meta: cryoReadSampleMeta(form),
       name: v('name'), cell_kind: cat === 'cell' ? v('cell_kind') : '',
-      special_treatments: cat === 'cell' ? cryoReadTreatmentRows(form) : [],
-      resistance_tags: cryoReadResistance(form),
+      ...(cat !== editCat || changedTreatment ? {special_treatments: cat === 'cell' ? cryoReadTreatmentRows(form) : []} : {}),
+      ...(changedResistance ? {resistance_tags: inputResistance} : {}),
       subclone: cat === 'cell' ? v('subclone') : '',
       at: v('at'), passage: cat === 'cell' ? v('passage') : '', donor: v('donor') || v('source_subject'), day0: cat === 'cell' ? v('day0') : '',
       suggested_vessel: cat === 'cell' ? cryoReadSuggestedVessel(form) : '', per_vial_count: count,

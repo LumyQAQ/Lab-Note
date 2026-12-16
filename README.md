@@ -14,13 +14,13 @@
 
 | 版本 | 下载 | 启动 |
 | --- | --- | --- |
-| macOS 便携正式版 1.8.3 | [macOS ZIP](docs/downloads/lab-note-v1.8.3.zip) | 安装 Python 3.9+，解压后双击「启动实验日记.command」 |
-| Windows 便携预览版 1.8.3-preview.1 | [Windows 10 / 11 x64 ZIP](https://github.com/LumyQAQ/Lab-Note/releases/download/v1.8.3-preview.1/Lab-Note-1.8.3-preview.1-Windows-x64.zip) | 全部解压后双击 `Start-Lab-Note.cmd`，已附 Python |
-| 桌面安装版 1.9.0-beta.2 | [macOS Apple silicon DMG](https://github.com/LumyQAQ/Lab-Note/releases/download/v1.9.0-beta.2/Lab-Note-v1.9.0-beta.2-macOS-arm64.dmg) · [Windows x64 安装器](https://github.com/LumyQAQ/Lab-Note/releases/download/v1.9.0-beta.2/Lab-Note-v1.9.0-beta.2-Windows-x64-Setup.exe) | 安装后打开 Lab Note，已附 Python，支持应用内一键更新 |
+| macOS 便携正式版 1.9.0 | [macOS ZIP](docs/downloads/lab-note-v1.9.0.zip) | 安装 Python 3.9+，解压后双击「启动实验日记.command」 |
+| Windows 便携预览版 1.9.0-preview.1 | [Windows 10 / 11 x64 ZIP](https://github.com/LumyQAQ/Lab-Note/releases/download/v1.9.0-preview.1/Lab-Note-1.9.0-preview.1-Windows-x64.zip) | 全部解压后双击 `Start-Lab-Note.cmd`，已附 Python |
+| 桌面安装版 Beta 6 | [macOS Apple silicon DMG](https://github.com/LumyQAQ/Lab-Note/releases/download/v1.9.0-beta.3/Lab-Note-v1.9.0-beta.3-macOS-arm64.dmg) · [Windows x64 安装器](https://github.com/LumyQAQ/Lab-Note/releases/download/v1.9.0-beta.3/Lab-Note-v1.9.0-beta.3-Windows-x64-Setup.exe) | 安装后打开 Lab Note，已附 Python，支持应用内一键更新 |
 
 ## 桌面安装版 Beta
 
-桌面安装版附带三份 Word 模板、WorkBuddy MCP / CLI 接入文件与应用内 Ed25519 验签更新。[v1.9.0-beta.2 发行说明](https://github.com/LumyQAQ/Lab-Note/releases/tag/v1.9.0-beta.2)
+桌面安装版附带三份 Word 模板、WorkBuddy MCP / CLI 接入文件与应用内 Ed25519 验签更新。[Beta 6 发行说明](https://github.com/LumyQAQ/Lab-Note/releases/tag/v1.9.0-beta.3)
 
 桌面版支持单一实例和系统托盘。托盘菜单可打开工作台、打开当前备份目录、复制 WorkBuddy MCP 配置或退出。应用通过本机 API 操作记录，退出会关闭由它启动的 Python 后端。
 
@@ -30,13 +30,18 @@
 
 ## 近期更新
 
-### 桌面版 1.9.0-beta.2
+### 便携版 1.9.0 与桌面版 Beta 6
 
-新增桌面端应用内 Ed25519 验签一键更新（基于 `tauri-plugin-updater`），支持在工作台「数据与备份 → 程序版本与更新」、更新弹窗及系统托盘菜单直接检测、下载验签、关闭内置后端并替换重启。[1.9.0-beta.2 发行说明](https://github.com/LumyQAQ/Lab-Note/releases/tag/v1.9.0-beta.2)
+第一次打开可先用示例数据练习，再把常用操作放到首页。支持批量核对记录、整理文件、导入冻存表格和查看来源与配方版本。细胞配液计算器也可直接从工作台打开。[1.9.0 发行说明](https://github.com/LumyQAQ/Lab-Note/releases/tag/v1.9.0)
 
-### 桌面版 1.9.0-beta.1
 
-完整合入正式便携版 v1.8.0–v1.8.3 的全部功能：四套低眩光主题配色、可视化动物房与基因型繁育建系、PCR / WB 排胶与结果图泳道对齐、首页四标签与侧边栏三分组、操作记录全历史检索与按日时间轴、流式分选去向追踪及全链路读写性能优化。[1.9.0-beta.1 发行说明](https://github.com/LumyQAQ/Lab-Note/releases/tag/v1.9.0-beta.1)
+### 桌面版 Beta 5
+
+新增桌面端应用内 Ed25519 验签一键更新（基于 `tauri-plugin-updater`），支持在工作台「数据与备份 → 程序版本与更新」、更新弹窗及系统托盘菜单直接检测、下载验签、关闭内置后端并替换重启。[Beta 5 发行说明](https://github.com/LumyQAQ/Lab-Note/releases/tag/v1.9.0-beta.2)
+
+### 桌面版 Beta 4
+
+完整合入正式便携版 v1.8.0–v1.8.3 的全部功能：四套低眩光主题配色、可视化动物房与基因型繁育建系、PCR / WB 排胶与结果图泳道对齐、首页四标签与侧边栏三分组、操作记录全历史检索与按日时间轴、流式分选去向追踪及全链路读写性能优化。[Beta 4 发行说明](https://github.com/LumyQAQ/Lab-Note/releases/tag/v1.9.0-beta.1)
 
 ### 便携版 1.8.3
 
@@ -55,9 +60,9 @@
 
 随包脚本 `lab_note_cli.py` 可让 WorkBuddy 自动找到正在运行的本机工作台，查询待核对项目与冻存库存，登记操作，保存实验记录草稿并导出 Word。[1.7.3 发行说明](https://github.com/LumyQAQ/Lab-Note/releases/tag/v1.7.3)
 
-### 桌面版 1.8.2-beta.1 与便携版 1.7.2
+### 桌面版 Beta 3 与便携版 1.7.2
 
-桌面 v1.8.2-beta.1 与便携 v1.7.2 共用新的自动化设置：自动留档和自动更新检测分别开关，默认均开启，每日时间默认北京时间 22:00，可按 HH:MM 修改。更新检测在启动和每日设定时间执行，不依赖自动留档开关；关闭后停止自动检查与提醒，仍可手动检查。最新版保持静默，有适用新版本时可选择「查看下载」「稍后提醒」「以后不再提醒」，最后一项会保存关闭自动检测的设置。检查过程保留未保存的编辑，并忽略安装前旧版本留下的过期更新缓存。桌面 Beta 只提示对应平台的 DMG / EXE，便携版沿用各自 ZIP 通道。
+桌面 Beta 3 与便携 v1.7.2 共用新的自动化设置：自动留档和自动更新检测分别开关，默认均开启，每日时间默认北京时间 22:00，可按 HH:MM 修改。更新检测在启动和每日设定时间执行，不依赖自动留档开关；关闭后停止自动检查与提醒，仍可手动检查。最新版保持静默，有适用新版本时可选择「查看下载」「稍后提醒」「以后不再提醒」，最后一项会保存关闭自动检测的设置。检查过程保留未保存的编辑，并忽略安装前旧版本留下的过期更新缓存。桌面 Beta 只提示对应平台的 DMG / EXE，便携版沿用各自 ZIP 通道。
 
 便携 v1.7.2 同步加入明确修饰或抗性标签下的 WT 冲突保护、本机 Agent API 与 12 项 MCP 工具，以及完整 ZIP 备份导入。导入会校验摘要、数据库结构和模板，替换前备份，保留操作历史和快照，失败时回滚；发行包附带通用标准、Transwell、类器官三份 Word 模板。便携版仍在浏览器中运行。
 
@@ -77,7 +82,7 @@
 
 默认优先使用 8875，端口冲突时自动改用空闲端口。要切换运行中服务的端口，先执行 `Stop-Lab-Note.cmd`。记录和日志位于 `%LOCALAPPDATA%\Lab Note`。可双击 `Check-Lab-Note.cmd` 用临时库自检。
 
-主分支包含两平台的共用源码。[Windows 预览版 1.8.3-preview.1 发行说明与附件](https://github.com/LumyQAQ/Lab-Note/releases/tag/v1.8.3-preview.1)
+主分支包含两平台的共用源码。[Windows 预览版 1.9.0-preview.1 发行说明与附件](https://github.com/LumyQAQ/Lab-Note/releases/tag/v1.9.0-preview.1)
 <!-- repository-only:end -->
 
 [软件署名及发布校验](AUTHORS.md)
@@ -106,10 +111,10 @@
    xattr -dr com.apple.quarantine "/实际解压路径/Lab-Note"
    ```
 
-3. **从终端获取便携包。** 用 `git clone https://github.com/LumyQAQ/Lab-Note.git` 克隆官方仓库后，可从 `docs/downloads/` 取对应版本的 ZIP 和签名。也可用下面的 `curl` 命令从官方 Release 下载 v1.8.3 的 ZIP。
+3. **从终端获取便携包。** 用 `git clone https://github.com/LumyQAQ/Lab-Note.git` 克隆官方仓库后，可从 `docs/downloads/` 取对应版本的 ZIP 和签名。也可用下面的 `curl` 命令从官方 Release 下载 v1.9.0 的 ZIP。
 
    ```sh
-   curl -fLO https://github.com/LumyQAQ/Lab-Note/releases/download/v1.8.3/lab-note-v1.8.3.zip
+   curl -fLO https://github.com/LumyQAQ/Lab-Note/releases/download/v1.9.0/lab-note-v1.9.0.zip
    ```
 
    终端直接获取的文件通常没有浏览器附加的隔离标记。验签并解压后，在包含 `app/` 的目录运行 `python3 app/launch.py`。
@@ -160,7 +165,7 @@ python3 -m unittest discover -s tests -v
 
 ## 备份与恢复
 
-桌面版 v1.9.0-beta.1 与便携版 v1.8.3 均可在「数据与备份 → 导入旧版完整备份」选择旧版导出的 ZIP（最大 64 MB）。先校验 SHA-256、数据库结构与 Word 模板并显示记录数量，勾选替换确认后自动备份当前数据，再导入数据库、完整历史、胶图附件和自定义 Word 模板。导入入口仅限电脑本机，ZIP 不会上传到外部服务。导入是一次性替换，不会合并或持续同步两份数据库。请先停止旧版编辑；导入失败时程序会恢复导入前数据，若中途退出则在下次启动时检查恢复。
+桌面版 Beta 6 与便携版 v1.9.0 均可在「数据与备份 → 导入旧版完整备份」选择旧版导出的 ZIP（最大 64 MB）。先校验 SHA-256、数据库结构与 Word 模板并显示记录数量，勾选替换确认后自动备份当前数据，再导入数据库、完整历史、胶图附件和自定义 Word 模板。导入入口仅限电脑本机，ZIP 不会上传到外部服务。导入是一次性替换，不会合并或持续同步两份数据库。请先停止旧版编辑；导入失败时程序会恢复导入前数据，若中途退出则在下次启动时检查恢复。
 
 
 从旧版升级前，可在旧版的「数据与备份」下载 ZIP 并留存。新版可以读取旧库。写入压缩历史后，恢复到 1.4.0 需要使用升级前备份。

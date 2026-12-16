@@ -290,6 +290,15 @@ function renderLabRecordPage(inventory) {
   const status=inventory?drugStatusFilter:labStatusFilter,searchTerm=inventory?drugSearch:labSearch;
   const statuses=inventory?[['','全部状态'],...(labModules().drug?.statuses||[])]:[['unfinished','未完成（草稿 / 计划 / 进行中）'],['all','全部状态'],['completed','已完成'],['archived','已取消 / 归档'],...new Map(modules.flatMap(([,module])=>module.statuses.filter(([key])=>!['completed','cancelled'].includes(key)))).entries()];
   $('#content').innerHTML = `<section class="lab-page"><div class="section-head"><div><span class="eyebrow">${inventory?'REAGENT INVENTORY':'LABORATORY RECORDS'}</span><h2>${inventory?'药物配制 / 存储':'实验记录'}</h2><p class="muted">${inventory?'记录母液配制、分装、使用与存储位置。':'从细胞来源到样本、检测与原始文件，逐项保存可追溯记录。'}</p></div>${frozen?'<span class="pill amber">历史只读</span>':`<div class="actions">${inventory?'<button type="button" id="lab-new-aliquot" class="button secondary">＋ 新建分装记录</button>':''}<button type="button" id="lab-new" class="button primary">${inventory?'＋ 新建配制记录':'＋ 新建实验记录'}</button></div>`}</div>${inventory?'':`<div class="lab-tabs" role="group" aria-label="实验模块">${[['all','全部实验'],...modules.map(([key,module])=>[key,module.label])].map(([key,label])=>`<button type="button" class="button ${key===labModuleFilter?'primary':'secondary'}" data-lab-tab="${esc(key)}" aria-pressed="${key===labModuleFilter}">${esc(label)} <span>${key==='all'?records.length:records.filter(r=>r.type===key).length}</span></button>`).join('')}</div>`}<div class="lab-filters"><label>搜索记录<input type="search" id="lab-search" value="${esc(searchTerm)}" placeholder="${inventory?'标题、编号、药物或存储信息':'标题、编号、实验分组或细胞'}"></label><label>记录状态<select id="lab-status">${statuses.map(([key,label])=>`<option value="${esc(key)}" ${status===key||(!inventory&&!status&&key==='all')?'selected':''}>${esc(label)}</option>`).join('')}</select></label></div><div id="lab-record-list"></div></section>`;
+  if(!inventory&&!frozen&&window.DocumentReview){
+    const pending=window.DocumentReview.count();
+    $('#lab-new').insertAdjacentHTML('beforebegin',`<button type="button" id="lab-document-review" class="button secondary">记录待补与 Word 核对${pending?' · '+pending:''}</button>`);
+    $('#lab-document-review').onclick=()=>window.DocumentReview.open();
+  }
+  if(!inventory&&!frozen&&window.LabBasket&&$('#lab-new')){
+    $('#lab-new').insertAdjacentHTML('beforebegin',LabBasket.button('快速记录'));
+    LabBasket.bind($('#content'),{records:true});
+  }
   const searchIndex=labRefreshSearchIndex(labRecords(source));
   const drawList = () => {
     const currentStatus=inventory?drugStatusFilter:labStatusFilter,currentSearch=inventory?drugSearch:labSearch;

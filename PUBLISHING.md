@@ -68,3 +68,5 @@ python3 scripts/prepare_release.py --check
 ## 发布 Agent 通用技能包
 
 在仓库根目录运行 `python3 scripts/build_workbuddy_skill.py --edition agent`。该命令用 `packaging/agent-skill/` 的通用说明和已发布的本机连接脚本生成 `docs/downloads/lab-note-agent-skill.zip`、单独可读的 Markdown 及 `agent-skill.json`。将这三份文件与安装页一起提交。先核对 ZIP 根目录的 `SKILL.md`、客户端指南、脚本和元数据 SHA-256，再从解压目录用临时工作台验证 `health`。上一版 WorkBuddy 的下载地址继续用于已有分享链接。
+
+桌面版使用递增的 Beta 代数展示。每次发版在 `docs/releases.json` 的桌面条目填写唯一的 `generation`，同步更新工作台可见名称、安装页与测试。Git 标签、更新清单及资产路径继续使用 SemVer。

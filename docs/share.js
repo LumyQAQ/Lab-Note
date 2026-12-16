@@ -523,6 +523,10 @@ function previewNumber(tag) {
   return Number(/-preview\.(\d+)$/.exec(tag)?.[1] || 0);
 }
 
+function desktopLabel(release) {
+  return Number.isInteger(release.generation) ? 'Beta ' + release.generation : 'Beta';
+}
+
 function normalizeGitHubReleases(rawList, staticList) {
   const grouped = new Map(staticList.map(item => [item.version, item]));
   const live = new Map();
@@ -536,6 +540,7 @@ function normalizeGitHubReleases(rawList, staticList) {
       const winAsset = rel.assets?.find(a => a.name === `Lab-Note-${tag}-Windows-x64-Setup.exe` && a.browser_download_url);
       if (!macAsset && !winAsset) continue;
       const snapshot = grouped.get(version);
+      const generationMatch = /\bBeta\s+(\d+)\b/i.exec(rel.name || '');
       const releaseUrl = rel.html_url || `https://github.com/${REPO}/releases/tag/${tag}`;
       const desktop = { ...(snapshot?.desktop || {}) };
       if (macAsset) desktop.mac = { tag, release_url: releaseUrl, download_url: macAsset.browser_download_url };
@@ -545,8 +550,9 @@ function normalizeGitHubReleases(rawList, staticList) {
         ...snapshot,
         version,
         channel: 'desktop-beta',
+        generation: snapshot?.generation || (generationMatch ? Number(generationMatch[1]) : undefined),
         date: snapshot?.date || String(rel.published_at || '').slice(0, 10),
-        title: snapshot?.title || String(rel.name || '').replace(/^Lab Note\s*/i, '').trim() || `Lab Note ${tag}`,
+        title: snapshot?.title || '桌面安装版更新',
         highlights: [...new Set(highlights)],
         desktop
       });
@@ -658,8 +664,9 @@ function updatePrimaryDownload() {
   document.getElementById('hero-download-note').textContent = note;
   if (source) {
     const version = source.querySelector('small').textContent;
-    const channel = id === 'portable-mac-dl' ? 'macOS 便携正式版' : '桌面安装版 Beta';
-    document.getElementById('hero-version-text').textContent = version + ' ' + channel;
+    document.getElementById('hero-version-text').textContent = id === 'portable-mac-dl'
+      ? version + ' macOS 便携正式版'
+      : '桌面安装版 ' + version;
   }
   const alternatives = document.querySelector('.hero-other-versions');
   const choosingVersion = !source && href === '#versions';
@@ -702,8 +709,6 @@ function updateHeroAndInstall(releases) {
   // Desktop installers and portable packages have independent release channels.
   const desktopRelease = releases.find(item => item.desktop?.mac?.download_url && item.desktop?.win?.download_url);
   if (desktopRelease) {
-    const verPill = document.getElementById('hero-version-text');
-    if (verPill) verPill.textContent = `v${desktopRelease.version} 桌面安装版 Beta`;
     for (const platform of ['mac', 'win']) {
       const pkg = desktopRelease.desktop[platform];
       for (const section of ['hero', 'beta']) {
@@ -711,7 +716,7 @@ function updateHeroAndInstall(releases) {
         if (link) link.href = pkg.download_url;
       }
       const version = document.getElementById(`hero-${platform}-ver`);
-      if (version) version.textContent = pkg.tag;
+      if (version) version.textContent = desktopLabel(desktopRelease);
       const releaseLink = document.getElementById(`beta-${platform}-rel`);
       if (releaseLink) releaseLink.href = pkg.release_url;
     }
@@ -763,8 +768,8 @@ function desktopTimelineCard(rel, isLatest) {
     <div class="release-rail">
       <div class="release-rail-top">
         <div class="release-ver-row">
-          <span class="release-ver">v${escHtml(rel.version)}</span>
-          <span class="release-tag ${isLatest ? 'is-beta' : 'is-muted'}">${isLatest ? '最新 Beta' : '桌面 Beta'}</span>
+          <span class="release-ver">${desktopLabel(rel)}</span>
+          <span class="release-tag ${isLatest ? 'is-beta' : 'is-muted'}">${isLatest ? '最新' : '桌面版'}</span>
         </div>
         ${rel.date ? `<span class="release-date">${escHtml(rel.date)}</span>` : ''}
       </div>
@@ -774,7 +779,7 @@ function desktopTimelineCard(rel, isLatest) {
       </div>
     </div>
     <div class="release-body">
-      <h3>${escHtml(rel.title || `Lab Note v${rel.version}`)}</h3>
+      <h3>${escHtml(rel.title || 'Lab Note ' + desktopLabel(rel))}</h3>
       <ul class="release-items">${items.map(text => `<li>${escHtml(text)}</li>`).join('')}</ul>
       <div class="release-links">${packages}<a href="${escHtml(releaseUrl)}" target="_blank" rel="noopener">Beta 说明与校验 ↗</a></div>
     </div>

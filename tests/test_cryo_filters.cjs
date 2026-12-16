@@ -21,8 +21,14 @@ test('copy colors use content, and searching for WT does not fill missing annota
   assert.equal(ui.cryoLotToneKey(copy), ui.cryoLotToneKey(lot));
   assert.notEqual(ui.cryoLotToneKey(edited), ui.cryoLotToneKey(lot));
   assert.notEqual(ui.cryoLotToneKey(explicit), ui.cryoLotToneKey(lot));
-  assert.ok(ui.cryoTreatmentFacets(lot).has('wt'));
-  assert.ok(ui.cryoTreatmentFacets(explicit).has('wt'));
+  assert.equal(ui.cryoMatchesTreatment(lot, 'wt'), false);
+  assert.equal(ui.cryoMatchesTreatment(lot, '__unknown__'), true);
+  assert.equal(ui.cryoMatchesTreatment(explicit, 'wt'), true);
+  assert.equal(ui.cryoMatchesTreatment(explicit, '__unknown__'), false);
+  assert.notEqual(ui.cryoStockGroupKey(lot), ui.cryoStockGroupKey(copy));
+  assert.equal(ui.cryoCellFacetLabel({name:'Sample-WT'}), 'Sample');
+  assert.equal(ui.cryoCellFacetLabel({name:'Sample-Label-high'}), 'Sample');
+  assert.equal(ui.cryoCellFacetLabel({name:'Sample-Label-high',sample_category:'protein'}), 'Sample-Label-high');
   assert.deepEqual(lot.special_treatments, []);
 });
 

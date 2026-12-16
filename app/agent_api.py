@@ -18,6 +18,7 @@ from cryo_storage import (
     cross_category_related_batches,
     ensure_cryo_storage,
     evaluate_minus80_viability,
+    stock_group_remaining_map as _group_remaining_map,
     _norm_resistance,
     _norm_treatments,
 )
@@ -25,7 +26,10 @@ from group_units import assay_contents_label, member_active
 from lab_records import load_schema
 from medium import medium_summary
 from platform_config import TZ, default_data_dir
-from store import current_time, day_number
+from store import Conflict, current_time, day_number
+import batch_desk
+
+BATCH_CONTEXT_LIMIT = 30
 from update_check import read_app_version
 from word_export import edition_meta, make_word
 import word_templates
@@ -222,27 +226,6 @@ def build_workbuddy_mcp_config(app_root, data_dir=None, *, python_executable=Non
         'skill_path': str(root / 'integrations' / 'workbuddy' / 'lab-note-skill' / 'SKILL.md'),
         'runtime_file': str(runtime_file_path(data_dir)) if data_dir else '',
     }
-
-
-def _stock_group_key(lot):
-    cat = lot.get('sample_category') or 'cell'
-    name = (lot.get('name') or '').strip().casefold()
-    tx = '\x1f'.join(_norm_treatments(lot))
-    res = '\x1f'.join(_norm_resistance(lot))
-    clone = (lot.get('subclone') or '').strip().casefold()
-    subj = (lot.get('donor') or lot.get('source_subject') or '').strip().casefold()
-    return f'{cat}|{name}|{tx}|{res}|{clone}|{subj}'
-
-
-def _group_remaining_map(state):
-    totals = {}
-    for lot in state.get('frozen_batches', []):
-        rem = batch_remaining(state, lot)
-        if rem <= 0:
-            continue
-        k = _stock_group_key(lot)
-        totals[k] = totals.get(k, 0) + rem
-    return {lot['id']: totals.get(_stock_group_key(lot), 0) for lot in state.get('frozen_batches', [])}
 
 
 def _container_summary(c, today_iso):
@@ -638,6 +621,120 @@ def v1_record_detail(store, record_id):
     return {'record': rec, 'templates': word_templates.list_templates(store.directory)}
 
 
+def _batch_context_ids(payload, key):
+    ids = payload.get(key, [])
+    if (not isinstance(ids, list) or len(ids) > BATCH_CONTEXT_LIMIT
+            or any(not isinstance(item, str) or not 1 <= len(item) <= 128 or item != item.strip() for item in ids)
+            or len(set(ids)) != len(ids)):
+        raise ValueError(f'{key} 须为不重复的完整编号列表')
+    return ids
+
+
+def v1_action_batch_context(store, payload):
+    """Return the selection fields for explicitly identified containers and records."""
+    if set(payload) - {'container_ids', 'record_ids'}:
+        raise ValueError('批量上下文仅接受 container_ids 和 record_ids')
+    container_ids = _batch_context_ids(payload, 'container_ids')
+    record_ids = _batch_context_ids(payload, 'record_ids')
+    if not 1 <= len(container_ids) + len(record_ids) <= BATCH_CONTEXT_LIMIT:
+        raise ValueError(f'每次请查询 1–{BATCH_CONTEXT_LIMIT} 个完整编号')
+    state = store.prepare_command().state
+    wanted_containers = set(container_ids)
+    wanted_records = set(record_ids)
+    today = current_time().date().isoformat()
+    containers = {}
+    for container in state.get('containers', []):
+        cid = container['id']
+        if cid not in wanted_containers:
+            continue
+        wells = container.get('wells', {})
+        active = container.get('status') == 'active'
+        active_well_ids = [key for key, well in wells.items() if active and member_active(well)]
+        containers[cid] = {
+            'id': cid,
+            'name': container['name'],
+            'type': container['type'],
+            'status': container.get('status', ''),
+            'checked_today': bool(active_well_ids and container.get('checked_date') == today),
+            'well_ids': list(wells),
+            'active_well_ids': active_well_ids,
+            'plate_contents_well_ids': [key for key, well in wells.items() if well.get('assay_contents')],
+            'well_groups': [
+                {'id': group['id'], 'name': group['name'], 'wells': group['wells']}
+                for group in container.get('well_groups', [])
+            ],
+        }
+    records = {
+        record['id']: {
+            **{key: record.get(key, '') for key in ('id', 'title', 'type', 'variant', 'status', 'record_date')},
+            'version': record.get('version', 1),
+        }
+        for record in state.get('lab_records', []) if record['id'] in wanted_records
+    }
+    return {
+        'revision': state['revision'],
+        'today': today,
+        'containers': [containers[cid] for cid in container_ids if cid in containers],
+        'records': [records[rid] for rid in record_ids if rid in records],
+        'missing_container_ids': [cid for cid in container_ids if cid not in containers],
+        'missing_record_ids': [rid for rid in record_ids if rid not in records],
+    }
+
+
+def _batch_revision(payload):
+    revision = payload.get('revision')
+    if type(revision) is not int or revision < 0:
+        raise ValueError('请提供明确的记录版本 revision')
+    return revision
+
+
+def v1_action_batch_preview(store, payload):
+    """Validate a batch through the browser's preview logic and return a compact review."""
+    revision = _batch_revision(payload)
+    state = store.prepare_command().state
+    if state['revision'] != revision:
+        raise Conflict('记录已更新，请重新核对', {'current_revision': state['revision']})
+    result = batch_desk.preview(state, payload, store._conflict_key)
+    changes = []
+    for item, change in zip(payload['items'], result['items']):
+        description = change['description']
+        changes.append({
+            'action': change['action'],
+            'target_id': item['payload']['id'],
+            'wells': item['payload'].get('wells', []),
+            'label': change['label'],
+            'description': description[:240] + ('…' if len(description) > 240 else ''),
+        })
+    return {
+        'revision': revision,
+        'ticket': result['ticket'],
+        'summary': result['summary'],
+        'container_refs': result['container_refs'],
+        'occurred_at': result['occurred_at'],
+        'changes': changes,
+    }
+
+
+def v1_action_batch_commit(store, payload):
+    """Commit a confirmed preview against exactly the reviewed revision and items."""
+    if set(payload) != {'revision', 'items', 'ticket', 'confirmed', 'client_request_id'}:
+        raise ValueError('批量保存需要 revision、items、ticket、confirmed 和 client_request_id')
+    if payload['confirmed'] is not True:
+        raise ValueError('保存前请取得用户明确确认，并传入 confirmed=true')
+    revision = _batch_revision(payload)
+    ticket, request_id = payload['ticket'], payload['client_request_id']
+    if not isinstance(ticket, str) or re.fullmatch('[a-f0-9]{64}', ticket) is None:
+        raise ValueError('请使用当前批量预览返回的 ticket')
+    if not isinstance(request_id, str) or not 1 <= len(request_id.strip()) <= 128:
+        raise ValueError('请提供本批次唯一且可重试的 client_request_id')
+    request_id = request_id.strip()
+    items = payload['items']
+    after = store.mutate('batch_commit', {'items': items, 'ticket': ticket}, revision,
+                         client_request_id=request_id, actor_type='agent')
+    return {'ok': True, 'action': 'batch_commit', 'revision': after['revision'],
+            'client_request_id': request_id, 'item_count': len(items)}
+
+
 def _resolve_revision(store, payload, *, state=None):
     rev = payload.get('revision')
     if rev is None:
@@ -661,7 +758,7 @@ def v1_action_culture_check(store, payload):
 
     if mode in ('check', 'no_operation', 'experiment'):
         reason = 'experiment' if mode == 'experiment' else (payload.get('reason') or 'no_operation')
-        after = store.mutate('check', {'id': cid, 'reason': reason}, rev, prepared=prepared)
+        after = store.mutate('check', {'id': cid, 'reason': reason}, rev, prepared=prepared, actor_type='agent')
         return {'ok': True, 'action': 'check', 'container_id': cid, 'revision': after['revision'], 'undo': store.undo_info(wait=False)}
 
     active_wells = [k for k, w in (c.get('wells') or {}).items() if member_active(w)]
@@ -699,7 +796,7 @@ def v1_action_culture_check(store, payload):
     else:
         raise ValueError('mode 须为 check、topup、medium_full 或 medium_half')
 
-    after = store.mutate('activity', act_payload, rev, prepared=prepared)
+    after = store.mutate('activity', act_payload, rev, prepared=prepared, actor_type='agent')
     return {'ok': True, 'action': mode, 'container_id': cid, 'wells': wells, 'revision': after['revision'], 'undo': store.undo_info(wait=False)}
 
 
@@ -709,7 +806,7 @@ def v1_action_cryo_store(store, payload):
     clean.pop('revision', None)
     if not clean.get('at'):
         clean['at'] = current_time().replace(tzinfo=None).isoformat(timespec='minutes')
-    after = store.mutate('cryo_stock_create', clean, rev)
+    after = store.mutate('cryo_stock_create', clean, rev, actor_type='agent')
     lot = after['frozen_batches'][-1]
     return {
         'ok': True,
@@ -746,7 +843,7 @@ def v1_action_cryo_withdraw(store, payload):
     if not clean.get('at'):
         clean['at'] = current_time().replace(tzinfo=None).isoformat(timespec='minutes')
     clean.setdefault('mode', 'take')
-    after = store.mutate('cryo_withdraw_vials', clean, rev, prepared=prepared)
+    after = store.mutate('cryo_withdraw_vials', clean, rev, prepared=prepared, actor_type='agent')
     w = after['frozen_withdrawals'][-1]
     return {
         'ok': True,
@@ -766,7 +863,7 @@ def v1_action_record_save(store, payload):
     clean.pop('revision', None)
     clean.setdefault('status', 'draft')
     clean.setdefault('record_date', current_time().date().isoformat())
-    after = store.mutate('lab_record_save', clean, rev)
+    after = store.mutate('lab_record_save', clean, rev, actor_type='agent')
     saved = (next((r for r in after['lab_records'] if r['id'] == clean.get('id')), None)
              if clean.get('id') else after['lab_records'][-1])
     return {
@@ -804,7 +901,7 @@ def v1_action_record_export_word(store, payload):
             staging.write(blob)
             staging.close()
             if record_edition:
-                store.mutate('word_issue', {'edition': ed}, rev, prepared=prepared)
+                store.mutate('word_issue', {'edition': ed}, rev, prepared=prepared, actor_type='agent')
             staged_path.replace(out_file)
         finally:
             staged_path.unlink(missing_ok=True)
@@ -827,7 +924,7 @@ def v1_action_undo(store, payload):
     if not info or not info.get('event_id'):
         raise ValueError('当前没有可撤销的操作')
     rev = _resolve_revision(store, payload)
-    after = store.mutate('undo', {'target_event_id': info['event_id']}, rev)
+    after = store.mutate('undo', {'target_event_id': info['event_id']}, rev, actor_type='agent')
     return {
         'ok': True,
         'undone_event_id': info['event_id'],

@@ -1,0 +1,43 @@
+.lr-practice { --lr-tint:color-mix(in srgb,var(--light) 52%,var(--surface)); overflow-wrap:anywhere }
+.lr-practice :where(input,textarea,select,button,.pr-actions,.pr-line) { min-width:0 }
+.lr-practice :is(input:not([type=checkbox]),select,textarea) { width:100%; padding:8px 10px; border:1px solid var(--line-input,var(--secondary)); border-radius:8px; background:var(--surface); color:var(--ink) }
+.lr-practice textarea { line-height:1.6; resize:vertical }
+.lr-practice summary { color:var(--green); cursor:pointer; font-weight:600 }
+.lr-practice details { font-size:13px }
+.lr-bar { justify-content:space-between; gap:6px 12px }
+.lr-bar > strong { font-size:15px }
+.lr-library { align-items:stretch; display:grid; grid-template-columns:repeat(auto-fit,minmax(min(165px,100%),1fr)); gap:8px }
+.lr-library span,.lr-excerpt { background:var(--lr-tint); padding:10px 14px; border:1px solid var(--line); border-radius:10px; color:var(--ink) }
+.lr-library code { display:block; color:var(--secondary); font-size:13px; font-family:var(--numeric,monospace) }
+.lr-entry { border-top:1px solid var(--line); padding-top:8px; min-width:0 }
+.lr-entry>.pr-muted { margin-block:4px }
+.lr-formline { align-items:flex-end; gap:12px }
+.lr-check { display:inline-flex; flex-direction:row; gap:7px; align-items:center; padding-block:5px; min-height:36px; cursor:pointer; margin:0; font-weight:500 }
+.lr-practice .lr-check input { flex:none; width:16px; height:16px }
+.lr-practice .pr-card.pr-stack { align-content:start }
+.lr-plate { display:grid; grid-template-columns:20px repeat(6,minmax(0,1fr)); gap:6px; align-items:center; user-select:none; width:100%; max-width:400px; margin-inline:auto }
+.lr-plate button { justify-self:center; font-family:var(--numeric,monospace); font-weight:650; box-sizing:border-box }
+.lr-plate button[data-well] { display:grid; place-items:center; padding:0; border-radius:50%; aspect-ratio:1; width:100%; min-height:0; max-width:55px; background:var(--lr-tint) }
+.lr-plate button.text-button { text-decoration:none; padding:0; font-size:12px; min-height:26px; min-width:18px }
+.lr-plate button[data-well][aria-pressed=true] { background:var(--light); border-width:2px; box-shadow:inset 0 0 0 2px var(--surface) }
+@media(max-width:480px){.lr-plate{gap:4px;font-size:12px}}
+.lr-paper .lr-entry { padding:6px 0 0; font-size:13px }
+.lr-raw { border-radius:10px; border:1px solid var(--line); overflow:hidden }
+.lr-raw>div { display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); gap:5px; padding:7px 10px; font-variant-numeric:tabular-nums; font-size:13px }
+.lr-raw>div:first-child { background:var(--lr-tint); color:var(--green); font-weight:650 }
+.lr-raw>div+div,.lr-review-row { border-top:1px solid var(--line) }
+.lr-review-row { margin:0; padding-top:10px; display:grid; grid-template-columns:18px 64px minmax(0,1fr) minmax(0,1fr); align-items:center; gap:6px 12px; font-size:14px; font-weight:400; color:var(--ink); cursor:pointer }
+.lr-review-row:has(input:disabled) { cursor:default }
+.lr-review-row .pr-warning { font-size:13px }
+@media(max-width:670px){
+  .lr-library { gap:4px; grid-template-columns:1fr }
+  .lr-practice .lr-library span { padding-block:6px }
+  .lr-library span { padding:8px 10px; display:flex; align-items:baseline; flex-wrap:wrap; gap:3px; font-size:13px }
+  .lr-library code { margin-inline-start:auto; font-size:12px }
+  .lr-formline .pr-field { flex:1 1 100% }
+  .lr-practice .lr-raw>div { font-size:12px; padding:6px; gap:4px }
+  .lr-review-row { grid-template-columns:16px 48px minmax(0,1fr); gap:5px 8px; font-size:13px }
+  .lr-review-row>span:last-child { grid-column:2/-1 }
+  .lr-practice .lr-check { min-height:40px }
+  .lr-practice .lr-check input { width:18px; height:18px }
+}

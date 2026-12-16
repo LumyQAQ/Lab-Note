@@ -1,0 +1,106 @@
+/* In the sandbox the notebook tokens, type and controls are identical to the main page. */
+html,body{height:100%;min-width:0;overflow:hidden}
+body{--pr-tone:color-mix(in srgb,var(--green) 7%,var(--surface));--pr-line:color-mix(in srgb,var(--green) 25%,var(--surface));display:grid;grid-template-rows:auto minmax(0,1fr) auto;line-height:1.55;background:var(--paper);font-size:14px}
+body [hidden]{display:none!important}
+body :where(h1,h2,h3,h4,p,ul,ol){margin:0}
+body :where(button,input,select,textarea){max-width:100%}
+body :where(button:focus-visible,select:focus-visible,input:focus-visible,textarea:focus-visible,summary:focus-visible){outline:2px solid var(--green);outline-offset:2px}
+body input:is([type=checkbox],[type=radio]){width:auto;margin:0;accent-color:var(--green)}
+body :is(.button,.text-button){font-size:14px;line-height:1.45;min-height:35px}
+body .button{padding:7px 14px;white-space:normal}
+body .button.primary{background:var(--green);border:1px solid transparent;color:var(--surface)}
+body .button.secondary{background:var(--surface);color:var(--ink);border:1px solid var(--line)}
+body .text-button{background:none;color:var(--green);border:0;text-decoration:underline;text-underline-offset:4px;cursor:pointer;padding-inline:3px;font-weight:600}
+body :is(input,select,textarea){border-color:color-mix(in srgb,var(--ink) 46%,var(--surface));border-radius:8px;padding:8px 10px}
+#practice-head,#practice-bottom{padding:12px 22px;background:var(--surface)}
+#practice-head{border-bottom:1px solid var(--line);max-height:43dvh;overflow:auto;overscroll-behavior:contain}
+#practice-scroll{min-height:0;overflow:auto;overscroll-behavior:contain;scroll-padding:20px;outline:0}
+#practice-root{margin-inline:auto;max-width:1100px;min-width:0;padding:20px 22px;overflow-wrap:anywhere}
+#practice-root :where(section,article,div,label,fieldset,form){min-width:0}
+#practice-bottom{border-top:1px solid var(--line);display:flex;align-items:center;gap:8px 16px;justify-content:space-between;max-height:29dvh;overflow:auto;overscroll-behavior:contain}
+#practice-feedback{min-width:0;overflow-wrap:anywhere;color:var(--secondary);font-size:14px}
+#practice-feedback[data-done=true]{color:var(--green);font-weight:600}
+#practice-feedback[data-done=true]::before{content:"✓ ";font-weight:800}
+.pr-line,.pr-actions{display:flex;gap:8px;align-items:center;flex-wrap:wrap}
+.pr-stack{display:grid;gap:12px;grid-template-columns:minmax(0,1fr)}
+.pr-grid{display:grid;gap:12px;grid-template-columns:repeat(auto-fit,minmax(min(215px,100%),1fr))}
+.pr-card{min-width:0;border:1px solid var(--line);background:var(--surface);padding:16px;border-radius:13px}
+.pr-field{min-width:0;color:var(--secondary);font-size:13px;font-weight:600;display:grid;gap:5px}
+.pr-field :is(input,select,textarea){margin:0;font-weight:400;color:var(--ink)}
+.pr-muted{font-size:13px;line-height:1.65;color:var(--secondary)}
+.pr-heading{font-size:17px;font-weight:680;color:var(--ink);line-height:1.5;letter-spacing:-.015em}
+.pr-warning{padding:8px 12px;border-radius:8px;background:var(--pending-bg);color:var(--pending-fg);font-size:13px}
+.pr-chip{display:inline-flex;padding:3px 8px;background:var(--pr-tone);border-radius:6px;color:var(--green);font-size:12px;font-weight:650}
+.pr-choice{border-radius:9px;border:1px solid var(--line);background:var(--surface);padding:7px 12px;color:var(--ink);min-height:35px}
+.pr-choice[aria-pressed=true]{background:var(--pr-tone);border-color:var(--green);color:var(--green);box-shadow:inset 0 0 0 1px var(--green)}
+.pr-title{gap:9px 14px}
+#practice-topic{font-size:17px}
+.pr-lesson-picker{display:flex;align-items:center;gap:10px;color:var(--secondary);font-size:13px;flex:1;min-width:0}
+#practice-step{white-space:nowrap;font-variant-numeric:tabular-nums}
+#practice-lesson{margin:0;width:auto;min-width:0;max-width:min(400px,calc(100% - 48px));font-size:14px;background-color:var(--surface);color:var(--ink)}
+.pr-tools button{font-weight:550;background:none;color:var(--green);min-height:36px;border:1px solid var(--line);border-radius:8px;padding:5px 10px}
+.pr-prompt{display:flex;align-items:center;gap:8px 16px;justify-content:space-between;margin-top:7px}
+#practice-kind{font-size:12px;letter-spacing:.02em;background:var(--pr-tone);padding:4px 7px;border-radius:6px;font-weight:650;color:var(--green);white-space:nowrap;display:inline-block;margin-right:10px}
+#practice-guide{color:var(--secondary);font-size:13px;display:flex;gap:14px;align-items:baseline;justify-content:flex-end;line-height:1.6}
+#practice-method{min-width:0;max-width:65ch}
+#practice-method summary{cursor:pointer;color:var(--green);font-weight:600}
+#practice-hint{margin:4px 0 0}
+#practice-demo{flex-shrink:0}
+.pr-help-actions,.pr-next{flex-shrink:0}
+.pr-help-actions{display:flex;align-items:center;gap:10px}
+.pr-help-actions button.text-button{font-size:13px;min-height:32px;padding:2px 4px}
+#practice-toggle{display:inline-flex;align-items:center;gap:5px;text-decoration:none;border-radius:7px;background:var(--pr-tone);padding-inline:8px;color:var(--green)}
+#practice-toggle::before{content:'';width:7px;height:7px;background:currentColor;border-radius:50%}
+#practice-toggle[aria-pressed=false]::before{background:none;border:1px solid}
+#practice-coach,#practice-ring{position:fixed;pointer-events:none;user-select:none;box-sizing:border-box}
+#practice-ring{--ring:#b56c16;z-index:41;outline:2.5px solid var(--ring);box-shadow:0 0 0 5px color-mix(in srgb,var(--ring) 18%,transparent),inset 0 0 0 2px var(--surface)}
+:root[data-theme=dark] #practice-ring{--ring:#ffca77}
+#practice-coach{
+  --coach-bg:color-mix(in srgb,var(--green) 72%,var(--ink));
+  z-index:42;width:max-content;max-width:min(269px,calc(100% - 18px));padding:11px 15px;
+  background:var(--coach-bg);color:var(--surface);border-radius:11px;
+  font-weight:600;line-height:1.55;font-size:14px;overflow-wrap:anywhere;text-wrap:balance;
+  box-shadow:0 2px 5px #091e1b24,0 9px 24px #081d1824;
+}
+#practice-coach i{width:14px;height:14px;position:absolute;background:inherit;transform:translate(-50%,-50%) rotate(45deg);border-radius:2px}
+#practice-coach[data-side=top] i{left:var(--pr-arrow);top:100%}
+#practice-coach[data-side=bottom] i{left:var(--pr-arrow);top:0}
+#practice-coach[data-side=left] i{top:var(--pr-arrow);left:100%}
+#practice-coach[data-side=right] i{top:var(--pr-arrow);left:0}
+@media(forced-colors:active){#practice-coach{border:2px solid CanvasText}#practice-ring{outline:3px solid Highlight}}
+.pr-next{gap:12px}
+#practice-root .pr-point{outline:3px solid var(--orange)!important;outline-offset:3px;box-shadow:0 0 0 7px color-mix(in srgb,var(--orange) 17%,transparent)!important}
+.pr-cursor{pointer-events:none;position:fixed;inset:0 auto auto 0;z-index:50;width:19px;height:19px;margin:-9.5px 0 0 -9.5px;background:var(--orange);border:2px solid var(--surface);border-radius:50%;box-shadow:0 0 0 4px color-mix(in srgb,var(--orange) 34%,transparent)}
+#practice-root .pr-preview{box-shadow:inset 0 0 0 2px var(--orange);background:var(--pending-bg)}
+@media(prefers-reduced-motion:no-preference){.pr-cursor{transition:transform 390ms ease-in-out}}
+@media(hover:hover){.pr-choice:hover,.pr-tools button:not(:disabled):hover{background:var(--pr-tone);border-color:var(--green)}}
+@media(max-width:710px){
+  #practice-head,#practice-bottom{padding:9px 12px}
+  #practice-root{padding:12px}
+  .pr-title{gap:6px 8px}
+  #practice-topic{flex:1;min-width:0;font-size:15px}
+  .pr-lesson-picker{order:3;flex:0 0 100%}
+  #practice-lesson{flex:1}
+  body :is(input,select,textarea),#practice-lesson{font-size:16px}
+  #practice-head{max-height:39dvh}
+  #practice-guide{padding-block:2px}
+  #practice-bottom{flex-wrap:wrap;gap:6px;padding-bottom:max(8px,env(safe-area-inset-bottom))}
+  .pr-next{margin-inline-start:auto}
+  #practice-feedback,.pr-prompt{font-size:13px}
+  .pr-tools button{font-size:13px;padding:6px 9px}
+  .pr-card{padding:12px}
+  .pr-prompt{gap:10px}
+  .pr-help-actions{flex-direction:column;align-items:stretch;gap:0}
+  .pr-help-actions .text-button{white-space:nowrap}
+  #practice-coach{padding:9px 12px;font-size:14px;max-width:min(268px,calc(100% - 18px))}
+  body .button,.pr-choice{min-height:40px}
+}
+@media(max-height:470px){#practice-head{max-height:28dvh}#practice-bottom{max-height:24dvh}}
+@media(max-height:470px) and (max-width:710px){
+  #practice-head{padding:5px 10px;max-height:33dvh}
+  .pr-prompt{margin-top:4px}
+  #practice-bottom{padding:5px 10px;gap:3px 10px}
+  .pr-next .button,.pr-next .text-button{padding-block:3px;min-height:32px}
+  .pr-help-actions{gap:4px}
+  #practice-coach{font-size:13px;padding:7px 11px}
+}

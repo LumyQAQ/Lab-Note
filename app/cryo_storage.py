@@ -65,13 +65,18 @@ _GENETIC_MOD_ZH_KEYWORDS = (
 )
 
 
+NEUTRAL_TREATMENTS = ('wt', '无特殊处理', '不适用')
+NEUTRAL_RESISTANCE = ('无抗性', '不适用')
+
+
 def has_genetic_modification(treatments, resistance_tags=None):
     """Return True if any resistance tag or genetic-editing / exogenous-gene treatment is present."""
-    if any(str(t or '').strip() for t in (resistance_tags or [])):
+    if any(str(t or '').strip() and str(t).strip().casefold() not in NEUTRAL_RESISTANCE
+           for t in (resistance_tags or [])):
         return True
     for raw in (treatments or []):
         s = str(raw or '').strip()
-        if not s or s.casefold() in ('wt', '无特殊处理'):
+        if not s or s.casefold() in NEUTRAL_TREATMENTS:
             continue
         if _GENETIC_MOD_EN_RE.search(s) or any(kw in s for kw in _GENETIC_MOD_ZH_KEYWORDS):
             return True
@@ -273,15 +278,29 @@ def batch_unplaced(state, lot):
     return batch_remaining(state, lot) - len(batch_placed_slots(state, lot['id']))
 
 
-def refresh_batch_location(state, lot):
+def refresh_batch_location(state, lot, *, new_placements=None):
     storage = ensure_cryo_storage(state)
-    placed = batch_placed_slots(state, lot['id'])
-    unplaced = batch_remaining(state, lot) - len(placed)
+    by_box = {}
+    if new_placements is None:
+        placed = batch_placed_slots(state, lot['id'])
+        for box, slot_key, _ in placed:
+            by_box.setdefault(box['id'], (box, []))[1].append(slot_key)
+        unplaced = batch_remaining(state, lot) - len(placed)
+    else:
+        # The new lot has no prior placements or withdrawals. Use the placements
+        # just written while keeping the inventory's box and slot ordering.
+        hits = {}
+        for item in new_placements:
+            box = item['box']
+            hits.setdefault(box['id'], (box, set()))[1].add(item['slot'])
+        boxes = (box for box, _ in hits.values()) if len(hits) <= 1 else storage['boxes']
+        for box in boxes:
+            if box['id'] in hits:
+                keys = box_slot_keys(box['rows'], box['cols'], box.get('numbering', 'alpha'))
+                by_box[box['id']] = (box, [key for key in keys if key in hits[box['id']][1]])
+        unplaced = lot['vials'] - len(new_placements)
     if unplaced <= 0:
         lot['storage_stage'] = 'stored'
-    by_box = {}
-    for box, slot_key, _ in placed:
-        by_box.setdefault(box['id'], (box, []))[1].append(slot_key)
     parts = [f'{box_location_label(storage, box)} · {"、".join(keys)}' for box, keys in by_box.values()]
     stage = lot.get('storage_stage', 'unassigned')
     if unplaced > 0 and stage == 'gradient':
@@ -381,8 +400,8 @@ def relation_tier(anchor, other):
         return 'strong'
     if same_tx and same_res and (same_clone or same_day):
         return 'weak'
-    shared_tx = bool((set(tx_a) - {'wt'}) & (set(tx_b) - {'wt'}))
-    shared_res = bool(set(res_a) & set(res_b))
+    shared_tx = bool(set(tx_a) & set(tx_b) - set(NEUTRAL_TREATMENTS))
+    shared_res = bool(set(res_a) & set(res_b) - set(NEUTRAL_RESISTANCE))
     return 'weaker' if shared_tx or shared_res else None
 
 
@@ -799,9 +818,8 @@ def _stock_source(state, source):
     return [{'id': source_id, 'well': key, 'name': container['name'], 'snapshot': snapshot}]
 
 
-def apply_cryo_stock_create(state, payload, now):
-    """Register inventory, optionally linked to an explicitly selected culture unit."""
-    ensure_cryo_storage(state)
+def normalize_cryo_stock(payload, now):
+    """Validate the batch fields shared by direct entry and spreadsheet import."""
     name = text(payload.get('name', ''), '细胞名称', 200)
     at = text(payload.get('at', ''), '冻存时间', 40)
     if len(at) == 10 and re.fullmatch(r'\d{4}-\d{2}-\d{2}', at):
@@ -819,6 +837,23 @@ def apply_cryo_stock_create(state, payload, now):
     stage = payload.get('storage_stage', 'stored')
     if stage not in STORAGE_STAGES:
         raise ValueError('存放状态无效')
+    meta = normalize_optional_fields(payload)
+    return {
+        'name': name, 'at': at, 'vials': vials, 'storage_stage': stage,
+        'labels': text(payload.get('labels', ''), '冻存管编号', 1000),
+        'location': text(payload.get('location', ''), '存放位置', 500),
+        'per_vial': format_per_vial_count(meta['per_vial_count']) or text(payload.get('per_vial', ''), '每管细胞数', 120),
+        'notes': text(payload.get('notes', ''), '冻存备注', 5000),
+        **meta,
+    }
+
+
+def apply_cryo_stock_create(state, payload, now):
+    """Register inventory, optionally linked to an explicitly selected culture unit."""
+    ensure_cryo_storage(state)
+    stock = normalize_cryo_stock(payload, now)
+    name, at, vials, stage = (stock[key] for key in ('name', 'at', 'vials', 'storage_stage'))
+    manual_location = stock['location']
     placements_raw = payload.get('placements') or []
     parsed_placements = []
     if placements_raw:
@@ -827,11 +862,7 @@ def apply_cryo_stock_create(state, payload, now):
             stage = 'stored'
     elif stage == 'stored':
         raise ValueError('直接入盒存放时请选择目标冻存盒格位，或切换为暂存盒 / 未定位')
-    meta = normalize_optional_fields(payload)
-    labels = text(payload.get('labels', ''), '冻存管编号', 1000)
-    manual_location = text(payload.get('location', ''), '存放位置', 500)
-    per_vial_text = format_per_vial_count(meta['per_vial_count']) or text(payload.get('per_vial', ''), '每管细胞数', 120)
-    notes = text(payload.get('notes', ''), '冻存备注', 5000)
+    labels = stock['labels']
     source_lot_id = text(payload.get('source_lot_id', ''), '来源冻存批次', 120)
     if source_lot_id:
         if payload.get('source') is not None:
@@ -855,20 +886,9 @@ def apply_cryo_stock_create(state, payload, now):
         if type(first) is not int or not 0 <= first <= 99999:
             raise ValueError('亚克隆起始序号须为 0–99999 的整数')
     common = {
-        'name': name,
-        'at': at,
-        'vials': vials,
-        'sources': sources,
-        'experiment_refs': refs,
-        'recorded_at': now,
-        'labels': labels,
-        'location': manual_location,
-        'manual_location': manual_location,
-        'per_vial': per_vial_text,
-        'notes': notes,
-        'storage_stage': stage,
+        **stock, 'sources': sources, 'experiment_refs': refs, 'recorded_at': now,
+        'manual_location': manual_location, 'storage_stage': stage,
         **({'gradient_entered_at': at} if stage == 'gradient' else {}),
-        **meta,
     }
     auto_labels = _split_labels_for_slots(labels, len(parsed_placements))
     placements = [(item, item['vial_label'] or label) for item, label in zip(parsed_placements, auto_labels)]
@@ -883,7 +903,7 @@ def apply_cryo_stock_create(state, payload, now):
             item['box'].setdefault('slots', {})[item['slot']] = {
                 'batch_id': lot['id'], 'vial_label': label, 'placed_at': now[:16],
             }
-        refresh_batch_location(state, lot)
+        refresh_batch_location(state, lot, new_placements=[item for item, _ in group])
         created.append(lot)
     result = {
         'lot_id': created[0]['id'],
@@ -1421,15 +1441,16 @@ def apply_cryo_template_delete(state, payload, now):
 
 
 def _stock_group_key(lot):
+    category = lot.get('sample_category') or 'cell'
+    treatments, resistance = _norm_treatments(lot), _norm_resistance(lot)
     return (
-        lot.get('sample_category') or 'cell',
+        category,
         (lot.get('source_subject') or '').strip().casefold(),
         (lot.get('specimen_type') or '').strip().casefold(),
-        _norm_cell(lot),
-        _norm_treatments(lot),
-        _norm_resistance(lot),
+        _norm_cell(lot), treatments, resistance,
         (lot.get('subclone') or '').strip().casefold(),
-        (lot.get('donor') or '').strip().casefold(),
+        (lot.get('donor') or lot.get('source_subject') or '').strip().casefold(),
+        lot['id'] if category == 'cell' and not treatments and not resistance else '',
     )
 
 

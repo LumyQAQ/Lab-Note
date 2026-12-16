@@ -69,6 +69,9 @@
     picker.querySelectorAll('.theme-swatch').forEach(btn => {
       const active = btn.dataset.palette === palette;
       btn.setAttribute('aria-checked', active ? 'true' : 'false');
+      btn.tabIndex = active ? 0 : -1;
+      const label = PALETTES[btn.dataset.palette]?.label;
+      if (label) btn.title = active ? label + '（当前主题）' : '切换到' + label;
     });
   }
 
@@ -136,17 +139,13 @@
         swatch.onkeydown = event => {
           const idx = PALETTE_ORDER.indexOf(swatch.dataset.palette);
           if (idx < 0) return;
-          if (event.key === 'ArrowRight' || event.key === 'ArrowDown') {
-            event.preventDefault();
-            const next = PALETTE_ORDER[(idx + 1) % PALETTE_ORDER.length];
-            applyPalette(next, true);
-            picker.querySelector(`.theme-swatch[data-palette="${next}"]`)?.focus();
-          } else if (event.key === 'ArrowLeft' || event.key === 'ArrowUp') {
-            event.preventDefault();
-            const prev = PALETTE_ORDER[(idx - 1 + PALETTE_ORDER.length) % PALETTE_ORDER.length];
-            applyPalette(prev, true);
-            picker.querySelector(`.theme-swatch[data-palette="${prev}"]`)?.focus();
-          }
+          const count = PALETTE_ORDER.length;
+          const target = {ArrowRight:idx+1, ArrowDown:idx+1, ArrowLeft:idx-1, ArrowUp:idx-1, Home:0, End:count-1}[event.key];
+          if (!Number.isInteger(target)) return;
+          event.preventDefault();
+          const next = PALETTE_ORDER[(target + count) % count];
+          applyPalette(next, true);
+          picker.querySelector(`.theme-swatch[data-palette="${next}"]`)?.focus();
         };
       });
     }

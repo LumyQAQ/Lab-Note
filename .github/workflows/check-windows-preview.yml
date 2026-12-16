@@ -29,9 +29,9 @@ jobs:
         shell: pwsh
         env:
           PREFLIGHT: ${{ inputs.source_preflight }}
-          ASSET: Lab-Note-1.8.3-preview.1-Windows-x64.zip
-          VERSION: v1.8.3-preview.1
-          EXPECTED_SHA256: bbf7a39d57191ff9c92c0e0609ca4d24f64a227a8f3c7924733f6e7ea1089f5c
+          ASSET: Lab-Note-1.9.0-preview.1-Windows-x64.zip
+          VERSION: v1.9.0-preview.1
+          EXPECTED_SHA256: 2c463337e6b87c52ee6d010eef20a757c493834d54261bc933c9bdfac58e7f39
         run: |
           $ErrorActionPreference = 'Stop'
           $assetUrl = "https://github.com/LumyQAQ/Lab-Note/releases/download/$env:VERSION/$env:ASSET"
@@ -92,5 +92,5 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: windows-preview-preflight
-          path: ${{ runner.temp }}/Lab-Note-1.8.3-preview.1-Windows-x64.zip
+          path: ${{ runner.temp }}/Lab-Note-1.9.0-preview.1-Windows-x64.zip
           if-no-files-found: error

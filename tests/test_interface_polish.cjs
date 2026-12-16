@@ -110,16 +110,19 @@ test('keyboard entry and rendered workbench contrast in both appearances', {
     await t.test('primary navigation groups retain their names, targets and contrast', async () => {
       const nav = page.getByRole('navigation', { name: '主导航', exact: true });
       const groups = [
-        ['日常高频', ['首页', '今日工作', '当前培养']],
+        ['日常高频', ['首页', '今日工作', '当前培养', '细胞配液计算器']],
         ['实验与资产', ['实验记录', '动物实验', '冻存库存', '药物配制 / 存储']],
-        ['溯源与系统', ['历史日记', '操作记录', '数据与备份', '连接手机 / 平板']],
+        ['溯源与系统', ['历史日记', '操作记录', '常见问题', '数据与备份', '连接手机 / 平板']],
       ];
       assert.equal(await nav.getByRole('group').count(), 3);
       for (const [heading, names] of groups) {
         const group = nav.getByRole('group', { name: heading, exact: true });
         assert.deepEqual(await group.locator('.nav').allTextContents(), names);
         assert.equal(await group.locator('.nav > svg[aria-hidden="true"] use').count(), names.length);
-        const buttons = heading === '溯源与系统' ? names.slice(0, -1) : names;
+        const buttons = names.filter(name => !['细胞配液计算器','连接手机 / 平板'].includes(name));
+        if (heading === '日常高频') {
+          assert.equal(await group.getByRole('link', { name: '细胞配液计算器' }).getAttribute('href'), '/cell-prep/');
+        }
         for (const name of buttons) {
           await group.getByRole('button', { name, exact: true }).waitFor();
         }

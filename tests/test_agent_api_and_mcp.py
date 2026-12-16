@@ -25,6 +25,7 @@ if str(APP_DIR) not in sys.path:
 from agent_api import build_workbuddy_mcp_config, discover_runtime, runtime_file_path
 from server import make_server
 from platform_config import TZ
+from mcp.lab_note_mcp import LabNoteClient
 
 ROOT = APP_DIR
 
@@ -62,6 +63,70 @@ class AgentApiAndMcpTests(unittest.TestCase):
         req = Request(self.base + path, data=data, headers=headers, method=method)
         with _DIRECT.open(req, timeout=10) as resp:
             return resp.status, json.loads(resp.read().decode('utf-8'))
+
+    def test_batch_tools_context_preview_offer_and_confirmed_commit(self):
+        store = self.server.store
+        state = store.mutate('create', {'type': '6孔板', 'name': 'Batch fixture'}, 0)
+        cid = state['containers'][0]['id']
+        state = store.mutate('wells', {'id': cid, 'wells': ['A1', 'A2'], 'patch': {
+            'cell': 'Fixture', 'kind': '细胞系', 'day0': self.earlier[:10], 'anchor': '复苏',
+        }}, state['revision'])
+        state = store.mutate('well_group_save', {'id': cid, 'wells': ['A1', 'A2'], 'name': 'Group A'}, state['revision'])
+        state = store.mutate('lab_record_save', {'type': 'transwell', 'variant': 'assay',
+            'title': 'Batch record fixture', 'record_date': self.today}, state['revision'])
+        rid = state['lab_records'][0]['id']
+        client = LabNoteClient(url=self.base, token=self.token)
+        context = client.dispatch_tool('lab_note_batch_context', {
+            'container_ids': [cid, cid.lower()], 'record_ids': [rid],
+        })
+        self.assertEqual(context['revision'], state['revision'])
+        self.assertEqual(context['missing_container_ids'], [cid.lower()])
+        self.assertEqual(context['containers'][0]['active_well_ids'], ['A1', 'A2'])
+        self.assertEqual(context['containers'][0]['well_groups'][0]['wells'], ['A1', 'A2'])
+        self.assertEqual(context['records'][0]['version'], state['lab_records'][0]['version'])
+        self.assertNotIn('tables', context['records'][0])
+        with self.assertRaises(HTTPError) as error:
+            self.req('POST', '/api/v1/actions/batch-context', {'container_ids': [str(i) for i in range(31)]})
+        self.assertEqual(error.exception.code, 400)
+
+        draft = {'revision': context['revision'], 'items': [{'action': 'check', 'payload': {'id': cid}}]}
+        preview = client.dispatch_tool('lab_note_batch_preview', draft)
+        self.assertEqual(preview['changes'][0]['target_id'], cid)
+        offer = client.dispatch_tool('lab_note_offer_draft', draft)
+        self.assertTrue(offer['offered'])
+        self.assertTrue(offer['offer_id'])
+        self.assertEqual(offer['revision'], draft['revision'])
+        self.assertEqual(store.state(), state)
+        commit = {**draft, 'ticket': preview['ticket'], 'confirmed': True, 'client_request_id': 'agent-batch-fixture'}
+        with self.assertRaises(HTTPError) as error:
+            self.req('POST', '/api/v1/actions/batch-commit', commit, token='')
+        self.assertEqual(error.exception.code, 403)
+        bad_requests = [
+            {**commit, 'confirmed': 1},
+            {**commit, 'revision': None},
+            {**commit, 'client_request_id': ' '},
+            {**commit, 'items': [{'action': 'rename', 'payload': {'id': cid, 'name': 'Different'}}]},
+        ]
+        for bad in bad_requests:
+            with self.subTest(keys=bad.keys()), self.assertRaises(HTTPError) as error:
+                self.req('POST', '/api/v1/actions/batch-commit', bad)
+            self.assertEqual(error.exception.code, 400)
+        self.assertEqual(store.state(), state)
+
+        receipt = client.dispatch_tool('lab_note_batch_commit', commit)
+        self.assertEqual(receipt, {'ok': True, 'action': 'batch_commit', 'revision': draft['revision'] + 1,
+                                   'client_request_id': 'agent-batch-fixture', 'item_count': 1})
+        self.assertEqual(store.state()['containers'][0]['checked_date'], self.today)
+        self.assertEqual(client.dispatch_tool('lab_note_batch_commit', commit), receipt)
+        events = store.event_feed(actor='agent')['items']
+        self.assertEqual([event['entry']['action'] for event in events], ['batch_commit'])
+        with self.assertRaises(HTTPError) as error:
+            self.req('POST', '/api/v1/actions/batch-commit', {**commit, 'client_request_id': 'other-batch'})
+        self.assertEqual(error.exception.code, 409)
+        with self.assertRaises(HTTPError) as error:
+            self.req('POST', '/api/v1/actions/batch-preview', draft)
+        self.assertEqual(error.exception.code, 409)
+        self.assertEqual(store.revision(), receipt['revision'])
 
     def test_runtime_json_lifecycle_and_auth_guards(self):
         rf = runtime_file_path(self.data_dir)
@@ -249,7 +314,9 @@ class AgentApiAndMcpTests(unittest.TestCase):
 
             listed = rpc({'jsonrpc': '2.0', 'id': 2, 'method': 'tools/list'})
             names = [t['name'] for t in listed['result']['tools']]
-            self.assertEqual(len(names), 12)
+            self.assertEqual(len(names), 16)
+            self.assertTrue({'lab_note_batch_context', 'lab_note_batch_preview',
+                             'lab_note_offer_draft', 'lab_note_batch_commit'}.issubset(names))
             self.assertIn('lab_note_search_cryo', names)
             self.assertIn('lab_note_export_word', names)
 

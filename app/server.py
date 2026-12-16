@@ -38,11 +38,74 @@ from lab_exports import record_html, SOFTWARE_CREDIT
 from word_export import make_word, edition_meta, config as word_config
 import word_templates
 import agent_api
+import practice_room
 from group_units import member_active
 from platform_config import default_data_dir, port_value
 from mobile_access import COOKIE, DEVICE_LIFETIME, MobileAccess, MobileListener, NotebookListener
 
 DEFAULT_DATA = default_data_dir()
+CELL_PREP_ASSETS = {
+    'index.html': 'text/html; charset=utf-8',
+    'style.css': 'text/css; charset=utf-8',
+    **dict.fromkeys(('engine.js', 'presets.js', 'xlsx-writer.js', 'qrcodegen.js', 'app.js', 'bridge.js', 'sw.js'),
+                    'text/javascript; charset=utf-8'),
+    'manifest.webmanifest': 'application/manifest+json',
+    'icon-192.png': 'image/png',
+    'icon-512.png': 'image/png',
+}
+
+
+def cell_prep_sources(state):
+    sources = []
+    for container in state['containers']:
+        if container['status'] != 'active':
+            continue
+        wells = [{'well': key, 'cell': well['cell']} for key, well in container['wells'].items() if member_active(well)]
+        if wells:
+            sources.append({**{key: container[key] for key in ('id', 'name', 'type')}, 'wells': wells})
+    return sources
+
+
+def cell_prep_flow(state, record_id):
+    records = (record for record in state.get('lab_records', [])
+               if record.get('type') == 'flow' and record['id'].startswith('FLOW-'))
+    if not record_id:
+        recent = sorted(records, key=lambda record: (record.get('record_date', ''), record.get('updated_at', '')),
+                        reverse=True)[:100]
+        return {'records': [{'id': record['id'], 'title': record['title'], 'date': record['record_date'],
+                             'variant': record['variant']} for record in recent]}
+    record = next((record for record in records if record['id'] == record_id), None)
+    if record is None:
+        raise ValueError('找不到该流式记录。')
+    results = []
+    sorting = record.get('variant') == 'sorting'
+    table = 'samples' if sorting else 'results'
+    for index, row in enumerate(record.get('tables', {}).get(table, []), 1):
+        population = row.get('population', '').strip()
+        positive_gate = re.search(r'阳性|[+＋](?:\s|$)|\bpositive\b', population, re.IGNORECASE)
+        if sorting:
+            if not positive_gate:
+                continue
+            metric = '目标门占比（%）'
+            value = row.get('gate_percent', '')
+        else:
+            metric = row.get('metric', '').strip()
+            unit = row.get('unit', '').strip().lower()
+            explicit = re.search(r'阳性|\bpositiv(?:e|ity)\b', metric, re.IGNORECASE)
+            frequency = not metric or re.fullmatch(r'(?:%|％|频率|占比|父门占比|(?:freq(?:uency)?\.?|%) of parent)',
+                                                   metric, re.IGNORECASE)
+            if not (explicit or (positive_gate and frequency)) or unit not in {'%', '％', 'percent', 'percentage'}:
+                continue
+            value = row.get('value', '')
+        try:
+            percent = float(value)
+        except (ValueError, TypeError):
+            continue
+        if 0 <= percent <= 100:
+            label = ' · '.join(filter(None, (row.get('sample'), population, metric)))
+            results.append({'id': row.get('row_id') or f'row-{index}', 'label': label, 'percent': percent})
+    return {'record_id': record_id, 'results': results}
+
 STATIC_MIME = {'.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css'}
 DEVICE_FILES = {'/devices': 'devices.html', '/devices.js': 'devices.js',
                 '/devices.css': 'devices.css', '/devices/qr.js': 'vendor/qrcodegen.js'}
@@ -221,7 +284,12 @@ def list_page_options(query):
     return {'limit': limit, 'before_id': cursor, 'paged': paged}
 
 def make_server(data_dir=DEFAULT_DATA, port=8875, *, mobile_port=8876):
+    from desk_offers import DraftOffers
+    from workspace_preferences import Preferences
     store = Store(data_dir)
+    preferences = Preferences(store.directory)
+    desk_ocr_available = sys.platform == 'darwin' and Path('/usr/bin/swift').is_file()
+    offers = DraftOffers()
     from backup_import import BackupImporter, ImportUnavailableError, MAX_ARCHIVE_BYTES
     backup_importer = BackupImporter(store)
     token = secrets.token_urlsafe(32)
@@ -261,7 +329,8 @@ def make_server(data_dir=DEFAULT_DATA, port=8875, *, mobile_port=8876):
             self.send_header('Content-Length', str(len(body)))
             self.send_header('Cache-Control', 'no-store')
             self.send_header('X-Content-Type-Options', 'nosniff')
-            self.send_header('Content-Security-Policy', "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; frame-ancestors 'none'; base-uri 'none'; form-action 'self'")
+            if not headers or 'Content-Security-Policy' not in headers:
+                self.send_header('Content-Security-Policy', "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; frame-ancestors 'none'; base-uri 'none'; form-action 'self'")
             self.send_header('Referrer-Policy','same-origin')
             self.send_header('Cross-Origin-Resource-Policy','same-origin')
             for key, value in (headers or {}).items():
@@ -352,6 +421,21 @@ def make_server(data_dir=DEFAULT_DATA, port=8875, *, mobile_port=8876):
             try:
                 if self.mobile and (path.startswith('/api/v1/') or path in ('/api/mcp-config', '/api/automation')):
                     return self.send(403, {'error': '请在电脑上管理工作台。'})
+                if path == '/cell-prep':
+                    return self.send(308, b'', 'text/plain', headers={'Location': '/cell-prep/'})
+                if path.startswith('/cell-prep/'):
+                    name = path[len('/cell-prep/'):] or 'index.html'
+                    mime = CELL_PREP_ASSETS.get(name)
+                    if mime:
+                        asset = ROOT / 'static' / 'cell-prep' / name
+                        try:
+                            body = asset.read_bytes()
+                        except FileNotFoundError:
+                            pass
+                        else:
+                            headers = {'Service-Worker-Allowed': '/cell-prep/'} if name == 'sw.js' else None
+                            return self.send(200, body, mime, headers=headers)
+                    return self.send(404, {'error': '页面不存在'})
                 if path == '/sw.js':
                     return self.send(200, (static_root / 'sw.js').read_bytes(), 'text/javascript; charset=utf-8',
                                      headers={'Service-Worker-Allowed': '/'})
@@ -366,6 +450,10 @@ def make_server(data_dir=DEFAULT_DATA, port=8875, *, mobile_port=8876):
                 if self.mobile and (path.startswith(('/devices', '/api/backups/', '/api/v1/', '/api/desktop-updater/')) or path in
                                     ('/api/sharing', '/api/health', '/api/version', '/api/update-check', '/api/storage-stats', '/api/backup-status', '/api/backup-dir', '/api/mcp-config')):
                     return self.send(403, {'error': '请在电脑上管理工作台。'})
+                if path == '/practice-room':
+                    body, policy = practice_room.practice_document()
+                    return self.send(200, body, 'text/html; charset=utf-8',
+                                     headers={'Content-Security-Policy':policy})
                 if path == '/api/sharing':
                     return self.send(200, {**sharing.status(), 'token': token})
                 if path == '/devices/ca.cer':
@@ -454,7 +542,22 @@ def make_server(data_dir=DEFAULT_DATA, port=8875, *, mobile_port=8876):
                                      'cryo-box.html' if query.get('download')==['1'] else None)
                 if path == '/api/pulse':
                     return self.send(200, {**store.pulse(desktop=not self.mobile), 'boot_id':boot_id})
-                if path == '/api/state':
+                elif path == '/api/workspace-preferences':
+                    self.send(200, preferences.get())
+                elif path == '/api/cell-prep/sources':
+                    state = store.prepare_command().state
+                    self.send(200, {'containers': cell_prep_sources(state), 'revision': state['revision'], 'token': csrf})
+                elif path == '/api/cell-prep/flow':
+                    record_id = parse_qs(parsed.query).get('record_id', [''])[0]
+                    if record_id and not re.fullmatch(r'FLOW-[A-Za-z0-9-]{1,100}', record_id):
+                        raise ValueError('请输入有效的 FLOW- 记录编号。')
+                    self.send(200, cell_prep_flow(store.prepare_command().state, record_id))
+                elif path == '/api/cryo/import-template.xlsx':
+                    from cryo_import_template import empty_inventory_workbook
+                    self.send(200, empty_inventory_workbook(),
+                              'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+                              '冻存库存导入模板.xlsx')
+                elif path == '/api/state':
                     from update_check import configured_download_url, configured_repo, read_app_version
                     desktop = {}
                     if not self.mobile:
@@ -468,6 +571,7 @@ def make_server(data_dir=DEFAULT_DATA, port=8875, *, mobile_port=8876):
                         'types':TYPES, 'layouts':LAYOUTS, 'lab_schema':load_schema(), 'word_format':word_config()}
                     self.send(200, {'app':'lab-culture-v1', 'state':state, 'token':csrf, 'boot_id':boot_id,
                                     'app_version':read_app_version(), 'mobile_client':self.mobile,
+                                    'workspace_preferences':preferences.get(), 'desk_ocr_available':desk_ocr_available,
                                     **store.pulse(desktop=not self.mobile, revision=state['revision']),
                                     'history_ready': workday['history_ready'] and not store.has_pending_defaults(state),
                                     'cell_names':store.cell_names(state),
@@ -528,7 +632,8 @@ def make_server(data_dir=DEFAULT_DATA, port=8875, *, mobile_port=8876):
                     container_id = qs.get('id', [None])[0]
                     if qs.get('mode') == ['feed'] or (qs.get('mode') != ['list'] and qs.get('paged') == ['1']):
                         self.send(200, store.event_feed(
-                            container_id, q=qs.get('q', [''])[0], domain=qs.get('domain', [''])[0],
+                            container_id, actor=qs.get('actor', [''])[0],
+                            q=qs.get('q', [''])[0], domain=qs.get('domain', [''])[0],
                             ops_only=qs.get('ops_only') == ['1'], undone_only=qs.get('undone_only') == ['1'],
                             date_from=qs.get('date_from', [''])[0], date_to=qs.get('date_to', [''])[0],
                             before_id=qs.get('before_id', [None])[0], limit=qs.get('limit', [100])[0], wait=False))
@@ -604,7 +709,8 @@ def make_server(data_dir=DEFAULT_DATA, port=8875, *, mobile_port=8876):
                         archive.writestr('original-file.sha256', backup.with_suffix('.sha256').read_text().split()[0]+'  culture.sqlite3\n')
                         archive.writestr('恢复说明.txt', '数据库含完整当前记录、操作历史和每日快照。若包含 word_templates 文件夹，请一并复制到恢复目录以恢复个人模板和默认模板设置。\n将 culture.sqlite3 放入新的恢复目录；运行 python3 server.py --data-dir /恢复目录 --port 8890 验证。不要覆盖正在使用的数据库。完整步骤见程序 README.md。')
                     self.send(200, buffer.getvalue(), 'application/zip', name.replace('.sqlite3','.zip'))
-                elif path in ['/', '/index.html', '/theme.js', '/theme-dark.css', '/theme-palettes.css', '/cryo-print.js', '/groups.js', '/well-groups.js', '/well-groups.css', '/assay-groups.js', '/manual-groups.js', '/manual-groups.css', '/app.js', '/style.css', '/selection.js', '/source-picker.js', '/source-picker.css', '/replate.js', '/replate.css', '/quick-medium.js', '/quick-medium.css', '/transfer.js', '/transfer-cards.js', '/occupied-targets.js', '/occupied-targets.css', '/archived-cultures.js', '/archived-cultures.css', '/lineage-links.js', '/relocation.js', '/relocation.css', '/autocomplete.js', '/medium.js', '/medium.css','/count.js','/count.css','/workday.js','/workday.css','/home.js','/home.css','/experiments.js','/experiments.css','/result-paste.js', '/word-editions.js', '/plate-today.js', '/cryo-storage.js', '/cryo-storage.css', '/backup-import.js', '/backup-import.css', '/automation.js', '/automation.css', '/lab-drafts.js', '/animal-studies.js', '/animal-room.js', '/animal-room-cards.js', '/animal-room-actions.js', '/animal-room-reports.js', '/animal-colony.js', '/colony-pcr.js', '/gel-workbench.js', '/gel-images.js', '/animal-room-shell.css', '/animal-room.css', '/animal-room-actions.css', '/animal-room-reports.css', '/animal-colony.css', '/gel-workbench.css', '/gel-images.css']:
+                elif path in ['/', '/index.html', '/theme.js', '/theme-dark.css', '/theme-palettes.css', '/cryo-print.js', '/groups.js', '/well-groups.js', '/well-groups.css', '/assay-groups.js', '/manual-groups.js', '/manual-groups.css', '/app.js', '/style.css', '/selection.js', '/source-picker.js', '/source-picker.css', '/replate.js', '/replate.css', '/quick-medium.js', '/quick-medium.css', '/transfer.js', '/transfer-cards.js', '/occupied-targets.js', '/occupied-targets.css', '/archived-cultures.js', '/archived-cultures.css', '/lineage-links.js', '/relocation.js', '/relocation.css', '/autocomplete.js', '/medium.js', '/medium.css','/count.js','/count.css','/workday.js','/workday.css','/home.js','/home.css','/experiments.js','/experiments.css','/result-paste.js', '/word-editions.js', '/plate-today.js', '/cryo-storage.js', '/cryo-storage.css', '/backup-import.js', '/backup-import.css', '/automation.js', '/automation.css', '/lab-drafts.js', '/animal-studies.js', '/animal-room.js', '/animal-room-cards.js', '/animal-room-actions.js', '/animal-room-reports.js', '/animal-colony.js', '/colony-pcr.js', '/gel-workbench.js', '/gel-images.js', '/animal-room-shell.css', '/animal-room.css', '/animal-room-actions.css', '/animal-room-reports.css', '/animal-colony.css', '/gel-workbench.css', '/gel-images.css',
+                        '/batch-desk.css', '/batch-desk.js', '/desk-basket.css', '/desk-basket.js', '/desk-draft.js', '/desk-files.css', '/desk-files.js', '/desk-language.js', '/document-review.css', '/document-review.js', '/first-tour.css', '/first-tour.js', '/home-shortcuts.css', '/home-shortcuts.js', '/practice-coach.js', '/practice-plate.css', '/practice-plate.js', '/practice-records.css', '/practice-records.js', '/practice-stock.css', '/practice-stock.js', '/practice-system.css', '/practice-system.js', '/practice-work.css', '/practice-work.js', '/practice.css', '/practice.js', '/provenance.css', '/provenance.js', '/recipe-versions.css', '/recipe-versions.js', '/workspace-ui.css', '/workspace-ui.js']:
                     file = ROOT / 'static' / ('index.html' if path == '/' else path[1:])
                     self.send(200, index if path in ('/','/index.html') else file.read_bytes(), STATIC_MIME[file.suffix] + '; charset=utf-8')
                 else:
@@ -625,7 +731,9 @@ def make_server(data_dir=DEFAULT_DATA, port=8875, *, mobile_port=8876):
                     return self.send(403, {'error':'请从此设备的工作台操作。'})
                 if self.path == '/pair':
                     return self.submit_pairing()
-                if self.path not in ('/api/command', '/api/snapshot', '/api/lab/word', '/api/animal-room/preview', '/api/lab-attachments'):
+                if self.path not in ('/api/command', '/api/snapshot', '/api/lab/word', '/api/animal-room/preview', '/api/lab-attachments',
+                                     '/api/workspace-preferences', '/api/recipe-preview', '/api/document-preview', '/api/batch-preview',
+                                     '/api/cryo/import-preview', '/api/desk-files', '/api/desk-ocr'):
                     return self.send(403, {'error':'请在电脑上管理工作台。'})
             elif origins and origins != ['http://' + self.headers['Host']]:
                 return self.send(403, {'error':'请求来源无效，请重新打开工作台。'})
@@ -674,13 +782,29 @@ def make_server(data_dir=DEFAULT_DATA, port=8875, *, mobile_port=8876):
                 if self.headers.get_content_type() != 'application/json':
                     return self.send(415, {'error':'需要 JSON 请求'})
                 size = int(self.headers.get('Content-Length', '0'))
-                max_size = {'/api/word-templates/import': 14 * 1024 * 1024, '/api/command': 8 * 1024 * 1024}.get(self.path, 1000000)
+                max_size = {'/api/word-templates/import': 14 * 1024 * 1024, '/api/command': 8 * 1024 * 1024,
+                            '/api/workspace-preferences': 2048, '/api/desk-files': 23 * 1024 * 1024,
+                            '/api/desk-ocr': 17 * 1024 * 1024}.get(self.path, 1000000)
+                if self.path == '/api/cryo/import-preview':
+                    from cryo_xlsx import MAX_UPLOAD_JSON_BYTES
+                    max_size = MAX_UPLOAD_JSON_BYTES
+                if self.path == '/api/document-preview':
+                    from document_review import MAX_PREVIEW_JSON_BYTES
+                    max_size = MAX_PREVIEW_JSON_BYTES
                 if not 0 < size <= max_size:
                     raise ValueError('请求为空或过大')
                 data = json.loads(self.rfile.read(size))
                 if not isinstance(data, dict):
                     raise ValueError('无效请求')
-                if self.path == '/api/command' and size > 1000000:
+                if self.path == '/api/workspace-preferences':
+                    return self.send(200, preferences.update(data))
+                if self.path == '/api/desk-files':
+                    from desk_files import preview as preview_files
+                    return self.send(200, preview_files(data))
+                if self.path == '/api/desk-ocr':
+                    from desk_files import recognize
+                    return self.send(200, recognize(data))
+                if self.path == '/api/command' and size > 1000000 and data.get('action') not in ('cryo_stock_import','batch_commit'):
                     record = data.get('payload')
                     if (data.get('action') != 'lab_record_save' or not isinstance(record, dict)
                             or (record.get('type'), record.get('variant')) not in (('pcr', 'pcr'), ('western', 'blot'))
@@ -746,10 +870,37 @@ def make_server(data_dir=DEFAULT_DATA, port=8875, *, mobile_port=8876):
                 self.send(500, {'error':'操作未能完成，请刷新核对记录，并检查服务日志'})
 
         def _do_POST_locked(self, data, picked=None):
+            if self.path in ('/api/batch-inbox','/api/v1/actions/batch-offer'):
+                if self.mobile:
+                    return self.send(403, {'error':'助手草稿仅可在本机查看'})
+                if self.path == '/api/batch-inbox':
+                    return self.send(200, offers.inspect(data))
+                return self.send(200, offers.offer(store, data))
+            if self.path in ('/api/recipe-preview','/api/document-preview','/api/batch-preview'):
+                if self.path == '/api/recipe-preview':
+                    from recipe_versions import preview
+                elif self.path == '/api/document-preview':
+                    from document_review import preview
+                else:
+                    from batch_desk import preview
+                    if data.get('revision') is None:
+                        raise ValueError('批量预览需要记录版本')
+                draft = store.prepare_command().state
+                if 'revision' in data and data['revision'] != draft['revision']:
+                    raise Conflict('记录已更新，请重新核对')
+                if self.path == '/api/batch-preview':
+                    return self.send(200, preview(draft, data, store._conflict_key))
+                if self.path == '/api/document-preview':
+                    return self.send(200, preview(draft, data, store._document_key))
+                return self.send(200, preview(draft, data))
+            if self.path == '/api/cryo/import-preview':
+                return self.send(200, store.preview_cryo_import(data))
             if self.path == '/api/automation':
                 return self.send(200, store.automation.save(data))
             if self.path == '/api/backup-import/commit':
-                return self.send(200, backup_importer.commit(data.get('import_id'), data.get('revision'), data.get('confirm_replace')))
+                restored = backup_importer.commit(data.get('import_id'), data.get('revision'), data.get('confirm_replace'))
+                offers.clear()
+                return self.send(200, restored)
             if self.path == '/api/animal-room/preview':
                 return self.send(200, store.animal_room_view(preview=data))
             if self.path=='/api/lab/word':
@@ -761,7 +912,7 @@ def make_server(data_dir=DEFAULT_DATA, port=8875, *, mobile_port=8876):
                 blob=make_word(rec,load_schema(),data.get('format'),template=tpl,attachment_loader=store.word_attachment);ed=edition_meta(rec,blob)
                 result={'edition':ed,'document':base64.b64encode(blob).decode('ascii'),'template_id':tpl['id'],'template_name':tpl['name']}
                 if not data.get('snapshot'):
-                    result['state']=store.mutate('word_issue',{'edition':ed},data.get('revision'),prepared=prepared);result['undo']=store.undo_info(wait=False)
+                    result['state']=store.mutate('word_issue',{'edition':ed},data.get('revision'),prepared=prepared,actor_type='manual');result['undo']=store.undo_info(wait=False)
                 return self.send(200,result)
             if self.path == '/api/word-templates/import':
                 raw_b64 = data.get('content_base64')
@@ -789,8 +940,17 @@ def make_server(data_dir=DEFAULT_DATA, port=8875, *, mobile_port=8876):
             if self.path == '/api/command':
                 if data.get('action') == 'word_issue':
                     raise ValueError('请从 Word 导出入口生成文档')
-                state = store.mutate(data.get('action'), data.get('payload', {}), data.get('revision'),
+                payload = data.get('payload', {})
+                count_receipt = (self.headers.get('X-Lab-Response') == 'receipt' and data.get('action') == 'activity'
+                                 and isinstance(payload, dict) and payload.get('kind') == 'count')
+                encoded = []
+                state = store.mutate(data.get('action'), payload, data.get('revision'),
+                                     actor_type=self.headers.get('X-Lab-Actor','unknown'),
+                                     serialized_state=None if count_receipt else encoded.append,
                                      client_request_id=data.get('client_request_id'))
+                if count_receipt:
+                    return self.send(200, {'saved':True, 'revision':state['revision'],
+                                           'client_request_id':data.get('client_request_id')})
                 workday = store.workday(state=state, wait=False)
                 result={'state':state,'undo':store.undo_info(wait=False),'workday':workday,
                         'history_ready':workday['history_ready'] and not store.has_pending_defaults(state),
@@ -798,11 +958,15 @@ def make_server(data_dir=DEFAULT_DATA, port=8875, *, mobile_port=8876):
                 if data.get('action')=='undo':
                     result['histories']={'cell_names':store.cell_names(state),'treatments':store.treatments(state),
                                          'medium_history':store.medium_history(state),'count_history':store.count_history(state)}
-                elif (data['action'] in ('transfer','relocate')
+                elif (data['action'] in ('transfer','relocate','batch_commit','recipe_apply','recipe_correct')
                       or (data['action']=='create' and 'medium' in data['payload'])
                       or (data['action']=='activity' and 'medium_patch' in data['payload'])
                       or (data['action']=='wells' and 'medium' in data['payload'].get('patch',{}))):
                     result['histories']={'medium_history':store.medium_history(state)}
+                if encoded:
+                    result.pop('state')
+                    suffix = json.dumps(result, ensure_ascii=False, separators=(',', ':')).encode()
+                    return self.send(200, b''.join((b'{"state":', encoded[0].encode(), b',', suffix[1:])))
                 self.send(200,result)
             elif self.path == '/api/snapshot':
                 if not isinstance(data.get('revision'), int):
@@ -827,6 +991,12 @@ def make_server(data_dir=DEFAULT_DATA, port=8875, *, mobile_port=8876):
                 self.send(200, {'opened': str(target)})
             elif self.path == '/api/backup-dir/pick':
                 self.send(200, {'cancelled': False, 'path': picked, **store.set_backup_dir(picked)})
+            elif self.path == '/api/v1/actions/batch-context':
+                self.send(200, agent_api.v1_action_batch_context(store, data))
+            elif self.path == '/api/v1/actions/batch-preview':
+                self.send(200, agent_api.v1_action_batch_preview(store, data))
+            elif self.path == '/api/v1/actions/batch-commit':
+                self.send(200, agent_api.v1_action_batch_commit(store, data))
             elif self.path == '/api/v1/actions/culture-check':
                 self.send(200, agent_api.v1_action_culture_check(store, data))
             elif self.path == '/api/v1/actions/cryo-store':

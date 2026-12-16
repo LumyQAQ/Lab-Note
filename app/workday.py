@@ -72,6 +72,8 @@ def apply_activity(state,payload,now=None):
             raise ValueError('操作时间不能早于所选培养记录的起始时间')
         record['cells'].append({'well':key,'cell':w['cell'],'batch':w['batch'],'day0':w['day0']})
         if key in medium_results:
+            if w.get('medium') != medium_results[key]:
+                w.pop('medium_recipe', None)
             w['medium']=deepcopy(medium_results[key])
         if kind=='treatment':
             w.setdefault('active_treatments',[]).append({'id':record['activity_id'],'name':treatment,'concentration':concentration,'started_at':at})
@@ -126,7 +128,8 @@ def event_metadata(entry, payload, record_terms=()):
         domain = 'animals'
     elif action.startswith('cryo_') or action in ('freeze', 'frozen_withdraw', 'frozen_link'):
         domain = 'cryo'
-    elif action in LAB_EVENT_ACTIONS:
+    elif (action in LAB_EVENT_ACTIONS or action.startswith('document_') or
+          (action == 'batch_commit' and payload.get('record_ids') and not payload.get('container_ids'))):
         domain = 'labs'
     elif action in SYSTEM_EVENT_ACTIONS:
         domain = 'system'
@@ -203,7 +206,16 @@ def event_entry(conn, row, cache=None, payload=None, stable_names=None, record_t
                 lookup.update({c['id']: c['name'] for c in before['containers'] + before.get('display_groups', [])
                                if c['id'] in missing})
         return [{'id': cid, 'name': lookup.get(cid, cid)} for cid in ids]
-    if action in ['well_group_save', 'well_group_remove']:
+    if action == 'batch_commit' or action.startswith(('recipe_', 'provenance_', 'document_')):
+        title, summary = p['title'], p['summary']
+        containers = p.get('container_refs') or names(p.get('container_ids', []))
+        if action == 'batch_commit':
+            operation = p['has_activity']
+            occurred = p.get('occurred_at') or occurred
+    elif action == 'cryo_stock_import':
+        title = 'Excel 导入既有冻存库存'
+        summary = f"{p['batch_count']} 批 · {p['vials']} 管 · 已定位 {p['placed']} 管"
+    elif action in ['well_group_save', 'well_group_remove']:
         containers = names([p['id']])
         if action == 'well_group_save' and p.get('change') == 'update':
             title = '编辑孔位培养组绑定'
@@ -396,7 +408,9 @@ def event_entry(conn, row, cache=None, payload=None, stable_names=None, record_t
     return {'event_id':row['id'],'action':action,'title':title,'occurred_at':occurred,'recorded_at':row['at'],
             'container_ids':[c['id'] for c in containers],'containers':containers,'wells':keys,'summary':summary,
             'is_operation':operation,'undone':bool(row.get('undone_at')),'undone_at':row.get('undone_at'),
-            'transfer_id':p.get('transfer_id'),'record_id':p.get('record_id'),'group_context':p.get('group_context'),
+            'actor_type':p.get('_actor_type','unknown'),
+            **({'check_only':p['check_only'], 'operation_ids':p['operation_ids']} if action=='batch_commit' else {}),
+            'transfer_id':p.get('transfer_id'),'record_id':None if action.startswith('provenance_') else p.get('record_id'),'group_context':p.get('group_context'),
             **({'experiment_ids':p['experiment_ids'],'notes':p['notes'],'ended_members':p['ended_members']}
                if action=='finish_sampling' else {}),
             **({'post_operation_endings':post_endings} if post_endings else {})}
@@ -452,8 +466,9 @@ def build_workday(conn,state,now,preloaded_entries,snapshot_revisions=None,heade
         rows.append({'id':c['id'],'name':c['name'],'type':c['type'],'status':c['status'],
                      'checked':c['checked_date']==day,'layout_only':layout_only_plate(c),'occupied':len(active_members),
                      'quantity':c['quantity'] if c.get('display_group') else group_quantity(c),'total_members':len(c['wells']),'active_members':len(active_members),
-                     'new_today':c['created_at'][:10]==day,'operation_count':sum(e['is_operation'] for e in related),
-                     'edit_count':sum(not e['is_operation'] and e['action'] not in ['check','confirm','undo'] for e in related),
+                     'new_today':c['created_at'][:10]==day,'operation_count':sum(e['is_operation'] and
+                          ('operation_ids' not in e or not related_ids.isdisjoint(e['operation_ids'])) for e in related),
+                     'edit_count':sum(not e['is_operation'] and e['action'] not in ['check','confirm','undo'] and not e.get('check_only') for e in related),
                      'last_activity':related[0]['occurred_at'] if related else None,
                      'active_treatment_count':sum(len(w.get('active_treatments',[])) for w in active_members)})
     active=[c for c in rows if c['status']=='active']
@@ -471,5 +486,5 @@ def build_workday(conn,state,now,preloaded_entries,snapshot_revisions=None,heade
                   'revision':snap_rev,'up_to_date':snap_rev==state['revision']}
     return {'date':day,'revision':state['revision'],'counts':{'active':len(active),'pending':sum(not c['checked'] for c in reviewable),
             'checked':sum(c['checked'] for c in reviewable),'operations':sum(e['is_operation'] and not e['undone'] for e in entries),
-            'edits':sum(not e['is_operation'] and not e['undone'] and e['action'] not in ['check','confirm','undo'] for e in entries)},
+            'edits':sum(not e['is_operation'] and not e['undone'] and e['action'] not in ['check','confirm','undo'] and not e.get('check_only') for e in entries)},
             'containers':rows,'timeline':deepcopy(entries[:200]),'snapshot':snapshot,'baseline':dict(baseline) if baseline else None}

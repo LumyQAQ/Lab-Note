@@ -17,7 +17,7 @@ from copy import deepcopy
 from datetime import date, datetime
 from pathlib import Path
 from platform_config import TZ
-from state_codec import loads_state_blob, pack_state_blob, unpack_state_blob
+from state_codec import RecentFrames, loads_state_blob, pack_state_blob, unpack_state_blob
 from medium import merge_medium, recipe_catalogue, recipe_key, saved_media
 from cell_count import normalize_count, cells_per_well
 from group_units import ASSAY_CELL_LABELS, ASSAY_VOLUME_LABELS, assay_kind, documented_assay_identities, DISH_TYPES, GROUP_TYPES, group_keys, group_quantity, member_active, normalize_quantity, resize_members
@@ -398,6 +398,9 @@ class Store:
     def reset_caches(self):
         # A backup import may replace the entire database with one at the same cursor.
         self._cache_epoch = object()
+        self._recent_frames = RecentFrames()
+        self._conflict_key = os.urandom(32)
+        self._document_key = os.urandom(32)
         self._recipe_events = {}
         self._recipe_generation = 0
         self._recipe_live = None
@@ -689,7 +692,8 @@ class Store:
             return 'medium' in payload.get('patch', {})
         if action == 'activity':
             return 'medium_patch' in payload
-        return action in {'create', 'transfer', 'relocate', 'cryo_withdraw_vials', 'flow_sort_destination'}
+        return action in {'create', 'transfer', 'relocate', 'cryo_withdraw_vials', 'flow_sort_destination',
+                          'recipe_apply', 'recipe_correct'}
 
     @staticmethod
     def _recipes_from_containers(containers, seen=None):
@@ -865,8 +869,20 @@ class Store:
             return {'committed': row['undone'] is None, 'undone': row['undone'] is not None,
                     'event_id': row['id'], 'at': row['at'], 'action': row['action'], 'revision': revision}
 
-    def mutate(self, action, payload, revision, client_request_id=None, *, prepared=None):
-        if not isinstance(payload, dict) or not isinstance(revision, int):
+    def preview_cryo_import(self, payload):
+        from cryo_import import preview_cryo_import
+        state = self.prepare_command().state
+        return preview_cryo_import(payload, state, current_time().isoformat(), self._conflict_key)
+
+    def mutate(self, action, payload, revision, client_request_id=None, *, prepared=None,
+               actor_type='unknown', serialized_state=None):
+        if actor_type not in ('manual','agent','codex','antigravity','import','system','unknown'):
+            raise ValueError('未知录入来源')
+        if action == 'cryo_stock_import':
+            actor_type = 'import'
+        if action == 'batch_commit' and not client_request_id:
+            raise ValueError('批量保存需要唯一请求编号')
+        if not isinstance(payload, dict) or type(revision) is not int:
             raise ValueError('请求缺少记录版本')
         if not isinstance(action, str):
             raise ValueError('请求缺少操作类型')
@@ -914,7 +930,7 @@ class Store:
             # consults pre-write wells, including physical members of display groups.
             previous = {'containers': [c.copy() for c in state['containers']],
                         'display_groups': [g.copy() for g in state.get('display_groups', [])]}
-            split_groups = action in ('wells', 'activity', 'transfer', 'relocate')
+            split_groups = action in ('wells', 'activity', 'transfer', 'relocate', 'recipe_apply', 'recipe_correct')
             compare_recipes = self._recipe_may_change(action, payload) and action != 'create'
             for c in previous['containers']:
                 groups = c.get('well_groups', []) if split_groups else []
@@ -951,7 +967,19 @@ class Store:
                 payload={k:v for k,v in payload.items() if k!='check_after'}
             projection = begin_projection(state, action, payload)
             undo_target=None
-            if action == 'merge_groups':
+            if action == 'batch_commit':
+                from batch_desk import commit
+                payload = commit(state, payload, now, self._conflict_key)
+            elif action.startswith('document_'):
+                from document_review import apply
+                payload = apply(state, action, payload, now, self._document_key)
+            elif action.startswith(('recipe_', 'provenance_')):
+                if action.startswith('recipe_'):
+                    from recipe_versions import apply
+                else:
+                    from provenance import apply
+                payload = apply(state, action, payload, now)
+            elif action == 'merge_groups':
                 payload = apply_merge(state, payload, now)
             elif action == 'unmerge_groups':
                 payload = apply_unmerge(state, payload)
@@ -961,6 +989,9 @@ class Store:
             elif action == 'well_group_remove':
                 from well_groups import apply_well_group_remove
                 payload = apply_well_group_remove(state, payload)
+            elif action == 'cryo_stock_import':
+                from cryo_import import apply_cryo_stock_import
+                payload = apply_cryo_stock_import(state, payload, now, self._conflict_key)
             elif action.startswith('cryo_'):
                 from cryo_storage import apply_cryo_command
                 payload = apply_cryo_command(state, action, payload, now)
@@ -1098,6 +1129,8 @@ class Store:
                         well = empty_well() if action == 'clear' else {**container['wells'][key], **{k:v.strip() for k,v in patch.items() if k not in ['medium','cell_count']}}
                         if action=='wells' and 'medium' in patch:
                             well['medium']=merge_medium(well.get('medium'),patch['medium'])
+                            if well['medium'] != container['wells'][key].get('medium'):
+                                well.pop('medium_recipe', None)
                         if action=='wells' and 'cell_count' in patch:
                             count=normalize_count(patch['cell_count'],well)
                             if count is None:well.pop('cell_count',None)
@@ -1170,7 +1203,7 @@ class Store:
             if action not in ('undo', 'plate_contents', 'plate_experiment_today', 'word_issue', 'word_archive'):
                 from well_groups import reconcile_well_groups
                 reconcile_well_groups(state, now)
-            if action in {'wells', 'activity', 'transfer', 'relocate'}:
+            if action in {'wells', 'activity', 'transfer', 'relocate', 'recipe_apply', 'recipe_correct'}:
                 from well_groups import split_changed_well_groups
                 splits = split_changed_well_groups(state, previous, now)
                 if splits:
@@ -1179,9 +1212,13 @@ class Store:
                 fill_new_defaults(state, previous)
             state['revision'] += 1
             body = encode(state)
+            left, right = self._recent_frames.start(before, body)
+            if actor_type != 'unknown' or '_actor_type' in payload:
+                payload = {**payload, '_actor_type': actor_type}
             conn.execute('UPDATE current_state SET body=? WHERE id=1', (body,))
             inserted=conn.execute('INSERT INTO events(at,action,payload,before_state,after_state,after_rev) VALUES(?,?,?,?,?,?)',
-                         (now, action, encode(payload), before, body, state['revision']))
+                         (now, action, encode(payload), self._recent_frames.ready(left, before),
+                          self._recent_frames.ready(right, body), state['revision']))
             if client_request_id:
                 conn.execute('INSERT INTO command_requests VALUES(?,?,?)',
                              (client_request_id, payload_hash, inserted.lastrowid))
@@ -1191,6 +1228,8 @@ class Store:
             self._remember_committed_event(conn, inserted.lastrowid, now, action, payload, previous, state, undo_target)
             if inserted.lastrowid > RECENT_EVENTS:
                 self._schedule_history_compression()
+        if serialized_state is not None:
+            serialized_state(body)
         return state
 
     def _schedule_history_compression(self):
@@ -1406,7 +1445,7 @@ class Store:
             events.append(event)
         return events
 
-    def event_feed(self, container_id=None, *, q='', domain='', ops_only=False, undone_only=False,
+    def event_feed(self, container_id=None, *, q='', domain='', actor='', ops_only=False, undone_only=False,
                    date_from='', date_to='', before_id=None, limit=100, wait=True):
         from workday import EVENT_DOMAINS
         domain = '' if domain == 'all' else domain
@@ -1435,6 +1474,8 @@ class Store:
                 total += 1
                 event_id = entry['event_id']
                 _, _, search_text, category, settings = self._event_cache[event_id]
+                if actor and entry.get('actor_type','unknown') != actor:
+                    continue
                 day = entry['occurred_at'][:10]
                 if ((date_from and day < date_from) or (date_to and day > date_to)
                         or (ops_only and settings) or any(token not in search_text for token in tokens)):
@@ -1932,7 +1973,7 @@ class Store:
         if before_id is not None:
             anchor = next((e for e in entries if e['event_id'] == before_id), None)
             entries = [e for e in entries if anchor and (e['occurred_at'], e['event_id']) < (anchor['occurred_at'], before_id)]
-        entries=[e for e in entries if (e['is_operation'] or e['action'] in ['check','confirm','word_issue','word_archive'])
+        entries=[e for e in entries if (e['is_operation'] or e['action'] in ['check','batch_commit','confirm','word_issue','word_archive'])
                  and (not container_id or related_ids.intersection(e['container_ids'])) and (not day or e['occurred_at'][:10]==day)]
         entries.sort(key=lambda e:(e['occurred_at'],e['event_id']),reverse=True)
         if limit is None and day is None:

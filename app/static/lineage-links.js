@@ -58,7 +58,8 @@ function lineageLinksMarkup(container,keys,sourceState=activeState()) {
     return `<button type="button" class="text-button" data-cryo-linked-container="${esc(ref.id)}" data-cryo-linked-well="${esc(ref.well)}">${label} ↗</button>`;
   }).join('');
   const body=frozenStockLinks+relation('upstream','上游来源',upstream)+relation('siblings','同次分装/铺板/扩孔',siblings)+relation('downstream','下游去向',downstream);
-  return body?`<details class="lineage-links"><summary>培养来源关系 · 上游 ${upstream.size} / 同次 ${siblings.size} / 下游 ${downstream.size}${frozenStockLinks?' / 冻存':''}</summary>${body}</details>`:'';
+  const provenance=window.Provenance?.cultureMarkup(sourceState,refs.map(({id,well})=>({container_id:id,well})))||'';
+  return provenance+(body?`<details class="lineage-links"><summary>培养来源关系 · 上游 ${upstream.size} / 同次 ${siblings.size} / 下游 ${downstream.size}${frozenStockLinks?' / 冻存':''}</summary>${body}</details>`:'');
 }
 function bindLineageLinks(root) {
   root.querySelectorAll('[data-cryo-linked-container]').forEach(button=>button.onclick=()=>{

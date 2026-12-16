@@ -155,7 +155,7 @@ test('culture status colors and editor surfaces in light and dark themes', {
     hue((await darkSurface(batch.locator('.state-badge.is-contam'), 'Contamination badge')).fg, 'red', 'Contamination badge');
 
     await page.locator('[data-view=backup]').click();
-    assert.equal(await page.locator('#version-card h3').innerText(), '程序版本与更新 · v' + expectedVersion);
+    assert.equal(await page.locator('#version-card h3').innerText(), '程序版本与更新 · ' + (expectedVersion.includes('-beta.') ? 'Beta 6' : 'v' + expectedVersion));
     await page.locator('[data-view=home]').click();
     await page.locator('#theme-toggle').click();
     assert.deepEqual(await colors(pendingBadge), originalBadge);

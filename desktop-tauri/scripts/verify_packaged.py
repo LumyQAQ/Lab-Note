@@ -149,7 +149,7 @@ def verify_backend(resources, python):
                 return response['result']
             rpc('initialize', {'protocolVersion':'2024-11-05'})
             names = {tool['name'] for tool in rpc('tools/list')['tools']}
-            require(len(names) == 12 and {'lab_note_search_cryo','lab_note_export_word'} <= names, 'MCP tool list mismatch')
+            require(len(names) == 16 and {'lab_note_search_cryo','lab_note_export_word'} <= names, 'MCP tool list mismatch')
             called = set()
             def call(name, args):
                 called.add(name)
@@ -186,6 +186,13 @@ def verify_backend(resources, python):
             container = state['containers'][-1]['id']
             command('wells', {'id':container, 'wells':['培养瓶'], 'patch':{'cell':'Synthetic QA', 'kind':'细胞系', 'day0':today['today'], 'anchor':'传代'}})
             call('lab_note_log_culture_action', {'container_id':container, 'mode':'check'})
+            context = call('lab_note_batch_context', {'container_ids': [container]})
+            draft = {'revision': context['revision'], 'items': [{'action': 'check', 'payload': {'id': container}}]}
+            preview = call('lab_note_batch_preview', draft)
+            require(call('lab_note_offer_draft', draft)['offered'], 'Draft handoff failed')
+            receipt = call('lab_note_batch_commit', {**draft, 'ticket': preview['ticket'],
+                        'confirmed': True, 'client_request_id': 'packaged-batch-smoke'})
+            require(receipt['ok'], 'Batch receipt missing')
             require(called == names, f'Untested MCP tools: {names-called}')
             # Exercise restore through the packaged backend, never a developer Python.
             def admin(path, body, mime='application/json'):
@@ -262,7 +269,7 @@ def verify_backend(resources, python):
         finally:
             stop(mcp)
             stop(backend)
-    return {'automation_settings':True, 'automatic_update_optout':True, 'backup_import':True, 'cold_start':True, 'mcp_tools':12, 'mcp_tools_exercised':12, 'word_export':True, 'mcp_read_write_undo':True, 'stdin_eof':True, 'runtime_cleanup':True, 'theme_palettes':True, 'gzip_state':True, 'events_feed':True, 'animal_room':True, 'gel_attachment':True}
+    return {'automation_settings':True, 'automatic_update_optout':True, 'backup_import':True, 'cold_start':True, 'mcp_tools':len(names), 'mcp_tools_exercised':len(called), 'word_export':True, 'mcp_read_write_undo':True, 'stdin_eof':True, 'runtime_cleanup':True, 'theme_palettes':True, 'gzip_state':True, 'events_feed':True, 'animal_room':True, 'gel_attachment':True}
 
 
 def verify_native(executable):

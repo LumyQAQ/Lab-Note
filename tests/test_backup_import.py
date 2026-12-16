@@ -545,6 +545,26 @@ class BackupImportHttpTests(unittest.TestCase):
         self.assertEqual(state_results[0][0], 200)
         self.assertEqual(results, [(200, {'cancelled':True})])
 
+    def test_restore_keeps_new_record_types_and_discards_old_drafts(self):
+        store = self.server.store
+        state = store.mutate('create', {'type':'T25', 'name':'Test'}, 0)
+        state = store.mutate('recipe_create', {'name':'Fixture', 'medium':{'base':'Synthetic'}}, state['revision'])
+        state = store.mutate('provenance_identity_save', {'name':'Sample', 'status':'unknown'}, state['revision'])
+        item = {'action':'rename', 'payload':{'id':state['containers'][0]['id'], 'name':'New name'}}
+        draft = {'revision':state['revision'], 'items':[item]}
+        self.assertEqual(self.request('POST','/api/v1/actions/batch-offer',draft)[0], 200)
+        self.assertEqual(len(self.request('POST','/api/batch-inbox',{})[1]['offers']), 1)
+        backup = self.request('POST','/api/backup',{})[1]
+        data = self.request('GET',backup['url'])[1]
+        status, preview = self.request('POST','/api/backup-import/preview',data,content_type='application/zip')
+        self.assertEqual(status, 200, preview)
+        status, result = self.request('POST','/api/backup-import/commit',{
+            'import_id':preview['import_id'], 'revision':preview['current_revision'], 'confirm_replace':True})
+        self.assertEqual(status, 200, result)
+        for key in ('medium_recipe_library','provenance'):
+            self.assertEqual(result['state'][key], state[key])
+        self.assertEqual(self.request('POST','/api/batch-inbox',{})[1]['offers'], [])
+
     def test_authentic_export_http_round_trip_and_conflict(self):
         self.server.store.mutate('create', {'type':'T25','name':'HTTP synthetic'}, 0)
         status, backup = self.request('POST', '/api/backup', {})

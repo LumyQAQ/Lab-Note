@@ -1,6 +1,6 @@
 'use strict';
 
-const cacheName = 'lab-note-shell-v1.8.3';
+const cacheName = 'lab-note-shell-v1.9.0';
 // Only public files in the distributed application. Navigations (including / and /pair)
 // and data requests always reach the server and its authentication checks.
 const shell = new Set([
@@ -19,6 +19,39 @@ const shell = new Set([
   '/result-paste.js', '/lineage-links.js', '/archived-cultures.js', '/archived-cultures.css',
   '/cryo-storage.js', '/cryo-storage.css', '/notebook.webmanifest', '/notebook-256.png',
   '/notebook-512.png',
+  '/batch-desk.css',
+  '/batch-desk.js',
+  '/desk-basket.css',
+  '/desk-basket.js',
+  '/desk-draft.js',
+  '/desk-files.css',
+  '/desk-files.js',
+  '/desk-language.js',
+  '/document-review.css',
+  '/document-review.js',
+  '/first-tour.css',
+  '/first-tour.js',
+  '/home-shortcuts.css',
+  '/home-shortcuts.js',
+  '/practice-coach.js',
+  '/practice-plate.css',
+  '/practice-plate.js',
+  '/practice-records.css',
+  '/practice-records.js',
+  '/practice-stock.css',
+  '/practice-stock.js',
+  '/practice-system.css',
+  '/practice-system.js',
+  '/practice-work.css',
+  '/practice-work.js',
+  '/practice.css',
+  '/practice.js',
+  '/provenance.css',
+  '/provenance.js',
+  '/recipe-versions.css',
+  '/recipe-versions.js',
+  '/workspace-ui.css',
+  '/workspace-ui.js',
 ]);
 const types = {
   js: ['text/javascript', 'application/javascript'],

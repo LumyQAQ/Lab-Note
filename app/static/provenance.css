@@ -1,0 +1,89 @@
+.provenance-dialog {
+  width: min(730px, calc(100% - 32px));
+  max-height: min(88dvh, 850px);
+  overflow: auto;
+  color: var(--ink);
+  background: var(--surface, white);
+}
+.provenance-dialog .dialog-head {
+  align-items: center;
+  gap: 12px;
+  margin-bottom: 14px;
+}
+.provenance-dialog h2,
+.provenance-dialog h3,
+.provenance-dialog p {
+  margin: 0;
+}
+.provenance-dialog h3 { margin: 16px 0 8px; }
+.provenance-dialog .muted { overflow-wrap: anywhere; }
+.provenance-dialog label { margin: 10px 0; }
+.provenance-dialog [hidden] { display: none; }
+.provenance-dialog .provenance-error {
+  color: var(--danger, #9b4238);
+  margin-top: 12px;
+}
+.provenance-inline { margin: 8px 0; }
+.provenance-record {
+  margin-top: 12px;
+  padding: 12px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: var(--surface-2, var(--surface, white));
+}
+.provenance-record h3 { margin: 0 0 5px; }
+.provenance-section-heading,
+.provenance-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px 12px;
+  flex-wrap: wrap;
+}
+.provenance-section-heading { margin-top: 12px; }
+.provenance-section-heading h3 { margin: 0; }
+.provenance-list {
+  display: grid;
+  gap: 7px;
+  padding: 0;
+  margin: 8px 0 14px;
+  list-style: none;
+}
+.provenance-row {
+  padding: 10px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+}
+.provenance-row > div:first-child {
+  flex: 1 1 230px;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.provenance-row small { display: block; }
+.provenance-choice-list {
+  display: grid;
+  align-content: start;
+  max-height: 250px;
+  overflow: auto;
+  padding: 4px 8px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+}
+.provenance-dialog .provenance-choice {
+  display: flex;
+  align-items: flex-start;
+  gap: 7px;
+  margin: 0;
+  padding: 7px 2px;
+  overflow-wrap: anywhere;
+  cursor: pointer;
+}
+.provenance-dialog .provenance-choice[hidden] { display: none; }
+.provenance-choice input { width: 16px; height: 16px; flex: 0 0 auto; }
+.provenance-inventory-tools { display: grid; grid-template-columns: 1fr 2fr; gap: 10px; }
+.provenance-review-reasons { margin: 4px 0; padding-inline-start: 18px; font-size: 12px; }
+@media (max-width: 520px) {
+  .provenance-dialog { width: calc(100% - 18px); padding: 14px; }
+  .provenance-inventory-tools { grid-template-columns: 1fr; gap: 0; }
+  .provenance-dialog .dialog-actions { flex-wrap: wrap; }
+}

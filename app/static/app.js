@@ -257,6 +257,7 @@ function toast(text, error = false) {
 }
 async function requestJson(path, body) {
   const options = body === undefined ? {} : {method:'POST', headers:{'Content-Type':'application/json','X-Lab-Token':boot.token}, body:JSON.stringify(body)};
+  if (body && path === '/api/command') options.headers['X-Lab-Actor'] = 'manual';
   if (body === undefined && path === '/api/mcp-config') options.headers = {'X-Lab-Token':boot.token};
   const response = await fetch(path, options);
   const result = await response.json();
@@ -422,6 +423,7 @@ function enterView(next) {
   if(next==='today'){const c=displayContainers().find(c=>c.id===currentId);if(groupType(c?.type))selected=new Set(groupDefaultSelection(c));}
 }
 function render() {
+  window.WorkspaceUI?.sync();
   window.LabRecovery?.refreshTop();
   document.querySelectorAll('[data-view], [data-mobile-view]').forEach(button => {
     const active = (button.dataset.view || button.dataset.mobileView) === view;
@@ -447,6 +449,7 @@ function render() {
   else if (view === 'today') renderToday();
   else if (view === 'history') renderHistory();
   else if (view === 'events') renderEvents();
+  else if(view==='faq')renderFaq();
   else renderBackup();
   if (viewChanged && !modalOpen()) {
     $('#main').focus({preventScroll: true});
@@ -609,6 +612,13 @@ function renderDetail() {
   if (!frozen) {
     $('#archive-container').onclick = async () => { if(!canLeave())return;if(!confirm(c.status==='active'?'结束此容器的培养？记录和历史仍会保留。':'恢复此容器？原 Day 0 保留；若已重新复苏或传代，请随后更新起始日期。'))return;await command('status',{id:c.id,status:c.status==='active'?'archived':'active'}); };
     $('#rename-container').onclick = openContainerEditor;
+    if (!readonly && !c.display_group && window.LabBasket) {
+      const tools = $('#detail .detail-utility-links');
+      if (tools) {
+        tools.insertAdjacentHTML('beforeend', LabBasket.button('快速记录','text-button'));
+        LabBasket.bind(tools,{id:c.id,get wells(){return [...selected];}});
+      }
+    }
     if(c.display_group)$('#unmerge-container').onclick=()=>unmergeManualGroup(c.id);
     $('#transfer-container').onclick = openTransfer;
     if($('#quick-replate'))$('#quick-replate').onclick=()=>openTransfer();
@@ -1091,7 +1101,8 @@ async function openHistorySnapshot(id) {
 // Event history is paged by event ID. Filters and disclosure state belong to this view.
 const eventDomains = {all:'全部',culture:'细胞培养',labs:'实验记录',animals:'动物实验',cryo:'冻存库存',system:'系统与撤回'};
 const eventDomainShort = {culture:'培养',labs:'实验',animals:'动物',cryo:'冻存',system:'系统'};
-const eventFilters = {q:'',domain:'all',ops_only:false,undone_only:false,date_from:'',date_to:''};
+const entryActors = {manual:'手动录入',codex:'Codex',antigravity:'Antigravity',import:'文件导入',agent:'助手接口',system:'系统任务',unknown:'来源未知'};
+const eventFilters = {q:'',domain:'all',actor:'',ops_only:false,undone_only:false,date_from:'',date_to:''};
 let eventPage = null, eventRequest = 0, eventTimer, eventLoading = false, eventError = '';
 let eventFold = true, eventRange = 'all';
 const closedEventDays = new Set(), openEventClusters = new Set(), openEventDetails = new Set();
@@ -1205,12 +1216,16 @@ function eventRow(item, available) {
     <div class="event-body"><div class="event-heading">
       ${domain ? `<span class="event-domain event-${esc(domain)}">${esc(eventDomainShort[domain])}</span>` : ''}
       <strong>${esc(entry.title || item.action)}</strong>
+      <small title="录入来源由客户端声明，不代表实验操作者">${entryActors[entry.actor_type] || entryActors.unknown}</small>
       ${item.undone ? '<span class="event-badge">已撤销</span>' : ''}${annotations.length ? '<span class="event-badge">已勘误</span>' : ''}
     </div><div class="event-targets">${targets.main}</div>
     <p class="event-summary">${esc(entry.summary)}</p>
     <details class="event-details" data-event-details="${esc(id)}" ${openEventDetails.has(String(id)) ? 'open' : ''}>
       <summary><span>展开详情${targets.more.length ? ' · 另有 '+targets.more.length+' 个对象' : ''}</span><span>收起</span></summary>
       <div class="event-detail-body"><small>记录 #${esc(id)} · 录入 ${esc(shortTime(recorded))}</small>
+      ${item.action==='batch_commit' ? window.BatchDesk?.receipt(item.payload) || '' : ''}
+      ${!item.undone && item.action==='batch_commit' && item.payload?.items?.some(i=>i.action==='activity'&&i.record?.kind==='count')
+        ? '<button class="text-button" type="button" data-reuse-count="'+esc(id)+'">按这批计数重新填写</button>' : ''}
       ${targets.more.length ? `<div class="event-targets">${targets.more.join('')}</div>` : ''}
       ${fields ? `<p>${esc(fields)}</p>` : ''}${typeof logToolMarkup === 'function' ? logToolMarkup(entry) : ''}</div>
     </details></div></article>`;
@@ -1264,6 +1279,7 @@ function eventControlsMarkup() {
     <div class="event-pills" role="group" aria-label="记录领域">${Object.entries(eventDomains).map(([key,label]) =>
       `<button type="button" data-event-domain="${key}" aria-pressed="false">${label} <span>0</span></button>`).join('')}</div>
     <div class="event-options"><label><input type="checkbox" id="event-ops">仅看实质操作</label>
+      <select id="event-actor" aria-label="按录入来源筛选"><option value="">全部录入来源</option>${Object.entries(entryActors).map(([value,label])=>`<option value="${value}" ${eventFilters.actor===value?'selected':''}>${label}</option>`).join('')}</select>
       <label><input type="checkbox" id="event-fold">折叠连续同类</label><label hidden><input type="checkbox" id="event-undone">仅看已撤销</label></div>
     <div class="event-dates"><div class="event-ranges" role="group" aria-label="快捷日期">${[['1','今天'],['7','近 7 天'],['30','近 30 天'],['all','全部']].map(([key,label]) =>
       `<button type="button" data-event-days="${key}" aria-pressed="false">${label}</button>`).join('')}</div>
@@ -1281,7 +1297,7 @@ function updateEventStatus() {
   if (eventLoading) status = '正在读取操作记录…';
   if (eventError) status = '读取失败：'+eventError;
   root.querySelector('#event-result-count').textContent = status;
-  for (const control of root.querySelectorAll('.event-filters :is(input,button):not(#event-fold)')) control.disabled = !!page?.legacy;
+  for (const control of root.querySelectorAll('.event-filters :is(input,button,select):not(#event-fold)')) control.disabled = !!page?.legacy;
   root.querySelector('#event-results').setAttribute('aria-busy', String(eventLoading));
   const more = root.querySelector('[data-event-more]');
   more.hidden = !page?.has_more;
@@ -1315,6 +1331,7 @@ function bindEventControls(root) {
     input.value = ''; eventFilters.q = ''; input.focus(); eventFilterChanged();
   };
   root.querySelector('#event-ops').onchange = e => { eventFilters.ops_only = e.target.checked; eventFilterChanged(); };
+  root.querySelector('#event-actor').onchange = e => { eventFilters.actor = e.target.value; eventFilterChanged(); };
   root.querySelector('#event-undone').onchange = e => { eventFilters.undone_only = e.target.checked; eventFilterChanged(); };
   root.querySelector('#event-fold').onchange = e => { eventFold = e.target.checked; renderEvents(); };
   for (const button of root.querySelectorAll('[data-event-domain]')) button.onclick = () => {
@@ -1344,6 +1361,12 @@ function bindEventControls(root) {
     if (eventDetails) e.target.open ? openEventDetails.add(eventDetails) : openEventDetails.delete(eventDetails);
   }, true);
   root.addEventListener('click', e => {
+    const repeat = e.target.closest('[data-reuse-count]');
+    if(repeat && !busy && !frozen && !dirty) {
+      const item=eventPage?.items.find(i=>String(i.id)===repeat.dataset.reuseCount);
+      if(item && !item.undone) window.BatchDesk?.repeatCounts(item.payload);
+      return;
+    }
     const target = e.target.closest('[data-event-target]');
     if (target) openHomeTarget(target.dataset.eventTarget,target.dataset.eventWell ? [target.dataset.eventWell] : undefined);
     const page = e.target.closest('[data-event-view]');
@@ -1370,6 +1393,27 @@ function renderEvents() {
   bindLabRecordLinks(results);
   updateEventStatus();
 }
+function renderFaq() {
+  const questions = [...document.querySelectorAll('template[data-faq-question]')];
+  $('#content').innerHTML = '<section class="faq-page"><div class="section-head"><h2>常见问题</h2></div><ul class="faq-list"></ul></section>';
+  const dialog = $('#faq-dialog'), list = $('.faq-list');
+  window.WorkspaceUI?.addHelp(list);
+  for (const item of questions) {
+    const li = document.createElement('li'), button = document.createElement('button');
+    button.type = 'button';
+    button.setAttribute('aria-haspopup', 'dialog');
+    button.setAttribute('aria-controls', 'faq-dialog');
+    button.textContent = item.dataset.faqQuestion;
+    button.onclick = () => {
+      $('#faq-title').textContent = item.dataset.faqQuestion;
+      $('#faq-answer').replaceChildren(item.content.cloneNode(true));
+      dialog.showModal();
+    };
+    li.append(button);
+    list.append(li);
+  }
+}
+
 function formatBytes(value) {
   const bytes = Number(value) || 0;
   if (bytes < 1024) return `${bytes} B`;
@@ -1398,6 +1442,22 @@ function beijingDayOf(iso) {
     } catch {}
   }
   return String(iso).slice(0, 10);
+}
+// GitHub tags and the updater keep semver. Only the visible desktop label uses a generation.
+const desktopGenerations = {
+  "1.8.0-beta.1": "Beta 1",
+  "1.8.1-beta.1": "Beta 2",
+  "1.8.2-beta.1": "Beta 3",
+  "1.9.0-beta.1": "Beta 4",
+  "1.9.0-beta.2": "Beta 5",
+  "1.9.0-beta.3": "Beta 6"
+};
+function displayVersion(version) {
+  if (!version) return '新版';
+  if (!/-beta\.\d+$/.test(version)) return 'v' + version;
+  if (desktopGenerations[version]) return desktopGenerations[version];
+  const releaseName = updateInfo?.latest_version === version ? updateInfo.release_name : '';
+  return /\bBeta\s+\d+\b/i.exec(releaseName || '')?.[0] || '桌面 Beta';
 }
 function hasApplicableUpdate() { return updateInfo?.has_update && updateInfo.current_version === boot?.app_version && updateInfo.latest_version && updateInfo.latest_version !== boot.app_version; }
 function updateNoticeKey() { return updateInfo ? `${updateInfo.latest_version}|${beijingDayOf(updateInfo.checked_at)}` : ''; }
@@ -1533,7 +1593,7 @@ function renderUpdateBanner() {
   indicator.hidden=!available;
   const targetVer = desktopUpdateTargetVersion();
   if (available) {
-    indicator.title = installing ? '正在更新桌面版…' : ('有新版本 · v' + targetVer);
+    indicator.title = installing ? '正在更新桌面版…' : ('有新版本 · ' + displayVersion(targetVer));
     indicator.setAttribute('aria-label', indicator.title);
     indicator.onclick=()=>{dismissedUpdate='';promptedUpdate='';try{localStorage.removeItem(dismissedUpdateKey);}catch{}renderUpdateBanner();banner.scrollIntoView({block:'nearest'});};
   }
@@ -1544,14 +1604,14 @@ function renderUpdateBanner() {
     const pct = Number.isFinite(desktopUpdaterState?.progress_pct) ? desktopUpdaterState.progress_pct : null;
     const progressText = desktopUpdaterState?.phase === 'installing'
       ? '验签通过，正在安全关闭本机服务并安装更新，完成后自动重启…'
-      : `正在下载并验签 v${esc(targetVer || '新版')}${pct !== null ? `（${pct}%）` : '…'}`;
+      : `正在下载并验签 ${esc(displayVersion(targetVer || '新版'))}${pct !== null ? `（${pct}%）` : '…'}`;
     banner.innerHTML = `<div class="update-banner-main"><strong>桌面版应用内更新进行中</strong><span> · ${progressText}</span></div>`;
     return;
   }
   const href = officialReleaseLink(updateInfo?.download_url || updateInfo?.release_url);
   const canInApp = desktopUpdaterSupported();
-  banner.innerHTML = `<div class="update-banner-main"><strong>发现新版本 v${esc(targetVer)}</strong>
-    <span>（当前 v${esc(boot.app_version || updateInfo?.current_version)}）${updateInfo?.notes ? ' · ' + esc(updateInfo.notes) : ''}</span></div>
+  banner.innerHTML = `<div class="update-banner-main"><strong>发现新版本 ${esc(displayVersion(targetVer))}</strong>
+    <span>（当前 ${esc(displayVersion(boot.app_version || updateInfo?.current_version))}）${updateInfo?.notes ? ' · ' + esc(updateInfo.notes) : ''}</span></div>
     <div class="actions">${canInApp ? `<button type="button" class="button primary" id="banner-install-update">立即更新并重启</button><a class="button secondary" href="${esc(href)}" target="_blank" rel="noopener">手动下载</a>` : `<a class="button primary" href="${esc(href)}" target="_blank" rel="noopener">查看更新并下载</a>`}
     <button type="button" class="text-button" id="dismiss-update-banner">此次收起</button></div>`;
   if (canInApp) $('#banner-install-update').onclick = e => startDesktopInAppUpdate(e.currentTarget);
@@ -1572,7 +1632,7 @@ function maybeShowUpdatePrompt() {
   const href=officialReleaseLink(updateInfo.download_url || updateInfo.release_url);
   const canInApp = desktopUpdaterSupported();
   dialog.innerHTML=`<span class="eyebrow">AVAILABLE UPDATE</span><h2 id="update-prompt-title">发现新版本，是否更新？</h2>
-    <p id="update-prompt-description">当前 v${esc(boot.app_version)} → 可用 v${esc(updateInfo.latest_version)}</p>
+    <p id="update-prompt-description">当前 ${esc(displayVersion(boot.app_version))} → 可用 ${esc(displayVersion(updateInfo.latest_version))}</p>
     <p class="muted">${esc(updateInfo.notes || '可查看发布说明并下载新版安装包。')}</p>
     <div class="actions">${canInApp ? `<button id="update-prompt-install" class="button primary" type="button">立即更新并重启</button><a id="update-prompt-download" class="button secondary" href="${esc(href)}" target="_blank" rel="noopener">手动下载</a>` : `<a id="update-prompt-download" class="button primary" href="${esc(href)}" target="_blank" rel="noopener">查看更新并下载</a>`}
     <button id="update-prompt-later" class="button secondary" type="button">稍后提醒</button>
@@ -1653,28 +1713,28 @@ function renderVersionCard() {
     const got = formatBytes(desktopUpdaterState.downloaded_bytes || 0);
     const total = desktopUpdaterState.total_bytes ? ' / ' + formatBytes(desktopUpdaterState.total_bytes) : '';
     const pct = Number.isFinite(desktopUpdaterState.progress_pct) ? `（${desktopUpdaterState.progress_pct}%）` : '';
-    status = `正在下载并验证 v${latest || '新版'} 签名更新包：${got}${total}${pct}…`;
+    status = `正在下载并验证 ${displayVersion(latest)} 签名更新包：${got}${total}${pct}…`;
   } else if (phase === 'installing') {
-    status = `签名校验通过，正在安全关闭本机服务并安装 v${latest || '新版'}，完成后将自动重启（实验记录完整保留）…`;
+    status = `签名校验通过，正在安全关闭本机服务并安装 ${displayVersion(latest)}，完成后将自动重启（实验记录完整保留）…`;
   } else if (phase === 'error' && desktopUpdaterState?.error) {
     status = `应用内更新未完成：${desktopUpdaterState.error}`;
   } else if (updateInfo?.status === 'offline' && phase !== 'available') {
     status = '暂时无法检查更新，可稍后重试。';
   } else if (hasUpdate) {
-    status = `发现新版本 v${latest}。${desktopUpdaterState?.notes || updateInfo?.notes || ''}`;
+    status = `发现新版本 ${displayVersion(latest)}。${desktopUpdaterState?.notes || updateInfo?.notes || ''}`;
   } else if (latest || phase === 'up_to_date') {
-    status = `已检查，当前已是最新版本${latest ? '（v' + latest + '）' : ''}。`;
+    status = `已检查，当前已是最新版本${latest ? '（' + displayVersion(latest) + '）' : ''}。`;
   }
   const href = officialReleaseLink(updateInfo?.download_url || updateInfo?.release_url || boot.download_url);
   const progressBar = busyUpdate
     ? `<div class="updater-progress" role="progressbar" aria-valuemin="0" aria-valuemax="100" aria-valuenow="${Number.isFinite(desktopUpdaterState?.progress_pct) ? desktopUpdaterState.progress_pct : 0}"><div class="updater-progress-bar" style="width:${Number.isFinite(desktopUpdaterState?.progress_pct) ? desktopUpdaterState.progress_pct : 15}%"></div></div>`
     : '';
   const primaryInApp = canInApp && (hasUpdate || phase === 'error' || busyUpdate)
-    ? `<button id="install-desktop-update-btn" type="button" class="button primary" ${busyUpdate ? 'disabled' : ''}>${busyUpdate ? (phase === 'installing' ? '正在安装并重启…' : '正在下载更新…') : (phase === 'error' ? '重试应用内更新' : '立即更新并重启' + (latest ? '（v' + esc(latest) + '）' : ''))}</button>`
+    ? `<button id="install-desktop-update-btn" type="button" class="button primary" ${busyUpdate ? 'disabled' : ''}>${busyUpdate ? (phase === 'installing' ? '正在安装并重启…' : '正在下载更新…') : (phase === 'error' ? '重试应用内更新' : '立即更新并重启' + (latest ? '（' + esc(displayVersion(latest)) + '）' : ''))}</button>`
     : '';
   const manualCls = primaryInApp ? 'secondary' : (hasUpdate ? 'primary' : 'secondary');
-  const manualLabel = hasUpdate ? (primaryInApp ? '手动下载安装包' : '下载 v' + esc(latest)) : '打开版本下载页';
-  card.innerHTML = `<h3>程序版本与更新${current ? ' · v' + esc(current) : ''}${canInApp ? ' <span class="state-badge is-saved">支持应用内更新</span>' : ''}</h3>
+  const manualLabel = hasUpdate ? (primaryInApp ? '手动下载安装包' : '下载 ' + esc(displayVersion(latest))) : '打开版本下载页';
+  card.innerHTML = `<h3>程序版本与更新${current ? ' · ' + esc(displayVersion(current)) : ''}${canInApp ? ' <span class="state-badge is-saved">支持应用内更新</span>' : ''}</h3>
     <p class="muted" role="status">${esc(status)}</p>${progressBar}<div class="actions">
     ${primaryInApp}
     <button id="check-updates-btn" type="button" class="button secondary" ${checkingUpdate || busyUpdate ? 'disabled' : ''}>${checkingUpdate ? '正在检查…' : '检查 GitHub 更新'}</button>
