@@ -343,13 +343,13 @@ test('workspace practice is isolated, resumable and safe on paired devices', {
   try {
     browser = await chromium.launch({headless: true, executablePath: process.env.LAB_NOTE_BROWSER_EXECUTABLE || undefined, args: ['--no-proxy-server']});
     server = await startServer(fresh);
-    assert.equal(fs.realpathSync((await api(server.base, '/api/state')).data_dir), fs.realpathSync(fresh));
+    assert.equal(fs.realpathSync.native((await api(server.base, '/api/state')).data_dir), fs.realpathSync.native(fresh));
     await lessonLayouts(browser, server);
     await firstUse(browser, server);
     await shortcuts(browser, server);
     await stopServer(server);
     server = await startServer(optedOut);
-    assert.equal(fs.realpathSync((await api(server.base, '/api/state')).data_dir), fs.realpathSync(optedOut));
+    assert.equal(fs.realpathSync.native((await api(server.base, '/api/state')).data_dir), fs.realpathSync.native(optedOut));
     await optOutOnMobile(browser, server);
     await stopServer(server);
     server = await startServer(optedOut);

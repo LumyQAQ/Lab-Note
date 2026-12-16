@@ -34,7 +34,10 @@ class CellPrepHttpTests(unittest.TestCase):
             connection = http.client.HTTPSConnection('127.0.0.1', self.mobile_port,
                                                      context=self.trust, timeout=5)
         else:
-            connection = http.client.HTTPConnection('127.0.0.1', self.server.server_port, timeout=5)
+            # Starting sharing generates a fresh certificate chain on the CI host.
+            starting = path == '/api/sharing' and isinstance(data, dict) and data.get('action') == 'start'
+            connection = http.client.HTTPConnection('127.0.0.1', self.server.server_port,
+                                                    timeout=30 if starting else 5)
         try:
             method = 'GET' if data is None else 'POST'
             body = json.dumps(data) if isinstance(data, dict) else data

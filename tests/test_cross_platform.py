@@ -179,5 +179,22 @@ class CrossPlatformTests(unittest.TestCase):
                     self.assertEqual(resp.status, 200)
             finally:
                 if (data / 'server.pid').exists():
-                    self.run_launcher([sys.executable, '-X', 'utf8', str(copy_b / 'app' / 'launch.py'),
-                                       '--stop', '--data-dir', str(data)], cwd=copy_b, timeout=20)
+                    # Windows may keep server.log locked after the HTTP listener closes.
+                    # Wait on the exact test child before TemporaryDirectory removes its files.
+                    handle = None
+                    if os.name == 'nt':
+                        import _winapi
+                        pid = int((data / 'server.pid').read_text(encoding='ascii'))
+                        try:
+                            handle = _winapi.OpenProcess(_winapi.SYNCHRONIZE, False, pid)
+                        except OSError as exc:
+                            if exc.winerror != 87:  # process already exited
+                                raise
+                    try:
+                        self.run_launcher([sys.executable, '-X', 'utf8', str(copy_b / 'app' / 'launch.py'),
+                                           '--stop', '--data-dir', str(data)], cwd=copy_b, timeout=20)
+                        if handle is not None:
+                            self.assertEqual(_winapi.WaitForSingleObject(handle, 10000), _winapi.WAIT_OBJECT_0)
+                    finally:
+                        if handle is not None:
+                            _winapi.CloseHandle(handle)
