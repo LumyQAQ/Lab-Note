@@ -31,6 +31,30 @@ class CrossPlatformTests(unittest.TestCase):
                          f'Launcher exit {result.returncode}\nstdout:\n{result.stdout}\nstderr:\n{result.stderr}')
         return result
 
+    def stop_launcher(self, command, data, **kwargs):
+        # Windows can hold server.log after the HTTP listener closes. Acquire
+        # the test child's handle before --stop, then wait for its actual exit.
+        pidfile = data / 'server.pid'
+        handle = None
+        if os.name == 'nt' and pidfile.exists():
+            import _winapi
+            pid = int(pidfile.read_text(encoding='ascii'))
+            try:
+                handle = _winapi.OpenProcess(_winapi.SYNCHRONIZE, False, pid)
+            except OSError as exc:
+                if exc.winerror != 87:  # already exited
+                    raise
+        try:
+            args = list(command)
+            if '--data-dir' not in args:
+                args.extend(['--data-dir', str(data)])
+            self.run_launcher([*args, '--stop'], **kwargs)
+            if handle is not None:
+                self.assertEqual(_winapi.WaitForSingleObject(handle, 10000), _winapi.WAIT_OBJECT_0)
+        finally:
+            if handle is not None:
+                _winapi.CloseHandle(handle)
+
     def test_data_locations_and_timezone_fallback(self):
         with tempfile.TemporaryDirectory() as folder:
             with patch.dict(os.environ, {'LOCALAPPDATA': folder}), patch.object(sys, 'platform', 'win32'):
@@ -101,7 +125,7 @@ class CrossPlatformTests(unittest.TestCase):
                 self.assertEqual(json.loads(get('/api/state'))['state']['revision'],cmd['state']['revision'])
             finally:
                 if pidfile.exists():
-                    self.run_launcher([*entry,'--stop','--data-dir',str(data)],cwd=ROOT,check=True,stdin=subprocess.DEVNULL,timeout=20)
+                    self.stop_launcher(entry, data, cwd=ROOT, stdin=subprocess.DEVNULL, timeout=20)
                     for _ in range(60):
                         with socket.socket() as s:
                             if s.connect_ex(('127.0.0.1',port))!=0:break
@@ -135,7 +159,7 @@ class CrossPlatformTests(unittest.TestCase):
                 status=subprocess.check_output(command+['--status'],encoding='utf-8')
                 self.assertIn(':'+str(meta['port']),status)
             finally:
-                self.run_launcher(command+['--stop'],check=True,capture_output=True,timeout=15)
+                self.stop_launcher(command, Path(tmp), timeout=15)
 
     def test_launcher_replaces_stale_or_deleted_install_directory(self):
         import shutil
@@ -179,22 +203,5 @@ class CrossPlatformTests(unittest.TestCase):
                     self.assertEqual(resp.status, 200)
             finally:
                 if (data / 'server.pid').exists():
-                    # Windows may keep server.log locked after the HTTP listener closes.
-                    # Wait on the exact test child before TemporaryDirectory removes its files.
-                    handle = None
-                    if os.name == 'nt':
-                        import _winapi
-                        pid = int((data / 'server.pid').read_text(encoding='ascii'))
-                        try:
-                            handle = _winapi.OpenProcess(_winapi.SYNCHRONIZE, False, pid)
-                        except OSError as exc:
-                            if exc.winerror != 87:  # process already exited
-                                raise
-                    try:
-                        self.run_launcher([sys.executable, '-X', 'utf8', str(copy_b / 'app' / 'launch.py'),
-                                           '--stop', '--data-dir', str(data)], cwd=copy_b, timeout=20)
-                        if handle is not None:
-                            self.assertEqual(_winapi.WaitForSingleObject(handle, 10000), _winapi.WAIT_OBJECT_0)
-                    finally:
-                        if handle is not None:
-                            _winapi.CloseHandle(handle)
+                    self.stop_launcher([sys.executable, '-X', 'utf8', str(copy_b / 'app' / 'launch.py')],
+                                       data, cwd=copy_b, timeout=20)
