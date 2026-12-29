@@ -489,3 +489,153 @@ test('Pages Cell-Prep resumes the original scan and keeps three scene-specific b
     server.closeAllConnections?.();
   }
 });
+
+test('Pages rescans a shared plan in a stale tab without undoing changes in either tab', {
+  skip: process.env.LAB_NOTE_BROWSER_TEST !== '1' && 'Set LAB_NOTE_BROWSER_TEST=1 to run the browser suite',
+  timeout: 90000,
+}, async () => {
+  const { chromium } = require('playwright-core');
+  const example = require(path.join(root, 'presets.js')).find(row => row.plan.scenario === 'quick').plan;
+  const plan = { version: 1, scenario: 'batch', title: '虚构清单甲', stocks: example.stocks, plates: [],
+    groups: ['第一项', '第二项', '第三项'].map((name, i) => ({ ...example.quick, id: 'item-' + i, name })) };
+  const hash = '#plan=' + code(plan);
+  const server = http.createServer(serve);
+  server.listen(0, '127.0.0.1');
+  await once(server, 'listening');
+  const site = 'http://127.0.0.1:' + server.address().port + scope;
+  const snapshot = page => page.evaluate(() => ({
+    workspace: localStorage.getItem('cell-prep.v1.workspace-v2'),
+    history: localStorage.getItem('cell-prep.v1.records'),
+  }));
+  const marks = page => page.locator('[data-action=complete]');
+  const selected = page => marks(page).evaluateAll(items => items.map(el => el.getAttribute('aria-pressed') === 'true'));
+  const stored = (page, count) => page.waitForFunction(n => {
+    const data = JSON.parse(localStorage.getItem('cell-prep.v1.workspace-v2'));
+    return Object.keys(data?.progress?.batch || {}).length === n;
+  }, count);
+  let browser;
+  try {
+    browser = await chromium.launch({ headless: true, args: ['--no-proxy-server'],
+      executablePath: process.env.LAB_NOTE_BROWSER_EXECUTABLE || undefined });
+    const errors = [], failures = [];
+    for (const suffix of ['', 'index.html']) for (const offline of [false, true]) {
+      for (const mode of ['direct', 'reload', 'conflict']) {
+        const name = [suffix || 'directory', offline ? 'offline' : 'online', mode].join(' / ');
+        const context = await browser.newContext({ viewport: { width: 390, height: 790 }, hasTouch: true });
+        try {
+          const a = await context.newPage(), b = await context.newPage();
+          for (const page of [a, b]) {
+            page.setDefaultTimeout(5000);
+            page.on('pageerror', error => errors.push([name, error.message]));
+          }
+          const url = site + suffix;
+          await a.goto(url + hash);
+          await a.waitForFunction(() => !location.hash && !!navigator.serviceWorker.controller);
+          await marks(a).first().tap();
+          await stored(a, 1);
+          await b.goto(url);
+          await marks(b).first().waitFor();
+          assert.deepEqual(await selected(b), [true, false, false], name);
+          if (offline) await context.setOffline(true);
+          await marks(a).nth(1).tap();
+          await stored(a, 2);
+          // A later save from B must not roll back A's newer work in another
+          // scene. Also exercise a local preference and both kinds of history.
+          const crossScene = !suffix && !offline && mode === 'direct';
+          if (crossScene) {
+            const other = require(path.join(root, 'presets.js')).find(r => r.plan.scenario === 'et_gradient').plan;
+            await a.goto(url + '#plan=' + code({ ...other, title: '虚构副稿甲' }));
+            await a.waitForFunction(() => !location.hash);
+            await marks(a).first().tap();
+            await a.waitForFunction(() =>
+              Object.keys(JSON.parse(localStorage.getItem('cell-prep.v1.workspace-v2')).progress.et_gradient || {}).length);
+            await a.goto(url + '#plan=' + code({ ...other, title: '虚构副稿乙' }));
+            await a.locator('[data-action=apply-import]').tap();
+            await marks(a).nth(1).tap();
+            await a.locator('[data-action=more]').tap();
+            await a.locator('[data-field=theme]').selectOption('dark');
+            await a.locator('[data-field=tinyThreshold]').fill('7');
+            await a.locator('[data-action=history]').tap();
+            await a.locator('[data-action=save-record]').tap();
+            await a.waitForFunction(() => {
+              const w = JSON.parse(localStorage.getItem('cell-prep.v1.workspace-v2'));
+              return w.active === 'et_gradient' && Number(w.tinyThreshold) === 7 &&
+                !!w.previous.et_gradient[0] && Object.keys(w.progress.et_gradient).length === 1;
+            });
+          }
+          const before = await snapshot(a);
+          if (mode === 'reload') {
+            const navigation = await b.reload();
+            if (offline) assert.ok(navigation.fromServiceWorker(), name);
+          } else if (mode === 'conflict') {
+            await marks(b).nth(2).tap();
+            await b.locator('#draft-warning').waitFor();
+          }
+          const lifetime = await b.evaluate(() => performance.timeOrigin);
+          await b.goto(url + hash);
+          await b.waitForFunction(() => !location.hash);
+          assert.equal(await b.evaluate(() => performance.timeOrigin), lifetime, name);
+          assert.equal(await b.locator('#dialog').isVisible(), false, name);
+          assert.deepEqual(await snapshot(b), before, name + ': rescans must not write');
+          if (mode === 'conflict') {
+            assert.deepEqual(await selected(b), [true, false, true], name);
+            await b.locator('#draft-warning [data-action=save-page-history]').tap();
+            const after = await snapshot(b);
+            const copy = JSON.parse(after.history).find(r => r.fromConflict && r.plan.scenario === 'batch');
+            assert.deepEqual(Object.keys(copy.checks).sort(), ['item-0', 'item-2'], name);
+            assert.equal(after.workspace, before.workspace, name);
+            await b.reload();
+            await marks(b).first().waitFor();
+            assert.deepEqual(await selected(b), [true, true, false], name);
+          } else {
+            assert.deepEqual(await selected(b), [true, true, false], name);
+            await marks(b).nth(2).tap();
+            await stored(b, 3);
+            assert.equal(await b.locator('#draft-warning').isVisible(), false, name);
+            if (crossScene) {
+              const after = await snapshot(b);
+              const left = JSON.parse(before.workspace), right = JSON.parse(after.workspace);
+              assert.equal(after.history, before.history);
+              assert.ok(JSON.parse(after.history).some(entry => entry.plan.title === '虚构副稿乙'));
+              for (const key of ['plans', 'previous', 'origins', 'tinyThreshold']) assert.deepEqual(right[key], left[key], key);
+              assert.deepEqual(right.progress.et_gradient, left.progress.et_gradient);
+              assert.equal(await b.locator('html').getAttribute('data-theme'), 'dark');
+            }
+            await b.reload();
+            await marks(b).first().waitFor();
+            assert.deepEqual(await selected(b), [true, true, true], name);
+            if (mode === 'direct' && !crossScene) {
+              // A deleted or incompatible snapshot or a different source
+              // must never become an implicit replacement for the open page.
+              const reason = !offline ? 'source' : (suffix ? 'version' : 'empty');
+              await a.evaluate(reason => {
+                const key = 'cell-prep.v1.workspace-v2';
+                if (reason === 'empty') return localStorage.removeItem(key);
+                const draft = JSON.parse(localStorage.getItem(key));
+                if (reason === 'version') draft.batchStarter++;
+                else draft.origins.batch = 'another-source';
+                draft.progress.batch = {};
+                localStorage.setItem(key, JSON.stringify(draft));
+              }, reason);
+              const foreign = await snapshot(a);
+              await b.goto(url + hash);
+              await b.waitForFunction(() => !location.hash);
+              assert.deepEqual(await selected(b), [true, true, true], reason);
+              await marks(b).first().tap();
+              await b.locator('#draft-warning').waitFor();
+              assert.deepEqual(await snapshot(b), foreign, reason);
+            }
+          }
+        } catch (error) {
+          failures.push(name + ': ' + error.message);
+        } finally { await context.close(); }
+      }
+    }
+    assert.deepEqual(errors, []);
+    assert.deepEqual(failures, []);
+  } finally {
+    await browser?.close();
+    server.close();
+    server.closeAllConnections?.();
+  }
+});

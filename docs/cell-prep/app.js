@@ -83,7 +83,7 @@
     return copy;
   }
 
-  const plans = {};
+  let plans = {};
   // Keep a snapshot of the bytes actually opened by this tab. A late pagehide
   // from an older tab must not silently replace a newer workspace.
   const workspaceKey = key("workspace-v2");
@@ -93,17 +93,21 @@
     lastStored = localStorage.getItem(workspaceKey);
     saved = JSON.parse(lastStored) ?? {};
   } catch { lastStored = undefined; }
-  const previous = {};
-  for (const scenario of scenarios) {
-    const entries = saved.previous?.[scenario];
-    previous[scenario] = (Array.isArray(entries) ? entries : [entries])
-      .filter(entry => entry?.plan?.scenario === scenario).slice(0, 3);
+  function readBackups(workspaceState) {
+    const backups = {};
+    for (const scenario of scenarios) {
+      const entries = workspaceState.previous?.[scenario];
+      backups[scenario] = (Array.isArray(entries) ? entries : [entries])
+        .filter(entry => entry?.plan?.scenario === scenario).slice(0, 3);
+    }
+    return backups;
   }
-  const origins = { ...saved.origins };
+  let previous = readBackups(saved);
+  let origins = { ...saved.origins };
   const legacy = read("draft", {});
   let tinyThreshold = saved.tinyThreshold ?? legacy.plan?.tinyThresholdUl ?? 5;
   let active = scenarios.includes(saved.active) ? saved.active : "quick";
-  const progress = saved.progress ?? {};
+  let progress = saved.progress ?? {};
   for (const candidate of Object.values(saved.plans ?? (legacy.plan ? { legacy: legacy.plan } : {}))) {
     try {
       const valid = recover(candidate);
@@ -122,8 +126,11 @@
     return hex === "1f246ab5245271b549ee13d869da621d9c7816d4ff38f737003a42d978d77b01";
   }
   if (await isUntouchedDemo(plans.batch).catch(() => false)) delete plans.batch;
-  let batchStep = plans.batch?.groups.some(group => group.wells || Object.values(group.plateWells ?? {}).some(Boolean))
-    ? "bench" : "edit";
+  function initialBatchStep(batch) {
+    return batch?.groups?.some(group => group.wells || Object.values(group.plateWells ?? {}).some(Boolean))
+      ? "bench" : "edit";
+  }
+  let batchStep = initialBatchStep(plans.batch);
   plans[active] ??= fromPreset(active);
   let result;
   let draftTimer;
@@ -134,7 +141,7 @@
   let audio;
   let activeHash = 0;
   const tapStates = new WeakMap();
-  const tapSettings = read("tap-settings", {});
+  let tapSettings = read("tap-settings", {});
   const customDf = new WeakSet();
   const current = () => plans[active];
 
@@ -983,6 +990,49 @@
     return encodeBytes(new Uint8Array(digest));
   }
 
+  // A hash-only navigation does not reload this tab. Adopt the entire newer
+  // workspace on a clean rescan; advancing just the write guard would let the
+  // next edit overwrite other scenes, their backups and their preferences.
+  function resumeStoredScan(target, origin) {
+    if (draftTimer != null || !$("#draft-warning").hidden) {
+      notify("已保留本页修改，未合并其他页面的进度");
+      return true;
+    }
+    let disk, latest, backups;
+    try {
+      disk = localStorage.getItem(workspaceKey);
+      if (disk === lastStored) return false;
+      latest = JSON.parse(disk);
+      const isObject = value => value && typeof value === "object" && !Array.isArray(value);
+      if (!latest?.plans?.[target] || latest.origins?.[target] !== origin ||
+          latest.batchStarter !== 3 || !isObject(latest.progress) || !isObject(latest.previous) ||
+          !scenarios.includes(latest.active) || !latest.plans[latest.active]) throw new Error();
+      for (const [scenario, plan] of Object.entries(latest.plans)) {
+        if (engine.validatePlan(plan).scenario !== scenario || !isObject(latest.progress[scenario] ?? {})) throw new Error();
+        if (scenario === "batch" && (!Array.isArray(plan.groups) || !Array.isArray(plan.plates))) throw new Error();
+      }
+      backups = readBackups(latest);
+    } catch {
+      notify("本机草稿已变化或无法读取，已保留当前页面，请核对后刷新");
+      return true;
+    }
+    plans = latest.plans;
+    progress = latest.progress;
+    origins = latest.origins;
+    previous = backups;
+    tinyThreshold = latest.tinyThreshold ?? tinyThreshold;
+    tapSettings = read("tap-settings", tapSettings);
+    setTheme(read("theme", "auto"));
+    lastStored = disk;
+    active = target;
+    batchStep = initialBatchStep(plans.batch);
+    expandedStocks.clear();
+    render({ reset: true });
+    dialog.close();
+    notify("已读取本机最新进度");
+    return true;
+  }
+
   function previewImport(incoming, source, options = {}) {
     const next = recover(incoming);
     const target = next.scenario;
@@ -991,6 +1041,7 @@
     if (options.scan && pristine) return applyImport(next, { ...options, pristine: true });
     // Scanning a share from this device must not reset its local checkmarks.
     const rescan = options.scan && options.origin && origins[target] === options.origin;
+    if (rescan && resumeStoredScan(target, options.origin)) return;
     const same = prior && stableJSON(portablePlan(recover(prior))) === stableJSON(portablePlan(next));
     if (rescan || (same && (!options.checks || stableJSON(options.checks) === stableJSON(progress[target] ?? {})))) {
       if (target !== active) {
