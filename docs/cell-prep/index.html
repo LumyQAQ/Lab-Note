@@ -10,13 +10,13 @@
   <link rel="manifest" href="./manifest.webmanifest">
   <link rel="icon" href="./icon-192.png" sizes="192x192">
   <link rel="apple-touch-icon" href="./icon-192.png">
-  <link rel="stylesheet" href="./style.css?v=5">
+  <link rel="stylesheet" href="./style.css?v=6">
   <script defer src="./engine.js"></script>
-  <script defer src="./presets.js?v=3"></script>
+  <script defer src="./presets.js?v=4"></script>
   <script defer src="./xlsx-writer.js"></script>
   <script defer src="./qrcodegen.js"></script>
   <script defer src="./bridge.js"></script>
-  <script defer src="./app.js?v=4"></script>
+  <script defer src="./app.js?v=5"></script>
 </head>
 <body>
   <header id="top-bar">
@@ -40,6 +40,11 @@
     <button type="button" data-scenario="et_gradient" aria-pressed="false">E:T 梯度</button>
   </nav>
   <main class="frame" id="app">
+    <div id="draft-warning" class="warning" role="alert" hidden>
+      <span></span>
+      <button type="button" data-action="save-page-history">本页另存到历史</button>
+      <button type="button" data-action="export-json">导出当前方案</button>
+    </div>
     <div id="workspace"></div>
     <noscript><p class="panel">请启用 JavaScript 后打开细胞配液。</p></noscript>
   </main>

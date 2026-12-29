@@ -405,6 +405,8 @@
 !/tests/helpers/desk_browser_fixture.cjs
 !/tests/test_batch_desk.py
 !/tests/test_cell_prep_server.py
+!/tests/test_cell_prep_pages.cjs
+!/tests/test_cell_prep_wayfinding.cjs
 !/tests/test_cryo_excel_import_browser.cjs
 !/tests/test_cryo_import.py
 !/tests/test_cryo_import_template.py

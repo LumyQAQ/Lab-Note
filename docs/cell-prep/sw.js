@@ -1,8 +1,8 @@
 "use strict";
 
-const cacheName = "cell-prep-shell-v5";
+const cacheName = "cell-prep-shell-v6";
 const assets = [
-  "./index.html", "./style.css?v=5", "./app.js?v=4", "./engine.js", "./presets.js?v=3",
+  "./index.html", "./style.css?v=6", "./app.js?v=5", "./engine.js", "./presets.js?v=4",
   "./xlsx-writer.js", "./qrcodegen.js", "./bridge.js", "./manifest.webmanifest",
   "./icon-192.png", "./icon-512.png",
 ];
@@ -22,6 +22,20 @@ self.addEventListener("activate", (event) => {
   );
 });
 
+async function entryResponse(request, scope) {
+  // The browser resolves 5xx responses normally, even on a failed gateway.
+  // Keep explicit denials, missing pages and all successful updates authoritative.
+  let response;
+  try {
+    response = await fetch(request);
+    if (![502, 503, 504].includes(response.status)) return response;
+  } catch { /* Offline. Try the installed shell below. */ }
+  const fallback = await caches.open(cacheName)
+    .then(cache => cache.match(new URL("./index.html", scope).href))
+    .catch(() => null);
+  return fallback || response || Response.error();
+}
+
 self.addEventListener("fetch", (event) => {
   const request = event.request;
   if (request.method !== "GET") return;
@@ -29,10 +43,7 @@ self.addEventListener("fetch", (event) => {
   const scope = new URL(self.registration.scope);
   if (url.origin !== scope.origin || !url.pathname.startsWith(scope.pathname)) return;
   if (request.mode === "navigate" && [scope.pathname, `${scope.pathname}index.html`].includes(url.pathname)) {
-    event.respondWith(fetch(request).catch(async () => {
-      const cache = await caches.open(cacheName);
-      return cache.match(new URL("./index.html", scope).href);
-    }));
+    event.respondWith(entryResponse(request, scope));
     return;
   }
   if (!assetUrls.has(url.href)) return;

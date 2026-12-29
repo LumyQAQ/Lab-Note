@@ -11,13 +11,13 @@
     ({ id, name, mode: 'counter', subMode: 'live_conc', readings, unit: 1e5, ...extra });
 
   const targets = { cellsPerWell: 20000, volPerWellUl: 100, marginMode: 'extra_pct', marginValue: 20 };
-  const t98gBudget = stock('t98g-later', 'T98G 补靶', 8.12, { mode: 'budget' });
+  const sampleStock = stock('sample-stock', '示例原液', 8.12, { mode: 'budget' });
   return [
     {
       name: quickTitle,
       plan: {
-        version: 1, title: quickTitle, scenario: 'quick', stocks: [t98gBudget],
-        quick: { ...targets, id: 'quick', name: '补靶悬液', stockId: t98gBudget.id, wells: 27, subMode: 'plating' }
+        version: 1, title: quickTitle, scenario: 'quick', stocks: [sampleStock],
+        quick: { ...targets, id: 'quick', name: '补靶悬液', stockId: sampleStock.id, wells: 27, subMode: 'plating' }
       }
     },
     {

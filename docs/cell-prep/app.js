@@ -84,7 +84,22 @@
   }
 
   const plans = {};
-  const saved = read("workspace-v2", {});
+  // Keep a snapshot of the bytes actually opened by this tab. A late pagehide
+  // from an older tab must not silently replace a newer workspace.
+  const workspaceKey = key("workspace-v2");
+  let lastStored;
+  let saved = {};
+  try {
+    lastStored = localStorage.getItem(workspaceKey);
+    saved = JSON.parse(lastStored) ?? {};
+  } catch { lastStored = undefined; }
+  const previous = {};
+  for (const scenario of scenarios) {
+    const entries = saved.previous?.[scenario];
+    previous[scenario] = (Array.isArray(entries) ? entries : [entries])
+      .filter(entry => entry?.plan?.scenario === scenario).slice(0, 3);
+  }
+  const origins = { ...saved.origins };
   const legacy = read("draft", {});
   let tinyThreshold = saved.tinyThreshold ?? legacy.plan?.tinyThresholdUl ?? 5;
   let active = scenarios.includes(saved.active) ? saved.active : "quick";
@@ -131,10 +146,40 @@
     toastTimer = setTimeout(() => { toast.hidden = true; }, 4000);
   }
 
+  function persist(workspaceState) {
+    const encoded = JSON.stringify(workspaceState);
+    try {
+      if (lastStored === undefined) throw new Error();
+      const disk = localStorage.getItem(workspaceKey);
+      if (disk !== lastStored && disk !== encoded) {
+        return "另一页面已更新草稿，本页未覆盖它。可先把本页方案和勾选另存到历史，再刷新。";
+      }
+      if (disk !== encoded) localStorage.setItem(workspaceKey, encoded);
+      lastStored = encoded;
+      return "";
+    } catch {
+      return "浏览器无法保存草稿。请检查可用空间或导出 JSON。";
+    }
+  }
+
   function saveDraft() {
     clearTimeout(draftTimer);
     draftTimer = null;
-    write("workspace-v2", { active, plans, progress, tinyThreshold, batchStarter: 3 });
+    const message = persist({ active, plans, progress, previous, origins, tinyThreshold, batchStarter: 3 });
+    const warning = $("#draft-warning");
+    warning.hidden = !message;
+    $("span", warning).textContent = message;
+  }
+
+  function savePageHistory() {
+    const savedAt = new Date().toISOString();
+    const records = Object.values(plans).map(plan => ({
+      id: id("prep"), plan, checks: progress[plan.scenario], origin: origins[plan.scenario], savedAt, fromConflict: true,
+    }));
+    if (write("records", [...records, ...read("records", [])])) {
+      $("span", $("#draft-warning")).textContent =
+        `已将本页 ${records.length} 份方案和勾选另存到历史。刷新后可从「更多 / 导出」查看。`;
+    }
   }
 
   function dirty() {
@@ -411,7 +456,7 @@
         <span>${plan.stocks.length} 管</span></summary><div class="stock-scroll">
         ${plan.stocks.map(batchStock).join("") || '<p class="muted">请在编辑步骤添加原液。</p>'}</div></details>
       <section class="result-list" aria-label="加液清单">
-        <div class="section-heading result-toolbar"><div><h2>加液清单</h2><p id="bench-progress"></p></div>
+        <div class="section-heading result-toolbar"><div class="bench-caption"><h2>加液清单</h2><p id="bench-progress"></p></div>
           ${button("wake-lock", "屏幕常亮", `aria-pressed="${Boolean(wakeLock)}"`)}</div>
         <div id="bench-results" class="input-stack"></div><div id="stock-check"></div>
       </section></div>`}`;
@@ -440,7 +485,7 @@
           '<p class="muted">此方案缺少效应细胞原液，请重新导入。</p>')}</div>
       </div>
       <section class="result-list" aria-label="梯度加液清单">
-        <div class="section-heading"><h2>梯度加液清单</h2><p id="bench-progress"></p></div>
+        <div class="section-heading bench-caption"><h2>梯度加液清单</h2><p id="bench-progress"></p></div>
         <div id="bench-results" class="input-stack"></div>
       </section>
     </div>`;
@@ -552,7 +597,9 @@
   const completed = group => progress[active]?.[group.id] === checkSignature(group);
 
   function benchCard(group, index, gradient) {
-    const done = completed(group);
+    const done = !group.error && completed(group);
+    const state = group.error ? "missing" : done ? "done" : "ready";
+    const changed = !done && Object.hasOwn(progress[active] ?? {}, group.id);
     const heading = `<div class="result-head"><h3>${gradient ? `<span class="step-number">第 ${index + 1} 管</span>` : ""}${html(group.name)}</h3>
       ${group.error ? "" : button("complete", done ? "已配完 · 撤销" : "已配完", `aria-pressed="${done}"`)}</div>`;
     const meta = [
@@ -561,7 +608,7 @@
       group.referencePositivityPct != null ? `参考阳性率 ${numbers.format(group.referencePositivityPct)}%` : "",
     ].filter(Boolean).join(" · ");
     let content = "";
-    if (group.error) content = `<p class="muted">${html(group.error)}</p>`;
+    if (group.error) content = `<p class="muted">待填写 · ${html(group.error)}</p>`;
     else if (done) content = `<p class="result-meta">${html(meta)}</p>`;
     else {
       const transfers = group.transferFromPrevMl != null;
@@ -584,7 +631,54 @@
         ${prep.length ? `<p class="result-meta">${html(prep.join(" · "))}</p>` : ""}
         ${resultWarnings(group)}`;
     }
-    return `<article class="result-card${done ? " is-complete" : ""}" data-result-id="${html(group.id)}">${heading}${content}</article>`;
+    return `<article class="result-card${done ? " is-complete" : ""}" data-result-id="${html(group.id)}"
+      data-review-state="${state}" tabindex="-1" aria-label="${html(group.name)} · ${group.error ? "待填写" : done ? "已配完" : "待核对"}">
+      ${heading}${changed ? '<p class="warning">内容已变，原勾选失效，请重新核对</p>' : ""}${content}</article>`;
+  }
+
+  // Keep the original order. Only explicit jumps move focus or scroll the list.
+  function jumpInList(state) {
+    const cards = all("#bench-results [data-result-id]");
+    const cursor = cards.findIndex(card => card.hasAttribute("data-current-group"));
+    const next = [...cards.slice(cursor + 1), ...cards.slice(0, cursor + 1)]
+      .find(card => card.dataset.reviewState === state);
+    if (!next) return;
+    cards[cursor]?.removeAttribute("data-current-group");
+    next.setAttribute("data-current-group", "");
+    next.focus({ preventScroll: true });
+    const top = next.getBoundingClientRect().top - $(".bench-jumps").offsetHeight - 12;
+    window.scrollBy({ top, behavior: "instant" });
+  }
+
+  function updateBenchProgress(list) {
+    const progressText = $("#bench-progress");
+    const cards = list.querySelectorAll("[data-result-id]");
+    const count = state => list.querySelectorAll(`[data-review-state="${state}"]`).length;
+    progressText.textContent = `已配完 ${count("done")} / ${cards.length}`;
+    let nav = $(".bench-jumps", workspace);
+    if (cards.length < 6) {
+      if (nav) {
+        $(".bench-caption", workspace).append(progressText);
+        nav.remove();
+      }
+      return;
+    }
+    if (!nav) {
+      nav = document.createElement("div");
+      nav.className = "bench-jumps";
+      nav.setAttribute("role", "group");
+      nav.setAttribute("aria-label", "清单定位");
+      nav.innerHTML = button("next-ready", "") + button("next-missing", "");
+      nav.prepend(progressText);
+      list.before(nav);
+    }
+    for (const [state, label] of [["ready", "待核对"], ["missing", "待填写"]]) {
+      const control = $(`[data-action="next-${state}"]`, nav);
+      const n = count(state);
+      control.disabled = n === 0;
+      control.textContent = `${label} ${n}${n ? " ↓" : ""}`;
+      control.setAttribute("aria-label", `跳到下一项${label}，共 ${n} 项`);
+    }
   }
 
   function stockCheck() {
@@ -609,7 +703,7 @@
       const groups = result.groups.filter(group => group.enabled);
       list.innerHTML = groups.map((group, index) => benchCard(group, index, active === "et_gradient")).join("") ||
         `<p class="panel muted">${html(result.errors[0] || "填写孔数与计数后即可查看加液量。")}</p>`;
-      $("#bench-progress").textContent = `已配完 ${groups.filter(completed).length} / ${groups.length}`;
+      updateBenchProgress(list);
       if ($("#stock-check")) $("#stock-check").innerHTML = stockCheck();
     }
     const stocks = new Map(result.stocks.map(stock => [stock.id, stock]));
@@ -674,9 +768,9 @@
     }
   }
 
-  function portablePlan() {
-    const plan = calculationPlan(current());
-    const quick = current().quick?.subMode === "pellet_resuspend" ? { ...plan.quick, subMode: "pellet_resuspend" } : plan.quick;
+  function portablePlan(source = current()) {
+    const plan = calculationPlan(source);
+    const quick = source.quick?.subMode === "pellet_resuspend" ? { ...plan.quick, subMode: "pellet_resuspend" } : plan.quick;
     return { ...plan, quick, stocks: plan.stocks.map(({ link, flowSource, ...stock }) => stock) };
   }
 
@@ -741,6 +835,7 @@
 
   async function decode(input) {
     const text = input.trim();
+    if (!text || text.length > 400000) throw new Error("请提供有效的方案链接、方案码或 400 KB 以内的文件。");
     if (text.startsWith("{")) return JSON.parse(text);
     const marker = text.indexOf("#plan=");
     const payload = marker >= 0 ? text.slice(marker + 6) : text.replace(/^plan=/, "");
@@ -764,7 +859,26 @@
   }
 
   function sharePlan() {
-    const encoded = engine.encodePlan(portablePlan()).slice(6);
+    const outgoing = portablePlan();
+    if (outgoing.codePage) {
+      const body = modal("选择分享内容", `
+        <p class="note">这份方案带有附加说明或孔位图，可能包含当前页面未显示的信息。</p>
+        <div class="button-row">
+          ${button("share-basic", "仅分享通用方案", "", "primary")}
+          ${button("share-full", "包含附加内容")}
+        </div>`);
+      $("[data-action=share-basic]", body).onclick = () => doAction(() => {
+        const { codePage, ...basic } = outgoing;
+        return showShare(basic);
+      });
+      $("[data-action=share-full]", body).onclick = () => doAction(() => showShare(outgoing));
+      return;
+    }
+    return showShare(outgoing);
+  }
+
+  function showShare(outgoing) {
+    const encoded = engine.encodePlan(outgoing).slice(6);
     const currentUrl = `${location.origin}${location.pathname}`;
     const local = ["localhost", "127.0.0.1", "::1", "[::1]"].includes(location.hostname) ||
       location.hostname.endsWith(".localhost");
@@ -776,6 +890,7 @@
     const body = modal("发到手机", `<div class="share-graphic" data-share-graphic>
       ${loading ? '<p class="muted" role="status">正在生成二维码…</p>' : graphic(link(code, false))}</div>
       <p class="muted" data-share-note></p>
+      <p class="muted">链接含方案名称和输入值${outgoing.codePage ? "，含附加说明或孔位图" : ""}，不含本机勾选进度。</p>
       ${isWeb && base !== currentUrl ? toggle("currentShareUrl", "改用当前网址", false) : ""}
       ${field("shareUrl", "分享链接", loading ? "" : link(code, false), { attrs: "readonly" })}
       <div class="share-actions button-row">
@@ -803,37 +918,132 @@
     if (useCurrent) useCurrent.onchange = updateShare;
     $("[data-action=copy-link]", body).onclick = () => doAction(() => copyText(urlField.value));
     $("[data-action=copy-code]", body).onclick = () => doAction(() => copyText(code));
+    $("[data-action=export-json]", body).onclick = event => {
+      event.stopPropagation();
+      download("cell-prep.json", JSON.stringify(outgoing, null, 2), "application/json");
+    };
     if (loading) return shortCode(encoded).then(value => { code = value; }, () => {}).then(updateShare);
   }
 
-  function replacePlan(incoming, { checks, step = "bench" } = {}) {
-    const next = recover(incoming);
-    active = next.scenario;
-    plans[active] = next;
-    progress[active] = checks ?? Object.create(null);
-    if (next.tinyThresholdUl != null && Number.isFinite(Number(next.tinyThresholdUl))) tinyThreshold = next.tinyThresholdUl;
-    batchStep = step;
+  const scenarioNames = { quick: "快速算一管", batch: "多组批量", et_gradient: "E:T 梯度" };
+  const planName = plan => String(plan.title || scenarioNames[plan.scenario]);
+  const describe = plan => plan.scenario === "batch"
+    ? `${plan.plates.length} 块板 · ${plan.groups.length} 组 · ${plan.stocks.length} 份原液`
+    : `${plan.stocks.length} 份原液`;
+
+  function applyImport(next, { checks, step = "bench", origin, restore, pristine } = {}) {
+    const target = next.scenario;
+    const prior = pristine ? null : plans[target];
+    // A single storage write replaces the destination and preserves its own
+    // pre-import draft, even when the user is looking at another scenario.
+    const fallback = prior && {
+      plan: prior, checks: progress[target] ?? {}, step: batchStep, origin: origins[target],
+      savedAt: new Date().toISOString(),
+    };
+    const revisions = previous[target].filter(snapshot => snapshot !== restore);
+    if (fallback) revisions.unshift(fallback);
+    revisions.splice(3);
+    const nextChecks = checks ?? Object.create(null);
+    const problem = persist({
+      active: target, plans: { ...plans, [target]: next }, progress: { ...progress, [target]: nextChecks },
+      previous: { ...previous, [target]: revisions }, origins: { ...origins, [target]: origin },
+      tinyThreshold, batchStarter: 3,
+    });
+    if (problem) throw new Error("当前方案未替换。" + problem);
+    clearTimeout(draftTimer);
+    draftTimer = null;
+    $("#draft-warning").hidden = true;
+    previous[target] = revisions;
+    origins[target] = origin;
+    active = target;
+    plans[target] = next;
+    progress[target] = nextChecks;
+    if (target === "batch") batchStep = step;
     expandedStocks.clear();
     render({ reset: true });
-    dirty();
+    dialog.close();
     window.scrollTo(0, 0);
+    notify(fallback ? "已切换方案，可在「更多」恢复上一份" : "已打开方案");
+  }
+
+  // JSON key order and absent optional arrays vary across versions. Compare
+  // only on import, never on edits or while rendering the work list.
+  function stableJSON(value) {
+    const sorted = (_, value) => value && typeof value === "object" && !Array.isArray(value)
+      ? Object.fromEntries(Object.keys(value).sort().map(k => [k, value[k]])) : value;
+    return JSON.stringify(value, sorted);
+  }
+
+  // Keep only the identity of the opened link, never another copy of the plan.
+  // Editing the local title or rows must not turn a repeat scan into a reset.
+  async function sourceIdentity(plan) {
+    if (!globalThis.crypto?.subtle) return;
+    const bytes = new TextEncoder().encode(stableJSON(engine.validatePlan(plan)));
+    const digest = await crypto.subtle.digest("SHA-256", bytes);
+    return encodeBytes(new Uint8Array(digest));
+  }
+
+  function previewImport(incoming, source, options = {}) {
+    const next = recover(incoming);
+    const target = next.scenario;
+    const prior = plans[target];
+    const pristine = !prior || (lastStored === null && draftTimer == null && !legacy.plan && prior.example === true);
+    if (options.scan && pristine) return applyImport(next, { ...options, pristine: true });
+    // Scanning a share from this device must not reset its local checkmarks.
+    const rescan = options.scan && options.origin && origins[target] === options.origin;
+    const same = prior && stableJSON(portablePlan(recover(prior))) === stableJSON(portablePlan(next));
+    if (rescan || (same && (!options.checks || stableJSON(options.checks) === stableJSON(progress[target] ?? {})))) {
+      if (target !== active) {
+        active = target;
+        render({ reset: true });
+        dirty();
+      }
+      dialog.close();
+      notify("已是同一方案，保留本机修改和勾选");
+      return;
+    }
+    const names = (target === "batch" ? next.groups : next.stocks).map(item => item.name).filter(Boolean);
+    const preview = modal("核对方案", `
+      <p class="muted">${html(source)} · ${scenarioNames[target]}</p>
+      <div class="import-summary">
+        <strong>${html(planName(next))}</strong>
+        <p>${describe(next)}</p>
+        ${names.length ? `<p>${html(names.slice(0, 3).join(" · "))}${names.length > 3 ? " …" : ""}</p>` : ""}
+      </div>
+      ${prior ? `<p>将替换「${html(planName(prior))}」${markedLabel(progress[target])}。本场景保留最近 3 份，可在「更多 / 导出」恢复。</p>`
+        : '<p>将在新场景打开，其他场景的草稿保持不变。</p>'}
+      <div class="button-row import-buttons">
+        ${button("cancel-import", "取消")}
+        ${button("apply-import", prior ? "确认替换" : "打开方案", "", "primary")}
+      </div>`);
+    $("[data-action=cancel-import]", preview).onclick = () => dialog.close();
+    $("[data-action=apply-import]", preview).onclick = () => doAction(() => applyImport(next, options));
+    $("[data-action=cancel-import]", preview).focus({ preventScroll: true });
   }
 
   function importPlan() {
     const body = modal("导入方案码或 JSON", `${field("planImport", "粘贴链接、方案码或 JSON", "", { type: "textarea" })}
       ${field("planFile", "选择 JSON 文件", "", { type: "file", attrs: 'accept=".json,application/json"' })}
-      <div class="button-row">${button("confirm-import", "导入", "", "primary")}</div>`);
+      <div class="button-row">${button("confirm-import", "预览方案", "", "primary")}</div>`);
     const confirm = $("[data-action=confirm-import]", body);
+    const fileInput = $("[data-field=planFile]", body);
+    const pasteInput = $("[data-field=planImport]", body);
+    let revision = 0;
+    fileInput.onchange = () => {
+      ++revision;
+      if (fileInput.files.length) pasteInput.value = "";
+    };
+    pasteInput.oninput = () => { ++revision; fileInput.value = ""; };
     confirm.onclick = () => doAction(async () => {
       confirm.disabled = true;
       try {
-        const file = $("[data-field=planFile]", body).files[0];
+        const before = revision;
+        const file = fileInput.files[0];
         if (file?.size > 400000) throw new Error("方案过大，请使用 400 KB 以内的 JSON 文件。");
-        const incoming = await decode(file ? await file.text() : $("[data-field=planImport]", body).value);
-        if (!dialog.open || !confirm.isConnected) return;
-        replacePlan(incoming);
-        dialog.close();
-        notify("已导入方案");
+        const incoming = await decode(file ? await file.text() : pasteInput.value);
+        const origin = await sourceIdentity(incoming);
+        if (revision !== before || !dialog.open || !confirm.isConnected) return;
+        previewImport(incoming, file ? "文件 · " + file.name : "粘贴导入", { origin });
       } finally { confirm.disabled = false; }
     });
   }
@@ -880,6 +1090,9 @@
       ${button("export-xlsx", "导出 .xlsx")}
       ${button("history", "历史记录")}
       ${button("import-plan", "导入方案码 / JSON")}
+      ${button("export-json", "导出方案 JSON")}
+      ${previous[active].length ? button("undo-import", "恢复上一份方案") : ""}
+      ${previous[active].length > 1 ? button("import-history", "本场景自动备份") : ""}
       ${publicEdition ? button("about-lab", "了解 Lab Note 实验工作台", "", "lab-discover") :
         button("lab-note", "Lab-Note 联动") + button("write-count", "核对并回写计数")}
       </div><div class="field-grid">
@@ -893,10 +1106,24 @@
     else delete document.documentElement.dataset.theme;
   }
 
+  function markedLabel(checks) {
+    const count = Object.keys(checks ?? {}).length;
+    return count ? `（${count} 项勾选记录）` : "";
+  }
+
+  function importHistory() {
+    const rows = previous[active].map((backup, i) => `<li>
+      <div><strong>${html(planName(backup.plan))}</strong>
+      <p class="muted">${backup.savedAt ? html(new Date(backup.savedAt).toLocaleString("zh-CN")) : "上一份"}${markedLabel(backup.checks)}</p></div>
+      ${button("restore-import", "恢复", `data-slot="${i}" aria-label="恢复 ${html(planName(backup.plan))}"`)}</li>`).join("");
+    modal("本场景自动备份", `<p class="muted">${scenarioNames[active]} · 恢复前会保留当前方案</p>
+      <ul class="history-list">${rows}</ul>`);
+  }
+
   function historyMenu() {
     const records = read("records", []);
     const rows = records.map(record => `<li><div><strong>${html(record.plan?.title || "配液方案")}</strong>
-      <p class="muted">${html(new Date(record.savedAt).toLocaleString("zh-CN"))}</p></div>
+      <p class="muted">${record.fromConflict ? "冲突另存 · " : ""}${html(new Date(record.savedAt).toLocaleString("zh-CN"))}</p></div>
       ${button("restore-record", "恢复", `data-id="${html(record.id)}"`)}</li>`).join("");
     modal("历史记录", `<div class="button-row">${button("save-record", "保存本次方案", "", "primary")}</div>
       ${rows ? `<ul class="history-list">${rows}</ul>` : '<p class="muted">暂无本机配液记录。</p>'}
@@ -1042,10 +1269,10 @@
 
   function loadPreset(value) {
     if (value === "blank") {
-      replacePlan(fromPreset("batch"), { step: "edit" });
+      previewImport(fromPreset("batch"), "新建空白批量单", { step: "edit" });
     } else if (value.startsWith("template:")) {
       const template = read("templates", []).find(item => item.id === value.slice(9));
-      if (template) replacePlan(template.plan);
+      if (template) previewImport(template.plan, "批量模板");
     }
   }
 
@@ -1125,7 +1352,10 @@
       tinyThreshold = value;
       refreshResults();
       dirty();
-    } else if (name === "loadPreset") doAction(() => loadPreset(value));
+    } else if (name === "loadPreset") {
+      node.value = "";
+      doAction(() => loadPreset(value));
+    }
     else if (name === "tapVibrate" || name === "tapBeep") {
       tapSettings[name === "tapVibrate" ? "vibrate" : "beep"] = value;
       write("tap-settings", tapSettings);
@@ -1192,7 +1422,7 @@
   }
 
   function saveRecord() {
-    const record = { id: id("prep"), plan: current(), checks: progress[active], savedAt: new Date().toISOString() };
+    const record = { id: id("prep"), plan: current(), checks: progress[active], origin: origins[active], savedAt: new Date().toISOString() };
     if (write("records", [record, ...read("records", [])])) {
       historyMenu();
       notify("配液记录已保存");
@@ -1202,8 +1432,7 @@
   function restoreRecord(control) {
     const record = read("records", []).find(item => item.id === control.dataset.id);
     if (!record) return;
-    replacePlan(record.plan, { checks: record.checks });
-    dialog.close();
+    previewImport(record.plan, "历史记录", { checks: record.checks ?? {}, origin: record.origin });
   }
 
   const actions = {
@@ -1213,8 +1442,18 @@
     more: moreMenu,
     history: historyMenu,
     "save-record": saveRecord,
+    "save-page-history": savePageHistory,
     "restore-record": (_, control) => restoreRecord(control),
     "import-plan": importPlan,
+    "undo-import": () => {
+      const backup = previous[active][0];
+      if (backup) applyImport(recover(backup.plan), { ...backup, restore: backup });
+    },
+    "import-history": importHistory,
+    "restore-import": (_, control) => {
+      const backup = previous[active][Number(control.dataset.slot)];
+      if (backup) previewImport(backup.plan, "本场景自动备份", { ...backup, restore: backup });
+    },
     "export-json": jsonExport,
     "export-xlsx": () => download("cell-prep.xlsx", window.CellPrepXlsx.buildWorkbook(calculationPlan(current()), result),
       "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"),
@@ -1225,16 +1464,29 @@
     "select-flow": selectFlow,
     "write-count": writeCount,
     "wake-lock": toggleWakeLock,
+    "next-ready": () => jumpInList("ready"),
+    "next-missing": () => jumpInList("missing"),
     complete: (_, control) => {
-      const group = result.groups.find(item => item.id === control.closest("[data-result-id]").dataset.resultId);
-      if (!group || group.error) return;
+      const card = control.closest("[data-result-id]");
+      const list = card.parentElement;
+      const index = Array.prototype.indexOf.call(list.children, card);
+      const group = result.groups.filter(item => item.enabled)[index];
+      if (!group || group.error || String(group.id) !== card.dataset.resultId) return;
+      const top = control.getBoundingClientRect().top;
       const checks = progress[active] ??= Object.create(null);
       if (completed(group)) delete checks[group.id];
       else Object.defineProperty(checks, group.id,
         { value: checkSignature(group), enumerable: true, writable: true, configurable: true });
-      refreshResults();
-      const card = all("[data-result-id]", workspace).find(item => item.dataset.resultId === group.id);
-      $("[data-action=complete]", card)?.focus({ preventScroll: true });
+      // Only this card changed. Retain nearby DOM and keep the tapped control in place.
+      $("[data-current-group]", list)?.removeAttribute("data-current-group");
+      card.outerHTML = benchCard(group, index, active === "et_gradient");
+      const updated = list.children[index];
+      updated.setAttribute("data-current-group", "");
+      updateBenchProgress(list);
+      const next = $("[data-action=complete]", updated);
+      next.focus({ preventScroll: true });
+      const offset = next.getBoundingClientRect().top - top;
+      if (Math.abs(offset) > 1) window.scrollBy({ top: offset, behavior: "instant" });
       dirty();
     },
   };
@@ -1311,12 +1563,16 @@
     const hash = location.hash;
     const request = ++activeHash;
     if (!hash.startsWith("#plan=")) return;
+    // A second scan supersedes any unconfirmed preview, even for a bad link.
+    if (dialog.open && $("[data-action=apply-import]", dialog)) dialog.close();
     doAction(async () => {
-      const incoming = await decode(hash);
-      if (request !== activeHash || location.hash !== hash) return;
-      replacePlan(incoming);
-      history.replaceState(null, "", location.pathname + location.search);
-      notify("已导入分享方案");
+      try {
+        const incoming = await decode(hash);
+        const origin = await sourceIdentity(incoming);
+        if (request === activeHash && location.hash === hash) previewImport(incoming, "分享链接", { scan: true, origin });
+      } finally {
+        if (request === activeHash && location.hash === hash) history.replaceState(null, "", location.pathname + location.search);
+      }
     });
   }
 
