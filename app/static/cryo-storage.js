@@ -1,6 +1,8 @@
 'use strict';
 
 const cryoUi = {
+  filtersExpanded: null,
+  treeExpanded: false,
   tab: 'map',
   boxId: '',
   selectedSlots: new Set(),
@@ -1223,11 +1225,12 @@ function renderCryoWorkspace() {
     <section class="cryo-filter-panel" aria-label="冻存样本多维联动检索">
       <div class="cryo-cat-bar" id="cryo-cat-tabs" role="group" aria-label="按样本大类筛选"></div>
       <div class="cryo-filter-top">
-        <input id="cryo-search" type="search" value="${esc(cryoUi.query)}" placeholder="搜索细胞/样本名称、患者/供体编号、疾病模型、质粒/病毒/抗性、处理或格位">
-        <div class="cryo-kind-tabs" id="cryo-kind-tabs" role="group" aria-label="按细胞类型筛选">
-        </div>
-        <button type="button" class="cryo-low-toggle" id="cryo-low-stock-toggle" aria-pressed="${cryoUi.lowStockOnly}">⚡ 低库存（≤2支）</button>
-        <button type="button" class="cryo-m80-toggle" id="cryo-m80-toggle" aria-pressed="${cryoUi.minus80AlertOnly}">🧊 -80°C 核查</button>
+        <select id="cryo-cat-picker" aria-label="按样本大类筛选"></select>
+        <input id="cryo-search" type="search" aria-label="搜索样本、供体、处理或格位" value="${esc(cryoUi.query)}" placeholder="搜索样本、编号、处理或格位">
+        <div class="cryo-kind-tabs" id="cryo-kind-tabs" role="group" aria-label="按细胞类型筛选"></div>
+        <button type="button" class="cryo-low-toggle" id="cryo-low-stock-toggle" aria-pressed="${cryoUi.lowStockOnly}">低库存</button>
+        <button type="button" class="cryo-m80-toggle" id="cryo-m80-toggle" aria-pressed="${cryoUi.minus80AlertOnly}">-80°C 核查</button>
+        <button type="button" class="button secondary" id="cryo-filter-toggle" aria-controls="cryo-facet-fields" aria-expanded="false">更多筛选</button>
         <button type="button" class="text-button" id="cryo-clear-filters" ${cryoHasActiveFilter() ? '' : 'hidden'}>清除筛选</button>
       </div>
       <div id="cryo-facets-wrap"></div>
@@ -1236,6 +1239,14 @@ function renderCryoWorkspace() {
   </section>`;
 
   const search = $('#cryo-search');
+  $('#cryo-filter-toggle').onclick=()=>{
+    cryoUi.filtersExpanded=$('#cryo-filter-toggle').getAttribute('aria-expanded')!=='true';
+    syncCryoDisclosure();
+  };
+  $('#cryo-cat-picker').onchange=e=>{
+    cryoUi.categoryFilter=e.target.value;
+    renderCryoDynamic();
+  };
   search.oninput = () => {
     cryoUi.query = search.value.trim();
     renderCryoDynamic();
@@ -1256,6 +1267,15 @@ function renderCryoWorkspace() {
   renderCryoDynamic();
 }
 
+function syncCryoDisclosure(){
+  const panel=$('#cryo-facet-fields'),button=$('#cryo-filter-toggle');
+  if(!button||!panel)return;
+  const open=cryoUi.filtersExpanded??!window.matchMedia?.('(max-width: 960px)').matches;
+  const selected=[cryoUi.cellFilter,cryoUi.treatmentFilter,cryoUi.resistanceFilter].filter(Boolean);
+  panel.hidden=!open;
+  button.setAttribute('aria-expanded',String(open));
+  button.textContent=(open?'收起筛选':'更多筛选')+(selected.length?' · '+selected.length:'');
+}
 function bindCryoKindTabs() {
   const catWrap = $('#cryo-cat-tabs');
   if (catWrap) {
@@ -1265,6 +1285,9 @@ function bindCryoKindTabs() {
       const c = cryoBatchCategory(l);
       counts.set(c, (counts.get(c) || 0) + 1);
     }
+    const categories=[['','全部样本',lots.length],...CRYO_SAMPLE_CATEGORIES.map(c=>[c.key,c.label,counts.get(c.key)||0])];
+    $('#cryo-cat-picker').innerHTML=categories.map(([key,label,n])=>
+      `<option value="${esc(key)}" ${key===cryoUi.categoryFilter?'selected':''}>${esc(label)}</option>`).join('');
     catWrap.innerHTML = [
       `<button type="button" class="cryo-cat-pill" data-cryo-cat="" aria-pressed="${cryoUi.categoryFilter === ''}">全部样本<small>${lots.length}</small></button>`,
       ...CRYO_SAMPLE_CATEGORIES.map(c => {
@@ -1291,14 +1314,15 @@ function bindCryoKindTabs() {
     const gMap = cryoStockGroupRemainingMap();
     const lowCount = (state?.frozen_batches || []).filter(l => cryoBatchRemaining(l) > 0 && (gMap.get(l.id) ?? 0) <= 2).length;
     lowBtn.setAttribute('aria-pressed', String(cryoUi.lowStockOnly));
-    lowBtn.textContent = lowCount > 0 ? `⚡ 低库存（${lowCount}）` : '⚡ 低库存（≤2支）';
+    lowBtn.classList.toggle('has-alerts',lowCount>0);
+    lowBtn.textContent = lowCount > 0 ? `低库存 · ${lowCount}` : '低库存（≤2支）';
   }
   const m80Btn = $('#cryo-m80-toggle');
   if (m80Btn) {
     const m80Count = cryoMinus80Alerts().size;
     m80Btn.setAttribute('aria-pressed', String(cryoUi.minus80AlertOnly));
     m80Btn.classList.toggle('has-alerts', m80Count > 0);
-    m80Btn.textContent = m80Count > 0 ? `🧊 -80°C 核查（${m80Count}）` : '🧊 -80°C 核查';
+    m80Btn.textContent = m80Count > 0 ? `-80°C 核查 · ${m80Count}` : '-80°C 核查';
   }
 }
 
@@ -1306,6 +1330,7 @@ function renderCryoDynamic() {
   bindCryoKindTabs();
   renderCryoTop();
   renderCryoFacets();
+  syncCryoDisclosure();
   renderCryoBody();
   const clearBtn = $('#cryo-clear-filters');
   if (clearBtn) clearBtn.hidden = !cryoHasActiveFilter();
@@ -1324,13 +1349,15 @@ function renderCryoTop() {
   top.innerHTML = `<div class="cryo-header">
     <div>
       <h2>冻存库与记录</h2>
-      <div class="cryo-summary-stats">${lots.length} 批 · 账面剩余 ${totalRem} 管（冻存盒 ${placedCount} 管 · 暂存盒 ${grad.totalVials} 管${unassignedCount ? ` · 未定位 ${unassignedCount} 管` : ''}）</div>
+      <div class="cryo-summary-stats"><span>${lots.length} 批</span> · 账面剩余 <b>${totalRem} 管</b>
+        <span>冻存盒 ${placedCount} 管</span><span>暂存盒 ${grad.totalVials} 管</span>${unassignedCount?`<span class="cryo-unplaced">未定位 ${unassignedCount} 管</span>`:''}
+      </div>
     </div>
     <div class="cryo-header-actions">
       ${window.Provenance ? '<button type="button" class="button secondary" id="cryo-review" aria-haspopup="dialog">库存核查</button>' : ''}
       <button type="button" class="button secondary" id="cryo-import-excel" aria-haspopup="dialog">从 Excel 导入</button>
-      <button type="button" class="button secondary" id="cryo-add-stock">＋ 登记已有冻存</button>
-      <button type="button" class="button primary" id="cryo-add-setup">＋ 新建设备 / 冻存盒</button>
+      <button type="button" class="button ${cryoStorage().boxes.length?'secondary':'primary'}" id="cryo-add-setup">＋ 新建设备 / 冻存盒</button>
+      <button type="button" class="button ${cryoStorage().boxes.length?'primary':'secondary'}" id="cryo-add-stock">＋ 登记已有冻存</button>
     </div>
   </div>
   <button type="button" class="cryo-gradient-card ${grad.totalVials > 0 ? 'is-occupied' : 'is-idle'}" id="cryo-gradient-status" aria-haspopup="dialog">
@@ -1338,7 +1365,7 @@ function renderCryoTop() {
       <span class="cryo-gradient-dot" aria-hidden="true"></span>
       <div>
         <div class="cryo-gradient-title">暂存盒状态：${grad.totalVials > 0 ? `冻存细胞中（共 ${grad.totalVials} 管 · ${grad.batches.length} 批）` : '空闲中'}</div>
-        <div class="cryo-gradient-sub">${grad.totalVials > 0 ? esc(gradPreview + (grad.batches.length > 3 ? ' 等' : '')) : '当前没有暂存记录。'}</div>
+        ${grad.totalVials?`<div class="cryo-gradient-sub" title="${esc(gradPreview)}">${esc(gradPreview+(grad.batches.length>3?' 等':''))}</div>`:''}
       </div>
     </div>
     <span class="cryo-gradient-cta">${grad.totalVials > 0 ? '查看内容 / 转入库位 →' : '查看详情'}</span>
@@ -1362,7 +1389,7 @@ function renderCryoFacets() {
   const matchedRem = matchedLots.reduce((n, l) => n + cryoBatchRemaining(l), 0);
   const hasAnyRes = resistances.length > 0 || !!cryoUi.resistanceFilter;
 
-  wrap.innerHTML = `<div class="cryo-facets ${hasAnyRes ? 'has-three' : ''}">
+  wrap.innerHTML = `<div id="cryo-facet-fields" class="cryo-facets ${hasAnyRes ? 'has-three' : ''}">
     <div class="cryo-facet-group">
       <div class="cryo-facet-head"><span>按细胞种类 / 细胞系${cryoUi.treatmentFilter || cryoUi.resistanceFilter ? '（已联动）' : ''}</span>${cryoUi.cellFilter ? '<button type="button" class="text-button" data-clear-facet="cell">不限</button>' : ''}</div>
       <div class="cryo-facet-chips">${cells.map(c => `<button type="button" class="cryo-facet-chip" data-facet-cell="${esc(c.key)}" aria-pressed="${cryoUi.cellFilter === c.key}">${esc(c.label)}<small>${c.remaining}支</small></button>`).join('') || '<span class="muted">暂无冻存细胞</span>'}</div>
@@ -1783,7 +1810,14 @@ function cryoMapMarkup() {
   const gridCols = alpha ? `20px repeat(${cols}, minmax(0, 1fr))` : `repeat(${cols}, minmax(0, 1fr))`;
 
   return `<div class="cryo-layout">
-    <aside class="cryo-tree" aria-label="冻存设备与冻存盒目录">${treeHtml}</aside>
+    <div class="cryo-box-picker">
+      <select id="cryo-box-picker" aria-label="切换冻存盒">${cs.boxes.map(box=>{
+        const hits=filterOn?boxHitCount(box):0;
+        return `<option value="${esc(box.id)}" ${box.id===activeBox.id?'selected':''}>${esc(cryoBoxLabel(box))}${hits?' · 命中 '+hits:''}</option>`;
+      }).join('')}</select>
+      <button class="button secondary" id="cryo-tree-toggle" aria-controls="cryo-devices" aria-expanded="${cryoUi.treeExpanded}">设备目录</button>
+    </div>
+    <aside id="cryo-devices" class="cryo-tree" aria-label="冻存设备与冻存盒目录">${treeHtml}</aside>
     <div class="cryo-workspace">
       <section class="cryo-box-panel">
         <div class="cryo-box-head">
@@ -1798,7 +1832,7 @@ function cryoMapMarkup() {
           </div>
         </div>
         <div class="cryo-box-scroll">
-          <div class="cryo-box-grid ${dense ? 'dense' : ''}" style="grid-template-columns:${gridCols}" data-cryo-grid="${esc(activeBox.id)}">${gridInner}</div>
+          <div class="cryo-box-grid ${dense ? 'dense' : ''}" style="--cryo-cols:${cols};grid-template-columns:${gridCols}" data-cryo-grid="${esc(activeBox.id)}">${gridInner}</div>
         </div>
         <div class="cryo-legend">
           <span><i></i>空位（可拖动连选）</span>
@@ -1889,7 +1923,7 @@ function cryoInspectorMarkup(box, lotsById, risks, groupRemMap = null, m80Alerts
   }
   const sel = [...cryoUi.selectedSlots].filter(k => cryoSlotKeys(box).includes(k));
   if (!sel.length) {
-    return `<h3>格位详情</h3><p class="muted">点击左侧任意<strong>空位</strong>可登记细胞、临床/血清/组织、蛋白、DNA/RNA、病毒、质粒或菌液冻存；点击<strong>已占格位</strong>可查看完整信息、-80°C 活率提醒、跨类患者/模型关联、移位或取出。</p>`;
+    return `<h3>格位详情</h3><p class="muted">选空位登记样本，或选已占格位查看资料、移位或取出。</p>`;
   }
   const occupied = sel.filter(k => box.slots?.[k]);
   const empty = sel.filter(k => !box.slots?.[k]);
@@ -2087,12 +2121,19 @@ function cryoInspectorMarkup(box, lotsById, risks, groupRemMap = null, m80Alerts
 }
 
 function bindCryoMap(root) {
-  root.querySelectorAll('[data-select-box]').forEach(b => b.onclick = () => {
+  function chooseBox(id){
     cryoSyncCopyDraft(root);
-    cryoUi.boxId = b.dataset.selectBox;
+    cryoUi.boxId=id;
     if (!cryoUi.mode) { cryoUi.selectedSlots.clear(); cryoUi.inlineDraft = null; }
     renderCryoBody();
-  });
+  }
+  root.querySelectorAll('[data-select-box]').forEach(b=>b.onclick=()=>chooseBox(b.dataset.selectBox));
+  const chooser=root.querySelector('#cryo-box-picker'),toggle=root.querySelector('#cryo-tree-toggle');
+  if(chooser)chooser.onchange=()=>chooseBox(chooser.value);
+  if(toggle)toggle.onclick=()=>{
+    cryoUi.treeExpanded=!cryoUi.treeExpanded;
+    toggle.setAttribute('aria-expanded',String(cryoUi.treeExpanded));
+  };
   root.querySelectorAll('[data-add-rack]').forEach(b => b.onclick = () => openCryoManageDialog('rack', null, {device_id: b.dataset.addRack}));
   root.querySelectorAll('[data-add-box-dev]').forEach(b => b.onclick = () => openCryoManageDialog('box', null, {device_id: b.dataset.addBoxDev, rack_id: ''}));
   root.querySelectorAll('[data-add-box-rack]').forEach(b => b.onclick = () => {
@@ -2448,11 +2489,22 @@ function cryoBatchesMarkup() {
     return `<details class="panel cryo-batch-card ${riskCls}" data-batch-card="${esc(f.id)}">
       <summary>
         ${risk.level === 'red' ? '⛔ ' : risk.level === 'yellow' ? '⚠ ' : ''}
-        ${!isCell ? `<span class="cryo-cat-badge">${esc(catSpec.short)}</span> ` : ''}<strong>${esc(f.name)}</strong>${f.specimen_type ? ' · ' + esc(f.specimen_type) : ''}${f.source_subject ? ' · ' + esc(f.source_subject) : ''}${f.disease_model ? ' · ' + esc(f.disease_model) : ''}${f.subclone ? ' · 克隆 ' + esc(f.subclone) : ''}${f.resistance_tags?.length ? ' · 抗性 ' + esc(f.resistance_tags.join('/')) : ''}${f.special_treatments?.length ? ' · ' + esc(f.special_treatments.join('/')) : ''}${f.passage ? ' · ' + esc(f.passage) : ''} · ${f.vials} 管 · ${esc((f.at || '').replace('T', ' '))} · ${esc(f.location || '位置未记录')} · 剩余 ${rem} 管 ${lowBadge}${m80Badge}
+        ${!isCell?`<span class="cryo-cat-badge">${esc(catSpec.short)}</span>`:''}
+        <strong class="cryo-batch-identity">${esc(f.name)}</strong>
+        ${[f.specimen_type,f.source_subject,f.disease_model,f.subclone&&'克隆 '+f.subclone,
+          f.resistance_tags?.length?'抗性 '+f.resistance_tags.join('/'):'',...(f.special_treatments||[]),f.passage]
+          .filter(Boolean).map(v=>`<span class="cryo-batch-note">${esc(v)}</span>`).join('')}
+        <span class="cryo-batch-location">${esc(placed.length?cryoBoxLabel(placed[0].box)+(placed.length>1?' 等 '+placed.length+' 格':' · '+placed[0].slot):
+          f.storage_stage==='gradient'&&rem?'暂存盒':f.location||'位置未记录')}</span>
+        <time>${esc((f.at||'').slice(0,10)||'—')}</time>
+        <span class="cryo-batch-count">剩余 ${rem} 管</span>
+        ${lowBadge}${m80Badge}
       </summary>
       ${m80 ? `<div class="cryo-alert-box is-m80-${m80.level}"><strong>🧊 ${m80.level === 'warning' ? '-80°C 保存条件核查' : '-80°C 保存时长提醒'}</strong>：${esc(m80.reason)}</div>` : ''}
       ${risk.level !== 'none' ? `<div class="cryo-alert-box risk-${risk.level}"><strong>${risk.level === 'red' ? `⛔ 污染高危（关联 ${risk.hits} 次污染）` : '⚠ 污染预警（关联 1 次污染）'}</strong>：${risk.events.map(ev => esc(ev.reason + ' - ' + ev.sourceName + ' ' + (ev.sourceAt || '').slice(0, 10))).join('；')}</div>` : ''}
       <div class="cryo-meta-grid">
+        <div class="cryo-meta-item"><small>登记时间 / 原始数量</small><strong>${esc((f.at||'').replace('T',' ')||'—')} · ${f.vials} 管</strong></div>
+        <div class="cryo-meta-item"><small>记录位置</small><strong>${esc(f.location||'位置未记录')}</strong></div>
         <div class="cryo-meta-item"><small>身份标注</small><strong>${esc(cryoIdentityStatus(f))}</strong></div>
         <div class="cryo-meta-item"><small>特殊处理 / 抗性</small><strong>${esc('处理 ' + cryoIdentityText(f, 'special_treatments') + ' · 抗性 ' + cryoIdentityText(f, 'resistance_tags'))}</strong></div>
         <div class="cryo-meta-item"><small>${isCell ? '细胞类型 / 亚克隆' : '样本大类 / 细分类型'}</small><strong>${esc((isCell ? [cryoBatchKind(f) || '未分类', f.subclone ? '克隆 ' + f.subclone : ''] : [catSpec.label, f.specimen_type]).filter(Boolean).join(' · '))}</strong></div>

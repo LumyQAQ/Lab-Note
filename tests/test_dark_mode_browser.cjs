@@ -10,7 +10,12 @@ async function colors(locator) {
   await locator.waitFor({ state: 'visible' });
   return locator.evaluate((element) => {
     const style = getComputedStyle(element);
-    return { fg: style.color, bg: style.backgroundColor, border: style.borderTopColor };
+    // Inline status text can inherit the card surface instead of painting a fill.
+    let bg = style.backgroundColor;
+    for (let parent = element.parentElement; parent && bg === 'rgba(0, 0, 0, 0)'; parent = parent.parentElement) {
+      bg = getComputedStyle(parent).backgroundColor;
+    }
+    return { fg: style.color, bg, border: style.borderTopColor };
   });
 }
 
@@ -102,8 +107,8 @@ test('culture status colors and editor surfaces in light and dark themes', {
 
     const card = (name) => page.locator('.home-container').filter({ has: page.getByRole('heading', { name }) });
     const pending = card('Pending QA'), checked = card('Checked QA');
-    const pendingBadge = pending.getByText('今日待核对', { exact: true });
-    const checkedBadge = checked.getByText('今日已核对', { exact: true });
+    const pendingBadge = pending.getByRole('button', { name: '确认今日核对 · Pending QA' });
+    const checkedBadge = checked.locator('.home-reviewed');
     const dialog = page.locator('#quick-medium-dialog[open]');
     const footer = dialog.locator('.dialog-actions');
     async function openHalf() {
@@ -122,6 +127,10 @@ test('culture status colors and editor surfaces in light and dark themes', {
     await page.reload();
     assert.equal(await page.locator('html').getAttribute('data-theme'), 'dark');
     hue((await darkSurface(pendingBadge, 'Pending badge')).fg, 'amber', 'Pending badge');
+    const reviewed = page.locator('.culture-review-section[data-review-part="reviewed"]');
+    assert.equal(await reviewed.evaluate(el => el.open), false);
+    await reviewed.locator('summary').click();
+    assert.equal(await checkedBadge.innerText(), '今日已核对');
     hue((await darkSurface(checkedBadge, 'Checked badge')).fg, 'blue', 'Checked badge');
     for (const container of [pending, checked]) {
       const status = container.getByText('在培养', { exact: true });
@@ -155,7 +164,7 @@ test('culture status colors and editor surfaces in light and dark themes', {
     hue((await darkSurface(batch.locator('.state-badge.is-contam'), 'Contamination badge')).fg, 'red', 'Contamination badge');
 
     await page.locator('[data-view=backup]').click();
-    assert.equal(await page.locator('#version-card h3').innerText(), '程序版本与更新 · ' + (expectedVersion.includes('-beta.') ? 'Beta 6' : 'v' + expectedVersion));
+    assert.equal(await page.locator('#version-card h3').innerText(), '程序版本与更新 · ' + (expectedVersion.includes('-beta.') ? 'Beta 7' : 'v' + expectedVersion));
     await page.locator('[data-view=home]').click();
     await page.locator('#theme-toggle').click();
     assert.deepEqual(await colors(pendingBadge), originalBadge);

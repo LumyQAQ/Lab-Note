@@ -14,10 +14,13 @@ function renderWorkday(){
     const summary=summaries.get(c.id);return summary?{...c,type:summary.type,primary_type:summary.primary_type,quantity:summary.quantity}:c;
   })).sort((a,b)=>Number(Boolean(a.layout_only))-Number(Boolean(b.layout_only)));
   const historyReady=work.history_ready!==false;
-  $('#content').innerHTML=`<div class="work-stats">${[[n.active,'在培养','个容器'],[n.pending,'待核对','逐个检查当前记录'],[n.checked,'已核对','今日已检查'],[historyReady?n.operations:'—','实际操作','今日追加操作'],[historyReady?n.edits:'—','记录修改','今日资料变更']].map(([v,label,help])=>`<div><b>${esc(v??0)}</b><span>${label}</span><small>${help}</small></div>`).join('')}</div><div class="section-head"><div><h2>今日工作</h2><span class="muted">${esc(work.date)} · 北京时间</span></div><div class="actions"><button class="button primary" id="work-add-activity" ${!containers.some(c=>c.status==='active'&&c.occupied)?'disabled':''}>＋ 记录操作</button><button class="button secondary" id="work-save-snapshot">保存今日快照</button><button class="button secondary" id="work-add-container">新增容器</button><button class="text-button" id="work-journal">查看全部日志</button></div></div><div class="notice"><span>逐个核对当前培养；操作可按实际发生时间补记。<br><span class="muted">${work.snapshot?`今日快照：${esc(workTime(work.snapshot.at))} · ${work.snapshot.verified?'已核对':'保留未核对标记'}${work.snapshot.up_to_date===false?' · 之后有新记录，可重新保存快照':''}`:'今日尚未保存快照'}${work.baseline?` · 参考留档：${esc(work.baseline.date)}`:''}</span></span><button class="text-button" id="work-cultures">打开当前培养 ↗</button></div><div class="work-containers">${containers.map(c=>`<article class="work-container"><div class="card-top"><span class="pill">${esc(groupTypeLabel(c))}</span><span class="pill ${c.status!=='active'||c.layout_only?'':c.checked?'green is-info':'amber is-pending'}">${c.status!=='active'?'已结束':c.layout_only?'无需培养核对':c.checked?'已核对':'待核对'}</span></div><h3>${esc(c.name)}</h3><p class="muted">${esc(c.id)} · ${esc(c.occupied)} 个培养单元${c.new_today?' · 今日新建':''}<br>今日操作 ${esc(historyReady?c.operation_count||0:'—')} 次 · 记录修改 ${esc(historyReady?c.edit_count||0:'—')} 次${c.active_treatment_count?` · 进行中处理 ${esc(c.active_treatment_count)}`:''}</p><div class="work-card-actions"><button class="button secondary" data-work-open="${esc(c.id)}">打开培养</button><button class="button secondary" data-work-activity="${esc(c.id)}" ${!c.occupied||c.status!=='active'?'disabled':''}>记录操作</button><button class="text-button" data-work-journal="${esc(c.id)}">日志</button></div>${c.layout_only?'':`<button class="work-check" data-work-check="${esc(c.id)}" ${c.checked||c.status!=='active'||!c.occupied?'disabled':''}>${c.status!=='active'?'培养已结束':c.checked?'✓ 今日已核对':'已检查，无新增变化'}</button>`}</article>`).join('')||'<div class="panel"><h3>还没有在培养的容器</h3><p class="muted">新增容器后，填写细胞与起始日期。</p></div>'}</div><div class="section-head"><div><h2>今日时间线</h2><span class="muted">实际操作与记录修改分别标记；撤销记录继续保留。</span></div></div>${historyReady?journalMarkup(work.timeline):'<p class="work-empty" role="status">历史记录正在整理，完成后将自动显示。</p>'}`;
+  const canRecord=c=>c.status==='active'&&!c.review_exempt&&(c.active_members??c.occupied)>0;
+  $('#content').innerHTML=`<div class="section-head work-head"><div><h2>今日工作</h2><span class="muted">${esc(work.date)} · 北京时间</span></div><div class="actions"><button class="button primary" id="work-add-activity" ${!containers.some(canRecord)?'disabled':''}>＋ 记录操作</button><button class="button secondary" id="work-save-snapshot">保存今日快照</button><button class="button secondary" id="work-add-container">新增容器</button><button class="text-button" id="work-journal">查看全部日志</button></div></div>
+    <div class="work-stats">${[[n.active,'在培养','个容器'],[n.pending,'待核对','逐个检查当前记录'],[n.checked,'已核对','今日已检查'],[historyReady?n.operations:'—','实际操作','今日追加操作'],[historyReady?n.edits:'—','记录修改','今日资料变更']].map(([v,label,help])=>`<div><b>${esc(v??0)}</b><span>${label}</span><small>${help}</small></div>`).join('')}</div>
+    <div class="notice"><span><span class="muted">${work.snapshot?`今日快照：${esc(workTime(work.snapshot.at))} · ${work.snapshot.verified?'已核对':'保留未核对标记'}${work.snapshot.up_to_date===false?' · 之后有新记录，可重新保存快照':''}`:'今日尚未保存快照'}${work.baseline?` · 参考留档：${esc(work.baseline.date)}`:''}</span></span><button class="text-button" id="work-cultures">打开当前培养 ↗</button></div><div class="work-containers">${containers.map(c=>`<article class="work-container"><div class="card-top"><span class="pill">${esc(groupTypeLabel(c))}</span><span class="pill ${c.review_exempt?'':c.checked?'green is-info':'amber is-pending'}">${c.status!=='active'?'已结束':c.review_exempt?'无需培养核对':c.checked?'已核对':'待核对'}</span></div><h3>${esc(c.name)}</h3><p class="muted">${esc(c.id)} · ${esc(c.occupied)} 个有细胞的单元${c.new_today?' · 今日新建':''}<br>今日操作 ${esc(historyReady?c.operation_count||0:'—')} 次 · 记录修改 ${esc(historyReady?c.edit_count||0:'—')} 次${c.active_treatment_count?` · 进行中处理 ${esc(c.active_treatment_count)}`:''}</p><div class="work-card-actions"><button class="button secondary" data-work-open="${esc(c.id)}">打开培养</button><button class="button secondary" data-work-activity="${esc(c.id)}" ${canRecord(c)?'':'disabled'}>记录操作</button><button class="text-button" data-work-journal="${esc(c.id)}">日志</button></div>${c.review_exempt?'':`<button class="work-check" data-work-check="${esc(c.id)}" ${c.empty_plate?'data-check-empty':''} ${c.checked||(!canRecord(c)&&!c.empty_plate)?'disabled':''}>${c.status!=='active'?'培养已结束':c.checked?'✓ 今日已核对':c.empty_plate?'核对空板':'已检查，无新增变化'}</button>`}</article>`).join('')||'<div class="panel"><h3>还没有在培养的容器</h3><p class="muted">新增容器后，填写细胞与起始日期。</p></div>'}</div><div class="section-head"><div><h2>今日时间线</h2><span class="muted">实际操作与记录修改分别标记；撤销记录继续保留。</span></div></div>${historyReady?journalMarkup(work.timeline):'<p class="work-empty" role="status">历史记录正在整理，完成后将自动显示。</p>'}`;
   window.AnimalRoom?.today($('#content'), 'work');
   if(window.BatchDesk){
-    $('#content').insertAdjacentHTML('afterbegin',window.BatchDesk.shortcuts());
+    $('#content .work-head').insertAdjacentHTML('afterend',window.BatchDesk.shortcuts());
     window.BatchDesk.bind($('#content'));
   }
   $('#work-save-snapshot').onclick=()=>saveSnapshot(false);$('#work-add-activity').onclick=()=>openActivity();$('#work-add-container').onclick=showCreate;
@@ -27,7 +30,7 @@ function renderWorkday(){
   document.querySelectorAll('[data-work-journal]').forEach(b=>b.onclick=()=>openJournal(b.dataset.workJournal));
   document.querySelectorAll('[data-work-check]').forEach(b=>b.onclick=async()=>{
     if(busy||!canLeave())return;busy=true;b.disabled=true;
-    try{const result=await api('/api/command',{action:'check',payload:{id:b.dataset.workCheck},revision:state.revision});state=result.state;dirty=false;render();toast('已记录本次核对');}
+    try{const result=await api('/api/command',{action:'check',payload:{id:b.dataset.workCheck,...(b.hasAttribute('data-check-empty')?{reason:'empty_plate'}:{})},revision:state.revision});state=result.state;dirty=false;refreshReview(b.dataset.workCheck);toast('已记录本次核对');}
     catch(error){toast(error.message,true);b.disabled=false;}finally{busy=false;renderUndoControl();}
   });
 }
@@ -172,6 +175,25 @@ function openUndo(){
   const candidate=boot.undo,revision=state.revision,d=$('#undo-dialog');
   d.innerHTML=`<form id="undo-form"><div class="dialog-head"><h2>撤销上次修改</h2><button type="button" class="icon-button" data-undo-cancel aria-label="关闭">×</button></div><div class="undo-preview"><strong>${esc(candidate.title)}</strong><p>${esc(workTime(candidate.at))}</p><p>${esc((candidate.containers||[]).map(c=>c.name||c.id).join(' · '))}</p><p>${esc(candidate.summary||'')}</p></div><p class="muted">撤销这次记录修改，历史快照与日志保留。</p><p id="undo-error" class="work-form-error" role="alert" hidden></p><div class="dialog-actions"><button type="button" class="button secondary" data-undo-cancel>取消</button><button type="submit" class="button danger">撤销这次修改</button></div></form>`;
   d.querySelectorAll('[data-undo-cancel]').forEach(b=>b.onclick=()=>{if(!busy)d.close();});d.oncancel=e=>{if(busy)e.preventDefault();};
-  $('#undo-form').onsubmit=async e=>{e.preventDefault();if(busy)return;busy=true;d.querySelectorAll('button').forEach(b=>b.disabled=true);try{const result=await api('/api/command',{action:'undo',payload:{target_event_id:candidate.event_id},revision});state=result.state;dirty=false;selected.clear();if(view==='events')await refreshEventFeed();d.close();render();toast('已撤销这次修改，日志与快照保留');}catch(error){$('#undo-error').textContent=error.message;$('#undo-error').hidden=false;}finally{busy=false;d.querySelectorAll('button').forEach(b=>b.disabled=false);renderUndoControl();}};
+  $('#undo-form').onsubmit=async e=>{
+    e.preventDefault();
+    if(busy)return;
+    busy=true;
+    d.querySelectorAll('button').forEach(b=>b.disabled=true);
+    try{
+      const result=await api('/api/command',{action:'undo',payload:{target_event_id:candidate.event_id},revision});
+      state=result.state;dirty=false;selected.clear();
+      if(view==='events')await refreshEventFeed();
+    }catch(error){
+      $('#undo-error').textContent=error.message;$('#undo-error').hidden=false;
+      return;
+    }finally{
+      busy=false;
+      d.querySelectorAll('button').forEach(b=>b.disabled=false);
+      renderUndoControl();
+    }
+    // Home builds the restored card's buttons from the current busy flag.
+    d.close();render();toast('已撤销这次修改，日志与快照保留');
+  };
   d.showModal();
 }

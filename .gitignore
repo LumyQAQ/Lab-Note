@@ -418,3 +418,27 @@
 !/tests/test_workspace_preferences.py
 !/docs/downloads/lab-note-v1.9.0.zip
 !/docs/downloads/lab-note-v1.9.0.zip.sig
+
+# Portable v1.9.1 and desktop Beta 7
+!/app/usage_analytics.py
+!/app/usage_reports.py
+!/app/static/object-copy.css
+!/app/static/object-copy.js
+!/app/static/object-references.css
+!/app/static/object-references.js
+!/app/static/quick-scope.css
+!/app/static/quick-scope.js
+!/app/static/usage-panel.css
+!/app/static/usage-panel.js
+!/app/static/usage-tracker.js
+!/tests/test_usage_local.py
+!/tests/test_usage_reports.py
+!/tests/test_usage_http.py
+!/tests/test_home_check.py
+!/tests/test_review_layout_browser.cjs
+!/tests/test_object_tools_browser.cjs
+!/tests/test_usage_browser.cjs
+!/tests/test_culture_order.cjs
+!/tests/test_usage_tracker.cjs
+!/docs/downloads/lab-note-v1.9.1.zip
+!/docs/downloads/lab-note-v1.9.1.zip.sig

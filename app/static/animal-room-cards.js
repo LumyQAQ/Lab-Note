@@ -15,7 +15,7 @@ window.AnimalRoomCards = (() => {
   const strains = ['C57BL/6J', 'BALB/c', 'BALB/c-nu', 'NSG', 'NCG', 'NOG', 'NOD-SCID', 'ICR', 'SD', 'Wistar', 'C3H', 'DBA/2', 'CBA'];
   const numeric = new Intl.NumberFormat('zh-CN', {maximumFractionDigits:2, useGrouping:false});
   const cageOrder = new Intl.Collator('zh-CN', {numeric:true});
-  let query = '', stageFilter = '', purposeFilter = '', selectedCageId = '', selectedKeys = new Set();
+  let query = '', stageFilter = '', purposeFilter = '', alertsOnly=false, selectedCageId = '', selectedKeys = new Set();
 
   const has = value => value != null && value !== '';
   const fmt = value => has(value) && Number.isFinite(Number(value)) ? numeric.format(Number(value)) : '—';
@@ -134,8 +134,8 @@ window.AnimalRoomCards = (() => {
         title="${esc([id, stateText].filter(Boolean).join(' · '))}">
         ${animalIcon(animal,cage)}
         <strong class="ar-animal-id">${esc(id)}</strong>
-        <span class="ar-animal-ident">${esc([shortSex(animal.sex), mark].filter(Boolean).join(' · '))}</span>
-        <small data-member-age>${has(animal.age_weeks) ? esc(fmt(animal.age_weeks)) + ' 周龄' : '周龄待登记'}</small>
+        <span class="ar-animal-ident">${esc([animal.sex&&shortSex(animal.sex),mark].filter(Boolean).join(' · '))}</span>
+        <small data-member-age>${has(animal.age_weeks) ? esc(fmt(animal.age_weeks)) + ' 周龄' : ''}</small>
       </button>
       <div class="ar-member-foot">
         <span class="ar-record-state" data-recorded-today="${!!animal.recorded_today}" aria-label="${animal.recorded_today ? '今日已记录' : '今日未记录'}"
@@ -209,6 +209,7 @@ window.AnimalRoomCards = (() => {
   }
 
   function matchCage(cage, view) {
+    if(alertsOnly&&alertInfo(cage).level==='none')return false;
     if (stageFilter && stageFilter !== (cage.stage_unspecified ? 'unspecified' : cage.stage)) return false;
     if (purposeFilter && purposeFilter !== window.AnimalColony?.purpose(cage)) return false;
     const needle = norm(query);
@@ -228,7 +229,8 @@ window.AnimalRoomCards = (() => {
       const whole = article.querySelector('[data-room-select-cage]');
       whole.setAttribute('aria-pressed', count && count === all ? 'true' : count ? 'mixed' : 'false');
       whole.textContent = count && count === all ? '取消整笼' : '选择整笼';
-      article.querySelector('[data-room-selection]').textContent = count ? '已选 ' + count + ' 只' : '';
+      article.querySelector('[data-room-selection]').textContent = count ? '已选 ' + count + ' 只' :
+        all&&canEdit(view,cage)?'点选个体后操作':'';
       article.querySelector('[data-room-selected-detail]').innerHTML = selectedDetail(cage,view.today);
       article.querySelectorAll('[data-room-needs-selection]').forEach(b => { b.disabled = !count || !canEdit(view,cage); });
       window.AnimalColony?.syncCageTools(article,view,cage,[...selected]);
@@ -240,19 +242,26 @@ window.AnimalRoomCards = (() => {
     selectedKeys = new Set((previous?.members || []).filter(m => living(m) && selectedKeys.has(m.key)).map(m => m.key));
     if (!selectedKeys.size) selectedCageId = '';
     const requested = focusCageId && cages.find(c => c.id === focusCageId);
-    if (requested && !matchCage(requested,view)) { query = ''; stageFilter = ''; purposeFilter = ''; }
+    if (requested && !matchCage(requested,view)) { query = ''; stageFilter = ''; purposeFilter = '';alertsOnly=false; }
+    const alertCount=cages.filter(c=>alertInfo(c).level!=='none').length;
+    if(!alertCount)alertsOnly=false;
     host.innerHTML = `<section class="ar-cards" aria-label="动物笼架">
       <div class="ar-toolbar"><div class="ar-filters"><label>查找笼位或个体
         <input type="search" data-room-search placeholder="笼号、个体、基因型或实验" value="${esc(query)}"></label>
         <label>饲养阶段<select data-room-stage-filter><option value="">全部阶段</option>
           ${Object.entries({...stages,unspecified:'阶段待登记'}).map(([v,t]) => `<option value="${v}"${v === stageFilter ? ' selected' : ''}>${t}</option>`).join('')}</select></label>
           ${window.AnimalColony ? `<label>笼位用途<select data-room-purpose-filter><option value="">全部用途</option>${AnimalColony.purposeOptions(purposeFilter)}</select></label>` : ''}</div>
-        ${!view.readonly ? '<button type="button" class="button primary" data-room-new-cage>＋ 新建笼位</button>' : ''}</div>
+        <div class="ar-toolbar-actions">
+          ${alertCount?`<button type="button" class="button secondary" data-alert-filter aria-pressed="${alertsOnly}">仅预警笼 · ${alertCount}</button>`:''}
+          <button type="button" class="text-button" data-room-reset hidden>清除筛选</button>
+          ${!view.readonly ? '<button type="button" class="button secondary" data-room-new-cage>＋ 新建笼位</button>' : ''}
+        </div></div>
       <div class="ar-cage-grid" data-room-cage-grid></div></section>`;
     function draw() {
       const priority = c => c.stage === 'archived' ? 2 : c.members.some(living) ? 0 : 1;
       const matches = cages.filter(c => matchCage(c,view)).sort((a,b) => priority(a) - priority(b) || Number(!a.rack) - Number(!b.rack) ||
         cageOrder.compare(a.rack || '',b.rack || '') || cageOrder.compare(a.code || '',b.code || ''));
+      host.querySelector('[data-room-reset]').hidden=!(query||purposeFilter||stageFilter||alertsOnly);
       host.querySelector('[data-room-cage-grid]').innerHTML = matches.length ? matches.map(c => cageCard(c,view)).join('') :
         `<div class="ar-empty"><h3>${cages.length ? '没有符合条件的笼位' : '暂无笼位'}</h3>
         <p>${cages.length ? '可调整搜索词或饲养阶段。' : '新建笼位后即可登记个体。已有动物实验的笼号会随台账显示。'}</p></div>`;
@@ -262,6 +271,20 @@ window.AnimalRoomCards = (() => {
     host.querySelector('[data-room-stage-filter]').onchange = event => { stageFilter = event.target.value; draw(); };
     const byPurpose = host.querySelector('[data-room-purpose-filter]');
     if (byPurpose) byPurpose.onchange = event => { purposeFilter = event.target.value; draw(); };
+    const alerts=host.querySelector('[data-alert-filter]');
+    if(alerts)alerts.onclick=()=>{
+      alertsOnly=!alertsOnly;
+      alerts.setAttribute('aria-pressed',String(alertsOnly));
+      draw();
+    };
+    host.querySelector('[data-room-reset]').onclick=()=>{
+      query=stageFilter=purposeFilter='';
+      alertsOnly=false;
+      alerts?.setAttribute('aria-pressed','false');
+      host.querySelectorAll('.ar-filters input,.ar-filters select').forEach(input=>input.value='');
+      draw();
+      host.querySelector('[data-room-search]').focus({preventScroll:true});
+    };
     host.onclick = event => {
       const button = event.target.closest('button');
       if (!button || button.disabled) return;

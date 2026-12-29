@@ -216,8 +216,10 @@ function labTableUnitChoices(table) {
   return labTableUnits(table);
 }
 const labUnitOverrideKey = (table,row,key) => JSON.stringify([labEditor.record.type,labEditor.record.variant,table,row,key]);
-function labRecordButton(record) {
-  return `<button type="button" class="lab-record-link" data-lab-record="${esc(record.id)}"><strong>${esc(record.title || record.id)}</strong><small>${esc(record.id)} · ${esc(labVariant(record).label)} · ${esc(labStatusLabel(record))}</small></button>`;
+function labRecordButton(record,compact=false) {
+  const details=compact===true ? ' · v'+esc(record.version||1) :
+    ' · '+esc(labVariant(record).label)+' · '+esc(labStatusLabel(record));
+  return `<div class="object-copy-record"><button type="button" class="lab-record-link" data-lab-record="${esc(record.id)}"><strong>${esc(record.title || record.id)}</strong><small>${esc(record.id)}${record.merged_into?' · 已合入 '+esc(record.merged_into):''}${details}</small></button>${window.ObjectCopy?.button(record.id,{label:'复制实验编号'})??''}</div>`;
 }
 function labCompleteButton(record) {
   return frozen||!labIsOpenExperiment(record)?'':`<button type="button" class="button secondary lab-complete-button" data-lab-complete="${esc(record.id)}" ${busy?'disabled':''}>标记完成</button>`;
@@ -289,7 +291,29 @@ function renderLabRecordPage(inventory) {
   if(!inventory&&labModuleFilter!=='all'&&!modules.some(([key])=>key===labModuleFilter))labModuleFilter='all';
   const status=inventory?drugStatusFilter:labStatusFilter,searchTerm=inventory?drugSearch:labSearch;
   const statuses=inventory?[['','全部状态'],...(labModules().drug?.statuses||[])]:[['unfinished','未完成（草稿 / 计划 / 进行中）'],['all','全部状态'],['completed','已完成'],['archived','已取消 / 归档'],...new Map(modules.flatMap(([,module])=>module.statuses.filter(([key])=>!['completed','cancelled'].includes(key)))).entries()];
-  $('#content').innerHTML = `<section class="lab-page"><div class="section-head"><div><span class="eyebrow">${inventory?'REAGENT INVENTORY':'LABORATORY RECORDS'}</span><h2>${inventory?'药物配制 / 存储':'实验记录'}</h2><p class="muted">${inventory?'记录母液配制、分装、使用与存储位置。':'从细胞来源到样本、检测与原始文件，逐项保存可追溯记录。'}</p></div>${frozen?'<span class="pill amber">历史只读</span>':`<div class="actions">${inventory?'<button type="button" id="lab-new-aliquot" class="button secondary">＋ 新建分装记录</button>':''}<button type="button" id="lab-new" class="button primary">${inventory?'＋ 新建配制记录':'＋ 新建实验记录'}</button></div>`}</div>${inventory?'':`<div class="lab-tabs" role="group" aria-label="实验模块">${[['all','全部实验'],...modules.map(([key,module])=>[key,module.label])].map(([key,label])=>`<button type="button" class="button ${key===labModuleFilter?'primary':'secondary'}" data-lab-tab="${esc(key)}" aria-pressed="${key===labModuleFilter}">${esc(label)} <span>${key==='all'?records.length:records.filter(r=>r.type===key).length}</span></button>`).join('')}</div>`}<div class="lab-filters"><label>搜索记录<input type="search" id="lab-search" value="${esc(searchTerm)}" placeholder="${inventory?'标题、编号、药物或存储信息':'标题、编号、实验分组或细胞'}"></label><label>记录状态<select id="lab-status">${statuses.map(([key,label])=>`<option value="${esc(key)}" ${status===key||(!inventory&&!status&&key==='all')?'selected':''}>${esc(label)}</option>`).join('')}</select></label></div><div id="lab-record-list"></div></section>`;
+  const counts=new Map();
+  for(const r of records)counts.set(r.type,(counts.get(r.type)||0)+1);
+  const choices=[['all','全部实验',records.length],...modules.map(([key,m])=>[key,m.label,counts.get(key)||0])];
+  const shortcuts=new Set(['all','flow',...modules.slice(0,1).map(([key])=>key),
+    ...[...counts.keys()].sort((a,b)=>counts.get(b)-counts.get(a)).slice(0,4)]);
+  const moduleBar=inventory?'':`<div class="lab-module-bar">
+    <div class="lab-tabs" role="group" aria-label="实验模块">${choices.map(([key,label,n])=>
+      `<button type="button" data-lab-tab="${esc(key)}" aria-pressed="${key===labModuleFilter}" ${!shortcuts.has(key)&&key!==labModuleFilter?'hidden':''}>${esc(label)} <span>${n}</span></button>`).join('')}</div>
+    <label class="lab-module-picker"><span aria-hidden="true">全部模块</span>
+      <select id="lab-module-picker" aria-label="切换实验模块">${choices.map(([key,label,n])=>
+        `<option value="${esc(key)}" ${key===labModuleFilter?'selected':''}>${esc(label)}（${n}）</option>`).join('')}</select></label>
+  </div>`;
+  $('#content').innerHTML = `<section class="lab-page record-workspace ${inventory?'reagent-workspace':''}">
+    <div class="section-head"><div><h2>${inventory?'药物配制 / 存储':'实验记录'}</h2>
+      <p class="muted">${inventory?`共 ${records.length} 份配制与分装记录`:`共 ${records.length} 份记录 · ${records.filter(labIsOpenExperiment).length} 份未完成`}</p></div>
+      ${frozen?'<span class="pill amber">历史只读</span>':`<div class="actions">${inventory?'<button type="button" id="lab-new-aliquot" class="button secondary">＋ 新建分装记录</button>':''}<button type="button" id="lab-new" class="button primary">${inventory?'＋ 新建配制记录':'＋ 新建实验记录'}</button></div>`}
+    </div>
+    <div class="record-controls">${moduleBar}
+      <label class="record-query"><input type="search" id="lab-search" aria-label="搜索记录" value="${esc(searchTerm)}" placeholder="${inventory?'搜索标题、编号、药物或存储信息':'搜索标题、编号、实验分组或细胞'}"></label>
+      <label class="record-state"><select id="lab-status" aria-label="记录状态">${statuses.map(([key,label])=>
+        `<option value="${esc(key)}" ${status===key||(!inventory&&!status&&key==='all')?'selected':''}>${esc(key==='unfinished'?'未完成':label)}</option>`).join('')}</select></label>
+      <span id="lab-result-count" role="status"></span>
+    </div><div id="lab-record-list"></div></section>`;
   if(!inventory&&!frozen&&window.DocumentReview){
     const pending=window.DocumentReview.count();
     $('#lab-new').insertAdjacentHTML('beforebegin',`<button type="button" id="lab-document-review" class="button secondary">记录待补与 Word 核对${pending?' · '+pending:''}</button>`);
@@ -303,10 +327,40 @@ function renderLabRecordPage(inventory) {
   const drawList = () => {
     const currentStatus=inventory?drugStatusFilter:labStatusFilter,currentSearch=inventory?drugSearch:labSearch;
     const matches = records.filter(r=>(inventory||labModuleFilter==='all'||r.type===labModuleFilter)&&(!currentStatus||currentStatus==='all'||(currentStatus==='unfinished'?labIsOpenExperiment(r):currentStatus==='archived'?r.status==='cancelled':r.status===currentStatus))&&(!currentSearch||searchIndex.get(r.id)?.text.includes(currentSearch.toLowerCase())));
-    $('#lab-record-list').innerHTML = matches.length?`<div class="table-wrap"><table><thead><tr><th>记录</th><th>${inventory?'类型':'模块 / 阶段'}</th><th>状态</th><th>日期</th><th>来源 / 上游</th></tr></thead><tbody>${matches.slice().sort((a,b)=>(b.record_date||'').localeCompare(a.record_date||'')).map(r=>`<tr><td>${labRecordButton(r)}${r.experiment?`<small>实验：${esc(r.experiment)}</small>`:''}</td><td>${esc(labTypeLabel(r))}<small>${esc(labVariant(r).label)}</small></td><td>${labInlineStatusMarkup(r)}${labCompleteButton(r)}</td><td>${esc(r.record_date||'—')}<small>版本 ${esc(r.version||1)}</small></td><td>${esc(labSourceCountLabel(r))}<small>${(r.record_refs||[]).length} 份上游记录</small></td></tr>`).join('')}</tbody></table></div>`:`<div class="empty-state"><h3>暂无匹配的${inventory?'药物配制 / 存储':'实验'}记录</h3><p class="muted">新建记录，或调整搜索与状态条件。</p></div>`;
+    const sorted = matches.slice().sort((a,b)=>(b.record_date||'').localeCompare(a.record_date||''));
+    $('#lab-result-count').textContent=sorted.length+' 份';
+    const table = rows => `<div class="table-wrap record-table"><table>
+      <thead><tr><th>记录</th><th>${inventory?'类型':'模块 / 阶段'}</th><th>日期</th><th>${inventory?'存储 / 上游':'来源 / 上游'}</th><th>${inventory?'状态':'状态与操作'}</th></tr></thead>
+      <tbody>${rows.map(r=>{
+        const variant=labVariant(r).label,label=inventory?variant:labTypeLabel(r),refs=(r.record_refs||[]).length;
+        const origin=inventory?[r.data?.location,r.data?.storage_temperature].filter(Boolean).join(' · ')||'位置未登记':labSourceCountLabel(r);
+        return `<tr>
+          <td class="record-main">${labRecordButton(r,true)}${r.experiment?`<small>实验：${esc(r.experiment)}</small>`:''}</td>
+          <td class="record-type">${esc(label)}${variant&&label!==variant?`<small>${esc(variant)}</small>`:''}</td>
+          <td class="record-date">${esc(r.record_date||'—')}</td>
+          <td class="record-origin">${esc(origin)}${refs?`<small>${refs} 份上游记录</small>`:''}</td>
+          <td class="record-actions"><div>${labInlineStatusMarkup(r)}${labCompleteButton(r)}
+          </div></td></tr>`;
+      }).join('')}</tbody></table></div>`;
+    $('#lab-record-list').innerHTML = matches.length ? table(sorted)
+      : `<div class="empty-state"><h3>暂无匹配的${inventory?'药物配制 / 存储':'实验'}记录</h3><p class="muted">新建记录，或调整搜索与状态条件。</p></div>`;
     bindLabRecordLinks($('#lab-record-list'));bindLabCompleteButtons($('#lab-record-list'));bindLabStatusControls($('#lab-record-list'));
   };
-  document.querySelectorAll('[data-lab-tab]').forEach(button=>button.onclick=()=>{labModuleFilter=button.dataset.labTab;renderExperiments();});
+  function chooseModule(value){
+    if(value===labModuleFilter)return;
+    labModuleFilter=value;
+    $('#lab-module-picker').value=value;
+    for(const b of document.querySelectorAll('[data-lab-tab]')){
+      const active=b.dataset.labTab===value;
+      b.setAttribute('aria-pressed',String(active));
+      b.hidden=!active&&!shortcuts.has(b.dataset.labTab);
+    }
+    drawList();
+  }
+  if(!inventory){
+    $('#lab-module-picker').onchange=e=>chooseModule(e.target.value);
+    document.querySelectorAll('[data-lab-tab]').forEach(b=>b.onclick=()=>chooseModule(b.dataset.labTab));
+  }
   $('#lab-search').oninput=e=>{if(inventory)drugSearch=e.target.value;else labSearch=e.target.value;drawList();};
   $('#lab-status').onchange=e=>{if(inventory)drugStatusFilter=e.target.value;else labStatusFilter=e.target.value;drawList();};
   if($('#lab-new'))$('#lab-new').onclick=()=>openNewLabRecord(inventory?'drug':labModuleFilter==='all'?undefined:labModuleFilter,[],inventory?{variant:'stock'}:{});
@@ -622,7 +676,7 @@ function labVisibleSourceChoices() {
 function labDrawEditor() {
   const editor=labEditor,r=editor.record,module=labModules()[r.type],variant=labVariant(r),readonly=editor.readonly;
   const exportSuffix=editor.context?.id?`?snapshot=${encodeURIComponent(editor.context.id)}`:'';
-  $('#lab-record-dialog').innerHTML=`<form id="lab-record-form" novalidate><div class="dialog-head"><div><span class="eyebrow">${esc(r.id||'NEW LAB RECORD')}${r.version?' · V'+esc(r.version):''}</span><h2>${readonly?'查看实验记录':r.id?'编辑实验记录':'新建实验记录'}</h2><small id="lab-editor-dirty" ${dirty?'':'hidden'}>有未保存的修改</small></div><button type="button" id="lab-close" class="icon-button" aria-label="关闭实验记录">×</button></div>${readonly?'<div class="history-banner">历史快照只读 · 以下为保存时的记录及关联版本。</div>':''}${editor.transferNotice?`<p id="lab-transfer-notice" class="muted" role="status">${esc(editor.transferNotice)}</p>`:''}${r.id?`<div class="actions"><a class="button secondary" href="/api/lab/records/${encodeURIComponent(r.id)}.html${exportSuffix}" target="_blank" rel="noopener">导出 HTML</a><a class="button secondary" href="/api/lab/records/${encodeURIComponent(r.id)}.json${exportSuffix}">导出 JSON</a></div>`:''}<div id="lab-basic" class="lab-editor-grid"><label>模块<select id="lab-type" ${r.id||readonly||editor.fixedStage?'disabled':''}>${Object.entries(labModules()).filter(([key])=>r.type==='drug'?key==='drug':key!=='drug').map(([key,m])=>`<option value="${esc(key)}" ${key===r.type?'selected':''}>${esc(m.label)}</option>`).join('')}</select></label><label>阶段<select id="lab-variant" ${r.id||readonly||editor.fixedStage?'disabled':''}>${Object.entries(module.variants).map(([key,v])=>`<option value="${esc(key)}" ${key===r.variant?'selected':''}>${esc(v.label)}</option>`).join('')}</select></label><label class="lab-span-two">标题<input data-lab-common="title" value="${esc(r.title)}" ${readonly?'readonly':''}></label><label>记录日期<input type="date" data-lab-common="record_date" value="${esc(r.record_date)}" ${readonly?'readonly':''}></label><label>状态<select data-lab-common="status" ${readonly?'disabled':''}>${module.statuses.map(([key,label])=>`<option value="${esc(key)}" ${key===r.status?'selected':''}>${esc(label)}</option>`).join('')}</select></label><label class="lab-span-two">实验分组 / 编号<input data-lab-common="experiment" value="${esc(r.experiment)}" ${readonly?'readonly':''}></label><label class="lab-span-two">备注<textarea data-lab-common="notes" ${readonly?'readonly':''}>${esc(r.notes)}</textarea></label></div><div data-animal-links>${window.AnimalStudies?.linkedRecordsMarkup(editor) || ''}</div>${window.GelWorkbench?.markup(editor) || ''}${readonly?labReadonlyDataMarkup(editor.original):`<p class="muted">* 标记非草稿记录所需的信息。空白草稿可先保存，记录日期与状态按实际情况填写。</p>${labStructuredDataMarkup(r)}<section class="lab-table-section"><div class="section-head"><h3>原始文件索引</h3><button type="button" class="button secondary" id="lab-add-file">＋ 添加文件路径</button></div><p class="muted">仅保存路径/链接；原文件不随备份复制</p><div class="lab-file-edit-list">${r.files.map((file,index)=>`<div class="lab-file-edit" data-lab-file="${index}"><label>文件标签<input data-file-part="label" value="${esc(file.label)}"></label><label>路径 / 链接<input data-file-part="path" value="${esc(file.path)}" placeholder="本机路径或 https:// 链接"></label><label>说明<input data-file-part="description" value="${esc(file.description)}"></label><button type="button" class="text-button" data-lab-remove-file="${index}">删除</button></div>`).join('')}</div></section>`}${window.FlowSortDestinations?.editorMarkup(editor)||''}${!readonly?labSourceGroupsMarkup(r):''}${labRelationsMarkup()}<p id="lab-save-error" class="lab-error" role="alert" hidden></p><div class="dialog-actions lab-editor-actions"><button type="button" class="button secondary" id="lab-cancel">${readonly?'关闭':'取消'}</button>${readonly?'':'<button type="submit" class="button primary" id="lab-save">保存记录</button>'}</div></form>`;
+  $('#lab-record-dialog').innerHTML=`<form id="lab-record-form" novalidate><div class="dialog-head"><div><span class="object-copy-label"><span class="eyebrow">${esc(r.id||'NEW LAB RECORD')}${r.version?' · V'+esc(r.version):''}</span>${window.ObjectCopy?.button(r.id,{label:'复制实验编号'})??''}</span><h2>${readonly?'查看实验记录':r.id?'编辑实验记录':'新建实验记录'}</h2><small id="lab-editor-dirty" ${dirty?'':'hidden'}>有未保存的修改</small></div><button type="button" id="lab-close" class="icon-button" aria-label="关闭实验记录">×</button></div>${readonly?'<div class="history-banner">历史快照只读 · 以下为保存时的记录及关联版本。</div>':''}${editor.transferNotice?`<p id="lab-transfer-notice" class="muted" role="status">${esc(editor.transferNotice)}</p>`:''}${r.id?`<div class="actions"><a class="button secondary" href="/api/lab/records/${encodeURIComponent(r.id)}.html${exportSuffix}" target="_blank" rel="noopener">导出 HTML</a><a class="button secondary" href="/api/lab/records/${encodeURIComponent(r.id)}.json${exportSuffix}">导出 JSON</a></div>`:''}<div id="lab-basic" class="lab-editor-grid"><label>模块<select id="lab-type" ${r.id||readonly||editor.fixedStage?'disabled':''}>${Object.entries(labModules()).filter(([key])=>r.type==='drug'?key==='drug':key!=='drug').map(([key,m])=>`<option value="${esc(key)}" ${key===r.type?'selected':''}>${esc(m.label)}</option>`).join('')}</select></label><label>阶段<select id="lab-variant" ${r.id||readonly||editor.fixedStage?'disabled':''}>${Object.entries(module.variants).map(([key,v])=>`<option value="${esc(key)}" ${key===r.variant?'selected':''}>${esc(v.label)}</option>`).join('')}</select></label><label class="lab-span-two">标题<input data-lab-common="title" value="${esc(r.title)}" ${readonly?'readonly':''}></label><label>记录日期<input type="date" data-lab-common="record_date" value="${esc(r.record_date)}" ${readonly?'readonly':''}></label><label>状态<select data-lab-common="status" ${readonly?'disabled':''}>${module.statuses.map(([key,label])=>`<option value="${esc(key)}" ${key===r.status?'selected':''}>${esc(label)}</option>`).join('')}</select></label><label class="lab-span-two">实验分组 / 编号<input data-lab-common="experiment" value="${esc(r.experiment)}" ${readonly?'readonly':''}></label><label class="lab-span-two">备注<textarea data-lab-common="notes" ${readonly?'readonly':''}>${esc(r.notes)}</textarea></label></div><div data-animal-links>${window.AnimalStudies?.linkedRecordsMarkup(editor) || ''}</div>${window.GelWorkbench?.markup(editor) || ''}${readonly?labReadonlyDataMarkup(editor.original):`<p class="muted">* 标记非草稿记录所需的信息。空白草稿可先保存，记录日期与状态按实际情况填写。</p>${labStructuredDataMarkup(r)}<section class="lab-table-section"><div class="section-head"><h3>原始文件索引</h3><button type="button" class="button secondary" id="lab-add-file">＋ 添加文件路径</button></div><p class="muted">仅保存路径/链接；原文件不随备份复制</p><div class="lab-file-edit-list">${r.files.map((file,index)=>`<div class="lab-file-edit" data-lab-file="${index}"><label>文件标签<input data-file-part="label" value="${esc(file.label)}"></label><label>路径 / 链接<input data-file-part="path" value="${esc(file.path)}" placeholder="本机路径或 https:// 链接"></label><label>说明<input data-file-part="description" value="${esc(file.description)}"></label><button type="button" class="text-button" data-lab-remove-file="${index}">删除</button></div>`).join('')}</div></section>`}${window.FlowSortDestinations?.editorMarkup(editor)||''}${!readonly?labSourceGroupsMarkup(r):''}${labRelationsMarkup()}<p id="lab-save-error" class="lab-error" role="alert" hidden></p><div class="dialog-actions lab-editor-actions"><button type="button" class="button secondary" id="lab-cancel">${readonly?'关闭':'取消'}</button>${readonly?'':'<button type="submit" class="button primary" id="lab-save">保存记录</button>'}</div></form>`;
   labBindEditor();
   labRecoveryApi()?.render(editor);
   window.FlowSortDestinations?.bindEditor(editor);

@@ -1,8 +1,8 @@
 "use strict";
 
-const cacheName = "cell-prep-shell-v4";
+const cacheName = "cell-prep-shell-v5";
 const assets = [
-  "./index.html", "./style.css?v=4", "./app.js?v=4", "./engine.js", "./presets.js?v=3",
+  "./index.html", "./style.css?v=5", "./app.js?v=4", "./engine.js", "./presets.js?v=3",
   "./xlsx-writer.js", "./qrcodegen.js", "./bridge.js", "./manifest.webmanifest",
   "./icon-192.png", "./icon-512.png",
 ];

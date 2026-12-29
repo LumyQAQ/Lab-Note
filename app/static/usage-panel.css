@@ -1,0 +1,147 @@
+#usage-panel {
+  width: min(900px, 100% - 28px);
+  max-width: none;
+  max-height: min(90dvh, 920px);
+  padding: 0;
+  color: var(--ink);
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: 18px;
+  font-size: 14px;
+  line-height: 1.6;
+  overflow: hidden;
+}
+#usage-panel[open] { display: flex; flex-direction: column; }
+#usage-panel .dialog-head {
+  flex: none;
+  margin: 0;
+  padding: 16px 22px;
+  border-bottom: 1px solid var(--line);
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+}
+#usage-panel h2, #usage-panel h3, #usage-panel p, #usage-panel dl { margin: 0; }
+#usage-panel h2 { font-size: 20px; }
+#usage-panel h3 { font-size: 16px; margin-bottom: 10px; }
+#usage-panel [role="status"]:not(:empty) { padding: 8px 22px; color: var(--green); }
+#usage-panel .usage-scroll {
+  min-height: 0;
+  padding: 20px 22px 26px;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+#usage-panel .usage-controls, #usage-panel .usage-confirm {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 10px 18px;
+  padding: 16px;
+  background: var(--paper);
+  border-radius: 12px;
+}
+#usage-panel .usage-confirm { background: var(--pending-bg); margin-bottom: 15px; }
+#usage-panel .usage-confirm h3, #usage-panel .usage-confirm p { flex-basis: 100%; margin: 0; }
+#usage-panel .usage-state {
+  flex: 1;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  min-width: 170px;
+}
+#usage-panel .usage-state strong { font-size: 15px; }
+#usage-panel .usage-state span, #usage-panel .usage-caption,
+#usage-panel .usage-controls p, #usage-panel .usage-suggestion p { color: var(--secondary); font-size: 13px; }
+#usage-panel .usage-controls p, #usage-panel .usage-controls details { flex-basis: 100%; }
+#usage-panel .usage-controls details p { margin-top: 7px; }
+#usage-panel summary { cursor: pointer; color: var(--green); font-weight: 550; }
+#usage-panel .usage-actions, #usage-panel .usage-toolbar, #usage-panel .usage-periods {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+#usage-panel .button, #usage-panel .text-button {
+  font-size: 13px;
+  min-height: 38px;
+  padding: 7px 12px;
+  width: auto;
+  margin: 0;
+}
+#usage-panel .usage-toolbar { margin: 20px 0 14px; justify-content: space-between; gap: 14px; }
+#usage-panel .usage-toolbar label { display: flex; align-items: center; margin: 0; gap: 8px; }
+#usage-panel .usage-toolbar select { width: auto; max-width: 100%; margin: 0; padding: 6px 9px; min-height: 38px; }
+#usage-panel .usage-periods { padding: 4px; gap: 4px; border-radius: 10px; background: var(--paper); }
+#usage-panel .usage-period-button {
+  border: 1px solid transparent;
+  background: transparent;
+  color: var(--secondary);
+  padding: 6px 13px;
+  min-height: 35px;
+  border-radius: 7px;
+}
+#usage-panel .usage-period-button[aria-pressed="true"] {
+  background: var(--surface);
+  color: var(--green);
+  border-color: var(--line);
+  font-weight: 600;
+}
+#usage-panel .usage-period { color: var(--muted); font-size: 13px; margin: 0 0 10px; }
+#usage-panel .usage-totals, #usage-panel .usage-issues {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0,1fr));
+  gap: 8px;
+}
+#usage-panel .usage-totals > div, #usage-panel .usage-issues > div {
+  padding: 10px 13px;
+  border-radius: 9px;
+  background: var(--light);
+}
+#usage-panel dt { color: var(--secondary); font-size: 13px; }
+#usage-panel dd { margin: 3px 0 0; font-size: 18px; font-weight: 630; overflow-wrap: anywhere; }
+#usage-panel .usage-issues { grid-template-columns: repeat(7,minmax(0,1fr)); margin-bottom: 14px; }
+#usage-panel .usage-issues > div { background: var(--paper); padding: 9px 10px; }
+#usage-panel .usage-caption { margin-top: 10px; }
+#usage-panel .usage-note { margin: 10px 0; color: var(--pending-fg); background: var(--pending-bg); padding: 12px 14px; border-radius: 9px; }
+#usage-panel .usage-empty { padding: 30px 10px; text-align: center; }
+#usage-panel .usage-empty p { color: var(--muted); margin-top: 6px; }
+#usage-panel .usage-section { margin-top: 21px; padding-top: 16px; border-top: 1px solid var(--line); }
+#usage-panel .usage-section summary { padding-bottom: 10px; }
+#usage-panel .usage-suggestion, #usage-panel .usage-paths li {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 8px 16px;
+  padding: 11px 0;
+  overflow-wrap: anywhere;
+}
+#usage-panel .usage-suggestion + article, #usage-panel .usage-paths li + li { border-top: 1px solid var(--line); }
+#usage-panel .usage-suggestion > div { flex: 1 1 290px; }
+#usage-panel .usage-suggestion p { margin-top: 4px; }
+#usage-panel .usage-paths { list-style: none; padding: 0; margin: 0; }
+#usage-panel .usage-chart { height: 94px; display: flex; gap: 4px; align-items: stretch; }
+#usage-panel .usage-bar { flex: 1; background: var(--paper); display: flex; align-items: end; border-radius: 4px; }
+#usage-panel .usage-bar span { width: 100%; background: var(--green); border-radius: 4px; }
+#usage-panel .usage-chart-labels { display: flex; justify-content: space-between; gap: 8px; flex-wrap: wrap; margin-top: 6px; color: var(--secondary); }
+#usage-panel .usage-source-summary { margin-bottom: 8px; font-size: 14px; }
+#usage-panel .usage-table { overflow-x: auto; overscroll-behavior-x: contain; }
+#usage-panel table { width: 100%; border-collapse: collapse; font-size: 13px; }
+#usage-panel :is(th,td) { white-space: nowrap; text-align: right; padding: 9px 10px; border-bottom: 1px solid var(--line); }
+#usage-panel :is(th,td):first-child { text-align: left; padding-left: 10px; }
+#usage-panel th { background: var(--paper); color: var(--secondary); font-weight: 560; }
+#usage-panel :is(button,select,summary,.usage-table):focus-visible { outline: 2px solid var(--green); outline-offset: 2px; }
+@media (max-width: 680px) {
+  #usage-panel .dialog-head, #usage-panel .usage-scroll { padding: 14px; }
+  #usage-panel .usage-controls, #usage-panel .usage-confirm { padding: 12px; }
+  #usage-panel .usage-controls .usage-actions { gap: 6px; }
+  #usage-panel .usage-actions :is(.button,.text-button) { padding: 7px 10px; }
+  #usage-panel .usage-toolbar label { flex-wrap: wrap; width: 100%; gap: 5px; }
+  #usage-panel .usage-toolbar select { font-size: 16px; min-width: 0; flex: 1 1 auto; }
+  #usage-panel .usage-totals { grid-template-columns: repeat(2,minmax(0,1fr)); }
+  #usage-panel .usage-issues { grid-template-columns: repeat(3,minmax(0,1fr)); }
+  #usage-panel .usage-issues > div { padding: 8px; }
+  #usage-panel .usage-totals dd { font-size: 17px; }
+  #usage-panel .usage-suggestion > div { flex-basis: 100%; }
+  #usage-panel .usage-period-button { min-height: 40px; padding: 6px 10px; }
+}

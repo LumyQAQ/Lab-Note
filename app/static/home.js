@@ -76,7 +76,7 @@ function homeActionEnabled(c,action) {
 }
 function homeActionsMarkup(c) {
   const disabled=!homeActionEnabled(c),checked=c.checked_date===boot.today;
-  return `<div class="home-card-actions" role="group" aria-label="${esc(c.name)} 今日操作">${[['topup','补液','记录补液并核对'],['medium','换液','记录换液或半换液并核对'],['no_operation','未操作','未操作，确认今日核对'],['experiment','实验','打开传代 / 开展实验操作面板']].map(([action,label,title])=>`<button type="button" data-home-action="${action}" data-home-container-id="${esc(c.id)}" title="${esc(title)}" aria-label="${esc(c.name)}：${esc(title)}" ${action==='medium'?'aria-expanded="false"':''} ${!homeActionEnabled(c,action)||(checked&&action==='no_operation')?'disabled':''}>${label}</button>`).join('')}</div><div class="home-medium-options" data-home-medium-options="${esc(c.id)}" hidden>${[['full','换液'],['half','半换液']].map(([kind,label])=>`<button type="button" data-home-medium="${kind}" data-home-container-id="${esc(c.id)}" ${disabled?'disabled':''}>${label}</button>`).join('')}</div>`;
+  return `<div class="home-card-actions" role="group" aria-label="${esc(c.name)} 今日操作">${[['topup','补液','记录补液并核对'],['medium','换液','记录换液或半换液并核对'],['no_operation','未操作','注明未操作并确认今日核对'],['experiment','实验','打开传代 / 开展实验操作面板']].map(([action,label,title])=>`<button type="button" data-home-action="${action}" data-home-container-id="${esc(c.id)}" title="${esc(title)}" aria-label="${esc(c.name)}：${esc(title)}" ${action==='medium'?'aria-expanded="false"':''} ${!homeActionEnabled(c,action)||(checked&&action==='no_operation')?'disabled':''}>${label}</button>`).join('')}</div><div class="home-medium-options" data-home-medium-options="${esc(c.id)}" hidden>${[['full','换液'],['half','半换液']].map(([kind,label])=>`<button type="button" data-home-medium="${kind}" data-home-container-id="${esc(c.id)}" ${disabled?'disabled':''}>${label}</button>`).join('')}</div>`;
 }
 function openHomeCellOperation(id){
   const c=displayContainers().find(c=>c.id===id);
@@ -108,6 +108,21 @@ function bindHomeActions(root) {
     openQuickMedium(c.id,button.dataset.homeMedium,'all');
   });
 }
+// A card check records review only. "未操作" remains a separate declaration.
+function homeReviewMarkup(c,checked,hasCells){
+  if(c.status!=='active')return '';
+  if(layoutOnlyPlate(c))return '<span class="home-status state-badge">无需培养核对</span>';
+  if(checked)return '<span class="home-status state-badge is-info home-reviewed"><svg width="14" height="14" viewBox="0 0 16 16" fill="none" aria-hidden="true"><path d="m3 8 3.3 3.4L13 4.6" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg>今日已核对</span>';
+  const empty=!hasCells&&emptyReviewPlate(c);
+  if(!hasCells&&!empty)return '<span class="home-status state-badge">填写后核对</span>';
+  const blocked=(typeof busy!=='undefined'&&busy)||(typeof frozen!=='undefined'&&frozen);
+  const title=empty?'确认当前是空板，不添加培养操作':'今日待核对 · 只确认当前记录，不新增培养操作';
+  return `<button type="button" class="home-status state-badge is-pending home-review" data-check-culture="${esc(c.id)}" ${empty?'data-check-empty':''}
+    aria-label="${empty?'核对空板':'确认今日核对'} · ${esc(c.name)}" title="${title}" ${blocked?'disabled':''}>
+    <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.45" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+      <rect x="2" y="2" width="12" height="12" rx="3"/><path d="m5 8 2 2 4-4"/>
+    </svg>${empty?'核对空板':'确认核对'}</button>`;
+}
 function homeContainerMarkup(c) {
   const original=c;
   c=homeActiveSummary(c);
@@ -115,13 +130,24 @@ function homeContainerMarkup(c) {
   const checked = c.checked_date === boot.today, active = c.status === 'active';
   const compact=homeDensity==='compact';
   const hasLayout = Object.values(c.wells || {}).some(plateWellLayout);
-  const heading=`<header><div>${compact?'':`<span class="home-type">${esc(groupTypeLabel(c))}</span>`}<h3><button type="button" class="home-name" data-home-open="${esc(c.id)}" aria-label="打开 ${esc(c.name)} 的培养记录">${esc(c.name)}</button></h3></div><span class="state-badges home-badges" role="group" aria-label="培养与核对状态"><span class="state-badge ${active?'is-active':''}">${active?'在培养':'已结束'}</span>${active&&layoutOnlyPlate(c)?'<span class="home-status state-badge">无需培养核对</span>':active?`<span class="home-status state-badge ${checked?'is-info':'is-pending'}">${checked?'今日已核对':'今日待核对'}</span>`:''}</span></header>`;
+  const heading=`<header class="home-card-head">
+    <div class="home-card-row home-status-badges" role="group" aria-label="培养状态和今日核对">
+      <span class="home-life ${active?'is-active':''}">${active?'在培养':'已结束'}</span>
+      <span class="home-card-tools">
+        ${window.ObjectCopy?.container(original)??''}
+        ${homeReviewMarkup(c,checked,occupied.length>0)}
+      </span>
+    </div>
+    ${compact?'':`<span class="home-type">${esc(groupTypeLabel(c))}</span>`}
+    <h3><button type="button" class="home-name" data-home-open="${esc(c.id)}" aria-label="打开 ${esc(c.name)} 的培养记录">${esc(c.name)}</button></h3>
+  </header>`;
   if(compact){
     const cells=homeCellNames(wells),days=[...new Set(wells.map(homeDay))];
     const bases=[...new Set(wells.map(w=>w.medium?.base).filter(Boolean))];
     if(!bases.length&&c.medium_defaults?.base)bases.push(c.medium_defaults.base);
     const scope=boot.layouts[c.type]?`${occupied.length}/${Object.keys(c.wells||{}).length} 孔`:(groupQuantity(c)>1?`${groupCounts(c).active}/${groupQuantity(c)} 在培养`:'');
-    const secondary=[c.location||'未填写位置',bases.slice(0,2).join(' / '),scope].filter(Boolean).join(' · ');
+    const location=/^[\s—–-]*$/.test(c.location||'')?'':c.location;
+    const secondary=[location,bases.slice(0,2).join(' / '),scope].filter(Boolean).join(' · ');
     const compactMeta=`<div class="home-compact-meta"><p class="home-compact-primary"><span class="home-compact-type">${esc(groupTypeLabel(c))}</span><strong>${esc(cells.join(' · ')||(hasLayout?'实验孔板布局':'尚未填写细胞'))}</strong>${days.length?`<span class="home-compact-day">${esc(days.slice(0,2).join(' / '))}</span>`:''}</p><p class="home-compact-secondary">${esc(secondary)}</p></div>`;
     const emptyPlateCta=active&&boot.layouts[c.type]&&!occupied.length&&!hasLayout?`<button type="button" class="home-empty-cta" data-home-empty-open="${esc(c.id)}">填写细胞记录 ↗</button>`:'';
     return `<article class="home-container home-container-compact">${heading}${compactMeta}${homePlateMarkup(c,true)}${hasLayout?`<p class="plate-content-counts">${plateContentsSummary(c)}</p>`:''}${emptyPlateCta}${homeActionsMarkup(c)}</article>`;
@@ -137,7 +163,8 @@ function homeExperimentMarkup(group) {
   const active = vessels.filter(c => group.members.some(m=>m.container.id===c.id&&homeMemberActive(m))).length;
   return `<article class="home-experiment"><div class="home-experiment-head"><div><span class="home-type">关联实验编号</span><h3>${esc(group.id)}</h3></div><span class="home-status ${active?'checked':''}">${active?'相关培养进行中':'相关培养均已结束'}</span></div><p class="home-cells">${esc(homeCellNames(group.members.map(m => m.well)).join(' · '))}</p><p class="home-experiment-count">${vessels.length} 个容器 · ${group.members.length} 个培养单元 <span>${active} 个在培养${homeStatus==='active'?'':' / '+(vessels.length-active)+' 个已结束'}</span></p><div class="home-members">${vessels.map(c => {
     const members=group.members.filter(m => m.container.id === c.id);
-    return `<button type="button" data-home-member="${esc(c.id)}" data-home-experiment="${esc(group.id)}"><strong>${esc(c.name)}</strong><span>${esc(members.map(m => groupMemberLabel(c,m.key)).join(' · '))}</span><small>${esc(groupTypeLabel(homeStatus==='active'?homeActiveSummary(c):c))} · ${members.some(homeMemberActive)?'在培养':'已结束'} ↗</small></button>`;
+    const reviewed=members.some(homeMemberActive)&&cultureCheckedToday(c)&&!c.review_exempt&&!layoutOnlyPlate(c);
+    return `<button type="button" ${reviewed?'data-member-reviewed':''} data-home-member="${esc(c.id)}" data-home-experiment="${esc(group.id)}"><strong>${esc(c.name)}</strong><span>${esc(members.map(m => groupMemberLabel(c,m.key)).join(' · '))}</span><small>${esc(groupTypeLabel(homeStatus==='active'?homeActiveSummary(c):c))} · ${members.some(homeMemberActive)?'在培养':'已结束'} ↗</small></button>`;
   }).join('')}</div><button type="button" class="home-open" data-home-group="${esc(group.id)}">打开实验相关记录 <span aria-hidden="true">↗</span></button></article>`;
 }
 const homeViews = [
@@ -159,34 +186,138 @@ function homeFilterOptions(mode) {
   ];
 }
 
-function homeCultureContent() {
-  const all = displayContainers();
-  const reviewable = all.filter(c => c.status === 'active' && !layoutOnlyPlate(c));
-  const checked = reviewable.filter(c => c.checked_date === boot.today).length;
-  const pending = reviewable.length - checked;
+// Move existing cards (including the well buttons) instead of rebuilding each plate on sort.
+// Manual folds belong to the current day and review phase, including parent sections.
+const homeSectionOverrides=new Set();
+let homeSectionDay='',homeReviewComplete=false;
+function homeSection(parent,key,label,count,className,defaultOpen=true){
+  const section=document.createElement('details');
+  section.className=className;
+  section.open=defaultOpen!==homeSectionOverrides.has(key);
+  section.innerHTML=`<summary><strong>${esc(label)}</strong><span>${count} 项</span></summary>`;
+  section.ontoggle=()=>{
+    if(!section.isConnected)return;
+    if(section.open===defaultOpen)homeSectionOverrides.delete(key);
+    else homeSectionOverrides.add(key);
+  };
+  parent.append(section);
+  return section;
+}
+function homeReviewSection(parent,key,part,count){
+  const reviewed=part==='reviewed';
+  const section=homeSection(parent,JSON.stringify([homeStatus,key,part]),
+    reviewed?'今日已核对':'无需核对',count,'culture-review-section',!reviewed||homeReviewComplete);
+  section.dataset.reviewPart=part;
+  return section;
+}
+function bindHomeOrder(root,list){
+  const host=root.querySelector('[data-culture-grid]');
+  if(!host)return;
+  const cards=new Map([...host.querySelectorAll('.home-container')].map(el=>[el.querySelector('[data-home-open]').dataset.homeOpen,el]));
+  const arrange=()=>{
+    const sections=CultureOrder.plan(list);
+    const byStudy=CultureOrder.get()==='study';
+    const layout=document.createDocumentFragment();
+    for(const group of sections){
+      let parent=layout;
+      const key=JSON.stringify([homeStatus,CultureOrder.get(),group.key]);
+      if(sections.length>1||byStudy&&group.key?.startsWith('study:')){
+        parent=homeSection(layout,key,group.label,group.items.length,'culture-section');
+      }
+      for(const part of group.parts||[group]){
+        let area=parent;
+        if(part.key==='reviewed'||part.key==='exempt'){
+          area=homeReviewSection(parent,key,part.key,part.items.length);
+        }
+        // Separate grids keep the shorter flasks and the completed rows tightly packed.
+        let grid,lastKind;
+        for(const c of part.items){
+          const kind=byStudy?CultureOrder.kind(c):'';
+          if(!grid||lastKind!==kind){
+            grid=document.createElement('div');
+            grid.className='home-container-grid';
+            if(['培养瓶','培养皿'].includes(kind||group.key))grid.classList.add('culture-vessels');
+            area.append(grid);
+            lastKind=kind;
+          }
+          grid.append(cards.get(c.id));
+        }
+      }
+    }
+    host.replaceChildren(layout);
+  };
+  arrange();
+  CultureOrder.bind(root,arrange);
+  host.applyReview=(id,all)=>{
+    const item=all.find(c=>c.id===id),idx=list.findIndex(c=>c.id===id),card=cards.get(id);
+    const action=card?.querySelector('[data-check-culture]');
+    if(!item||idx<0||!action||!cultureCheckedToday(item))return false;
+    list[idx]=item;
+    action.outerHTML=homeReviewMarkup(item,true,true);
+    const none=card.querySelector('[data-home-action="no_operation"]');
+    if(none)none.disabled=true;
+    const markup=homeCheckProgress(all);
+    const progress=root.querySelector('#home-check-inline');
+    if(progress){
+      progress.outerHTML=markup;
+      const next=root.querySelector('#home-check-inline');
+      if(next)next.onclick=()=>switchView('work');
+    }
+    arrange();
+    return true;
+  };
+}
+
+function homeCheckProgress(all) {
+  // Use all active cultures, even when a filter or experiment hides the last pending card.
+  let total=0,checked=0;
+  for(const c of all){
+    if(c.status!=='active'||c.review_exempt||layoutOnlyPlate(c))continue;
+    total++;
+    if(cultureCheckedToday(c))checked++;
+  }
+  const pending=total-checked,complete=total>0&&pending===0;
+  if(homeSectionDay!==boot.today||homeReviewComplete!==complete){
+    homeSectionOverrides.clear();
+    homeSectionDay=boot.today;
+    homeReviewComplete=complete;
+  }
   const hint = pending ? '待核对 '+pending : '已全部核对';
-  const check = reviewable.length ? `<button type="button" class="home-check-inline ${pending ? '' : 'is-done'}" id="home-check-inline"
-       title="今日工作 · ${hint}" aria-label="今日核对 ${checked}/${reviewable.length}，${hint}，打开今日工作">
-    <span>今日核对</span><b>${checked}/${reviewable.length}</b><span class="home-check-mini-track" aria-hidden="true"><i style="width:${Math.round(checked / reviewable.length * 100)}%"></i></span></button>` : '';
+  return total ? `<button type="button" class="home-check-inline ${pending ? '' : 'is-done'}" id="home-check-inline"
+       title="今日工作 · ${hint}" aria-label="今日核对 ${checked}/${total}，${hint}，打开今日工作">
+    <span><span class="check-day-prefix">今日</span>核对</span><b>${checked}/${total}</b><span class="home-check-mini-track" aria-hidden="true"><i style="width:${Math.round(checked / total * 100)}%"></i></span></button>` : '';
+}
+function homeCultureContent() {
+  const all=displayContainers(),check=homeCheckProgress(all);
   const byContainer = homeMode === 'containers';
   let groups = [], list;
   if (byContainer) {
-    list = sortCulturesByCheck(all.filter(c => homeStatus === 'all' || c.status === homeStatus));
+    list = all.filter(c => homeStatus === 'all' || c.status === homeStatus);
   } else {
     groups = homeExperimentGroups(all);
     list = groups.map(g => homeStatus === 'active' ? {...g,members:g.members.filter(homeMemberActive)} : g)
       .filter(g => g.members.length && (homeStatus !== 'archived' || g.members.every(m => !homeMemberActive(m))));
   }
-  const html = list.length ? `<div class="${byContainer ? 'home-container-grid' : 'home-experiment-grid'}">
+  const html = list.length ? `<div ${byContainer ? 'data-culture-grid' : 'class="home-experiment-grid"'}>
     ${list.map(byContainer ? homeContainerMarkup : homeExperimentMarkup).join('')}</div>`
     : `<div class="home-empty"><h3>${!all.length ? '从第一个培养容器开始' : byContainer ? '暂无符合条件的培养容器' : '暂无符合条件的实验分组'}</h3>
       <p>${!all.length ? '新增培养瓶或孔板，填写后即可在首页查看细胞与培养记录。' : byContainer ? '可以切换显示范围，查看已保存的其他容器。' : '可在培养记录中填写“关联实验编号”，相关细胞将归入同一实验。'}</p>
       ${!all.length ? '<button type="button" class="button primary" id="home-first">＋ 新增容器</button>' : ''}</div>`;
-  return {all, groups, check, html};
+  return {all, groups, check, html, list};
 }
 
-function bindHomeCultures(root, {all, groups}) {
+function bindHomeCultures(root, {all, groups, list}) {
+  if(homeMode==='containers')bindHomeOrder(root,list);
+  if(homeMode==='experiments'){
+    for(const members of root.querySelectorAll('.home-experiment .home-members')){
+      const reviewed=[...members.querySelectorAll('[data-member-reviewed]')];
+      if(!reviewed.length)continue;
+      const section=homeReviewSection(members,'members:'+reviewed[0].dataset.homeExperiment,'reviewed',reviewed.length);
+      section.append(...reviewed);
+    }
+  }
   bindHomeActions(root);
+  if(typeof bindCultureChecks==='function')bindCultureChecks(root);
   const check = root.querySelector('#home-check-inline');
   if (check) check.onclick = () => switchView('work');
   if(!window.HomeShortcuts){
@@ -228,10 +359,12 @@ function renderHome() {
   const cell = animalMode ? null : homeCultureContent();
   const filter = animalMode ? homeAnimalFilters[homeMode] : homeStatus;
   const shortLabels = {containers:'细胞',experiments:'分组',animal_studies:'动物实验',breeding_cages:'繁殖笼'};
+  const tabIcon={containers:'culture',experiments:'records',animal_studies:'animals',breeding_cages:'animals'};
   const filterLabel = homeViews.find(([key])=>key===homeMode)[1] + '状态筛选';
   const tabs = homeViews.map(([key, label])=>{
     const current = key === homeMode;
     return `<button type="button" id="home-tab-${key}" role="tab" aria-selected="${current}" aria-controls="home-panel-${key}" tabindex="${current ? 0 : -1}" data-home-mode="${key}">
+      <svg class="nav-icon shell-icon" aria-hidden="true" width="16" height="16"><use href="#icon-${tabIcon[key]}"/></svg>
       <span class="ws-tab-label">${label}</span><span class="ws-tab-compact" aria-hidden="true">${shortLabels[key]}</span>${Object.hasOwn(homeAnimalFilters,key) ? `<span class="home-tab-badge" data-home-badge="${key}" hidden></span>` : ''}</button>`;
   }).join('');
   const panels = homeViews.map(([key])=>{
@@ -253,7 +386,7 @@ function renderHome() {
       <div class="home-toolbar-options">${cell?.check || ''}<label class="home-filter">
         <select id="home-status" aria-label="${esc(filterLabel)}">${homeFilterOptions(homeMode).map(([value,label])=>
           `<option value="${value}"${filter===value ? ' selected' : ''}>${label}</option>`).join('')}</select>
-      </label></div>
+      </label>${homeMode==='containers'&&cell.all.length>1?CultureOrder.markup():''}</div>
       ${shortcuts ? `<div class="ws-action-slot">${shortcuts.markup(homeMode)}</div>` : ''}</div>
       ${panels}</section>`;
   if (cell) bindHomeCultures(root, cell);

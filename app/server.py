@@ -286,7 +286,10 @@ def list_page_options(query):
 def make_server(data_dir=DEFAULT_DATA, port=8875, *, mobile_port=8876):
     from desk_offers import DraftOffers
     from workspace_preferences import Preferences
+    from usage_analytics import LocalUsage, local_path
     store = Store(data_dir)
+    usage = LocalUsage(local_path(store.directory))
+    store.on_usage_commit = usage.finish
     preferences = Preferences(store.directory)
     desk_ocr_available = sys.platform == 'darwin' and Path('/usr/bin/swift').is_file()
     offers = DraftOffers()
@@ -311,6 +314,8 @@ def make_server(data_dir=DEFAULT_DATA, port=8875, *, mobile_port=8876):
             pass
 
         def send(self, status, body, mime='application/json; charset=utf-8', filename=None, headers=None):
+            if status >= 400 and self.command == 'POST' and not self.mobile:
+                usage.finish(False, http_status=status)
             if not isinstance(body, bytes):
                 body = json.dumps(body, ensure_ascii=False, separators=(',', ':')).encode() if mime.startswith('application/json') else body.encode()
             if getattr(self, '_defer_response', False):
@@ -406,6 +411,8 @@ def make_server(data_dir=DEFAULT_DATA, port=8875, *, mobile_port=8876):
 
         def do_GET(self):
             path = urlparse(self.path).path
+            if path.startswith('/api/usage/'):
+                return self._do_GET_locked()
             if path.startswith('/api/') and path not in ('/api/update-check', '/api/sharing', '/api/health', '/api/version', '/api/mcp-config'):
                 with self.defer_response(), store.lock, word_templates._registry_lock:
                     if store._import_unavailable:
@@ -419,6 +426,21 @@ def make_server(data_dir=DEFAULT_DATA, port=8875, *, mobile_port=8876):
             parsed = urlparse(self.path)
             path = parsed.path
             try:
+                if path.startswith('/api/usage/'):
+                    origins = self.headers.get_all('Origin', [])
+                    if (self.mobile or origins and origins != ['http://' + self.headers['Host']]
+                            or self.headers.get('Sec-Fetch-Site') == 'cross-site'):
+                        return self.send(403, {'error':'使用分析仅在本机工作台可用'})
+                    params = parse_qs(parsed.query)
+                    if path == '/api/usage/status':
+                        return self.send(200, usage.status())
+                    if path == '/api/usage/summary':
+                        if params.get('days',['7']) not in (['7'],['14'],['30']):
+                            raise ValueError('请选择 7、14 或 30 天')
+                        return self.send(200, usage.summary(int(params.get('days',['7'])[0])))
+                    if path == '/api/usage/reports':
+                        return self.send(200, usage.reports(params.get('start',[None])[0]))
+                    return self.send(404, {'error':'统计页面不存在'})
                 if self.mobile and (path.startswith('/api/v1/') or path in ('/api/mcp-config', '/api/automation')):
                     return self.send(403, {'error': '请在电脑上管理工作台。'})
                 if path == '/cell-prep':
@@ -710,6 +732,9 @@ def make_server(data_dir=DEFAULT_DATA, port=8875, *, mobile_port=8876):
                         archive.writestr('恢复说明.txt', '数据库含完整当前记录、操作历史和每日快照。若包含 word_templates 文件夹，请一并复制到恢复目录以恢复个人模板和默认模板设置。\n将 culture.sqlite3 放入新的恢复目录；运行 python3 server.py --data-dir /恢复目录 --port 8890 验证。不要覆盖正在使用的数据库。完整步骤见程序 README.md。')
                     self.send(200, buffer.getvalue(), 'application/zip', name.replace('.sqlite3','.zip'))
                 elif path in ['/', '/index.html', '/theme.js', '/theme-dark.css', '/theme-palettes.css', '/cryo-print.js', '/groups.js', '/well-groups.js', '/well-groups.css', '/assay-groups.js', '/manual-groups.js', '/manual-groups.css', '/app.js', '/style.css', '/selection.js', '/source-picker.js', '/source-picker.css', '/replate.js', '/replate.css', '/quick-medium.js', '/quick-medium.css', '/transfer.js', '/transfer-cards.js', '/occupied-targets.js', '/occupied-targets.css', '/archived-cultures.js', '/archived-cultures.css', '/lineage-links.js', '/relocation.js', '/relocation.css', '/autocomplete.js', '/medium.js', '/medium.css','/count.js','/count.css','/workday.js','/workday.css','/home.js','/home.css','/experiments.js','/experiments.css','/result-paste.js', '/word-editions.js', '/plate-today.js', '/cryo-storage.js', '/cryo-storage.css', '/backup-import.js', '/backup-import.css', '/automation.js', '/automation.css', '/lab-drafts.js', '/animal-studies.js', '/animal-room.js', '/animal-room-cards.js', '/animal-room-actions.js', '/animal-room-reports.js', '/animal-colony.js', '/colony-pcr.js', '/gel-workbench.js', '/gel-images.js', '/animal-room-shell.css', '/animal-room.css', '/animal-room-actions.css', '/animal-room-reports.css', '/animal-colony.css', '/gel-workbench.css', '/gel-images.css',
+                        '/usage-tracker.js', '/usage-panel.js', '/usage-panel.css',
+                        '/object-copy.js', '/object-copy.css', '/object-references.js',
+                        '/object-references.css', '/quick-scope.js', '/quick-scope.css',
                         '/batch-desk.css', '/batch-desk.js', '/desk-basket.css', '/desk-basket.js', '/desk-draft.js', '/desk-files.css', '/desk-files.js', '/desk-language.js', '/document-review.css', '/document-review.js', '/first-tour.css', '/first-tour.js', '/home-shortcuts.css', '/home-shortcuts.js', '/practice-coach.js', '/practice-plate.css', '/practice-plate.js', '/practice-records.css', '/practice-records.js', '/practice-stock.css', '/practice-stock.js', '/practice-system.css', '/practice-system.js', '/practice-work.css', '/practice-work.js', '/practice.css', '/practice.js', '/provenance.css', '/provenance.js', '/recipe-versions.css', '/recipe-versions.js', '/workspace-ui.css', '/workspace-ui.js']:
                     file = ROOT / 'static' / ('index.html' if path == '/' else path[1:])
                     self.send(200, index if path in ('/','/index.html') else file.read_bytes(), STATIC_MIME[file.suffix] + '; charset=utf-8')
@@ -724,6 +749,7 @@ def make_server(data_dir=DEFAULT_DATA, port=8875, *, mobile_port=8876):
                 self.send(500, {'error':'读取失败，请检查本地服务日志'})
 
         def do_POST(self):
+            usage.reset_request()
             if not self.valid_host():return self.send(403,{'error':'工作台地址无效'})
             origins = self.headers.get_all('Origin', [])
             if self.mobile:
@@ -791,11 +817,21 @@ def make_server(data_dir=DEFAULT_DATA, port=8875, *, mobile_port=8876):
                 if self.path == '/api/document-preview':
                     from document_review import MAX_PREVIEW_JSON_BYTES
                     max_size = MAX_PREVIEW_JSON_BYTES
+                if self.path.startswith('/api/usage/'):
+                    max_size = 16384 if self.path == '/api/usage/events' else 256
                 if not 0 < size <= max_size:
                     raise ValueError('请求为空或过大')
                 data = json.loads(self.rfile.read(size))
                 if not isinstance(data, dict):
                     raise ValueError('无效请求')
+                if self.path == '/api/usage/events':
+                    return self.send(200, usage.enqueue(data))
+                if self.path == '/api/usage/settings':
+                    return self.send(200, usage.settings(data))
+                if self.path == '/api/usage/clear':
+                    return self.send(200, usage.clear(data))
+                if not self.mobile:
+                    usage.begin(self.path, data, self.headers.get('X-Lab-Actor','unknown'))
                 if self.path == '/api/workspace-preferences':
                     return self.send(200, preferences.update(data))
                 if self.path == '/api/desk-files':
@@ -1022,6 +1058,7 @@ def make_server(data_dir=DEFAULT_DATA, port=8875, *, mobile_port=8876):
         def server_close(self):
             try:
                 store.stop_history_warmup()
+                usage.close()
                 automation_scheduler.stop()
                 sharing.shutdown()
             finally:
@@ -1040,6 +1077,7 @@ def make_server(data_dir=DEFAULT_DATA, port=8875, *, mobile_port=8876):
 
     server = LocalListener(('127.0.0.1', port), Handler)
     server.store = store
+    server.usage = usage
     server.automation_scheduler = automation_scheduler
     server.api_token = token
     server.runtime_info = agent_api.write_runtime_info(store.directory, port=server.server_port, token=token)

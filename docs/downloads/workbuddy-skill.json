@@ -2,13 +2,13 @@
   "name": "lab-note",
   "zip_file": "lab-note-workbuddy-skill.zip",
   "skill_md_file": "lab-note-skill.md",
-  "size_bytes": 8738,
-  "sha256": "345042645cf156a5cdb8e3090a3f4e16e66da322cdbbe22f17152f7ef2ea4a22",
+  "size_bytes": 8737,
+  "sha256": "7c2143946bb8a7add70bdadfd9f1c0148dc1372319e988dc597daa79204fbf33",
   "files": [
     "SKILL.md",
     "scripts/lab_note_cli.py",
     "references/mcp-config.example.json",
     "references/README.md"
   ],
-  "version": "1.9.0-beta.3"
+  "version": "1.9.1-beta.1"
 }

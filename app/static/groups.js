@@ -171,12 +171,160 @@ function groupDifferenceSummary(c) {
   return differences.length?'成员差异：'+differences.join('、'):'各成员当前记录一致';
 }
 function cultureCheckedToday(c,day=boot.today){return typeof c.checked==='boolean'?c.checked:c.checked_date===day;}
+function emptyReviewPlate(c){
+  return c?.status==='active'&&!!boot.layouts?.[c.type]&&Object.keys(c.wells||{}).length>0&&
+    Object.values(c.wells).every(w=>!Object.values(w).some(Boolean));
+}
 function sortCulturesByCheck(containers,day=boot.today){
-  const rank=c=>c.status!=='active'?2:cultureCheckedToday(c,day)?1:0;
+  const rank=c=>c.status!=='active'?2:cultureCheckedToday(c,day)||c.review_exempt||layoutOnlyPlate(c)?1:0;
   return [...containers].sort((a,b)=>rank(a)-rank(b));
 }
+
+// A view preference only. Keep the underlying container and well order intact.
+const CultureOrder=(()=>{
+  const labels=new Map([['type','按容器'],['study','按实验'],['check','待核对优先'],['name','按名称'],['newest','最新创建']]);
+  const families=['培养瓶','培养皿','孔板','培养组','其他容器'];
+  const natural=new Intl.Collator('zh-CN',{numeric:true,sensitivity:'base'});
+  let scope,mode;
+  function get(){
+    const key='lab-note:culture-order:v1:'+encodeURIComponent(boot.data_dir||'')+':'+encodeURIComponent(state?.created_at||'');
+    if(key!==scope){
+      scope=key;
+      mode='type';
+      try{
+        const saved=localStorage.getItem(key);
+        if(labels.has(saved))mode=saved;
+      }catch{ /* Private browsing can restrict storage. */ }
+    }
+    return mode;
+  }
+  function set(next){
+    if(!labels.has(next)||next===get())return;
+    mode=next;
+    try{localStorage.setItem(scope,mode);}catch{ /* Keep this tab's preference. */ }
+  }
+  function family(type){
+    if(boot.layouts?.[type])return '孔板';
+    if(dishType(type))return '培养皿';
+    if(type==='培养组')return '培养组';
+    return groupType(type)?'培养瓶':'其他容器';
+  }
+  function kind(c){
+    if(c.type!=='培养组')return family(c.type);
+    const types=new Set(Object.entries(c.display_members||{})
+      .filter(([k])=>c.status!=='active'||c.wells?.[k]?.member_status!=='archived')
+      .map(([,m])=>family(m.container_type)));
+    return types.size===1?[...types][0]:'培养组';
+  }
+  // Only inspect live identifiers. Never walk record snapshots or infer an experiment from a cell name.
+  function studyIndex(){
+    const records=new Map(),plates=new Map(),sources=new Map();
+    function add(map,id,key){
+      if(!id)return;
+      if(!map.has(id))map.set(id,new Set());
+      map.get(id).add(key);
+    }
+    for(const r of state.lab_records||[]){
+      if(!r.id)continue;
+      records.set(r.id,r);
+      if(r.merged_into||!['draft','running'].includes(r.status))continue;
+      add(plates,r.plate_context?.container_id,r.id);
+      for(const p of r.additional_plate_contexts||[])add(plates,p.container_id,r.id);
+      for(const s of r.source_containers||[])add(sources,s.id,r.id);
+      for(const s of r.cell_sources||[])if(!s.snapshot_id)add(sources,s.container_id,r.id);
+    }
+    return c=>{
+      const ids=new Set(),members=new Set();
+      for(const [key,w] of Object.entries(c.wells||{})){
+        if(w.member_status==='archived')continue;
+        members.add(c.display_members?.[key]?.container_id||c.id);
+        const id=String(w.experiment||'').trim();
+        if(!w.cell||!id)continue;
+        const record=records.get(id);
+        if(record?.status!=='cancelled')ids.add(record?.merged_into||id);
+      }
+      if(!c.display_group)members.add(c.id);
+      for(const member of members)for(const id of plates.get(member)||[])ids.add(id);
+      if(!ids.size)for(const member of members)for(const id of sources.get(member)||[])ids.add(id);
+      if(!ids.size)return {key:'other',label:'未关联实验'};
+      if(ids.size>1)return {key:'multi',label:'关联多个实验'};
+      const id=ids.values().next().value;
+      return {key:'study:'+id,label:records.get(id)?.title||id};
+    };
+  }
+  function plan(items){
+    const by=get();
+    if(by==='check')return [{items:sortCulturesByCheck(items)}];
+    const grouped=by==='type'||by==='study';
+    const keys=items.map(c=>{
+      const group=grouped?kind(c):'';
+      const dims=boot.layouts?.[c.type];
+      const size=group==='孔板'&&dims?dims[0]*dims[1]:group==='培养皿'?parseInt(c.type,10)||0:0;
+      return {c,group,ended:c.status==='active'?0:1,rank:families.indexOf(group),size,
+        name:String(c.name||'').normalize('NFKC').replace(/\s+/g,''),
+        time:by==='newest'?Date.parse(c.created_at)||0:0};
+    });
+    keys.sort((a,b)=>a.ended-b.ended||a.rank-b.rank||a.size-b.size||
+      b.time-a.time||natural.compare(a.name,b.name));
+    if(!grouped)return [{items:keys.map(x=>x.c)}];
+    const lookup=studyIndex(),sections=new Map(),hasActive=keys.some(x=>!x.ended);
+    for(const {c,group,ended} of keys){
+      const study=ended?null:lookup(c);
+      const {key,label}=ended&&hasActive?{key:'ended',label:'已结束'}:
+        by==='study'&&study?study:{key:group,label:group};
+      if(!sections.has(key))sections.set(key,{key,label,lanes:new Map()});
+      const lanes=sections.get(key).lanes;
+      // Partition before grouping experiments so a reviewed member cannot move its pending siblings.
+      let lane='main';
+      if(!ended){
+        if(c.review_exempt||layoutOnlyPlate(c))lane='exempt';
+        else if(cultureCheckedToday(c))lane='reviewed';
+      }
+      if(!lanes.has(lane))lanes.set(lane,new Map());
+      const blocks=lanes.get(lane);
+      const block=by==='type'&&study?.key.startsWith('study:')?study.key:c;
+      if(!blocks.has(block))blocks.set(block,[]);
+      blocks.get(block).push(c);
+    }
+    const result=[...sections.values()].map(({key,label,lanes})=>{
+      const parts=['main','exempt','reviewed'].filter(k=>lanes.has(k))
+        .map(k=>({key:k,items:[...lanes.get(k).values()].flat()}));
+      return {key,label,parts,items:parts.flatMap(part=>part.items)};
+    });
+    if(by==='study'&&hasActive){
+      const rank=s=>s.key.startsWith('study:')?0:s.key==='ended'?2:1;
+      result.sort((a,b)=>rank(a)-rank(b)||b.items.length-a.items.length);
+    }
+    return result;
+  }
+  const sort=items=>plan(items).flatMap(s=>s.items);
+  function markup(){
+    const choice=get();
+    return `<label class="culture-sort" title="培养容器排序 · ${labels.get(choice)}">
+      <svg aria-hidden="true" width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M2 3h8M2 7h6M2 11h3M12 5v9m-3-3 3 3 3-3"/></svg>
+      <span aria-hidden="true">${labels.get(choice)}</span>
+      <select data-culture-sort aria-label="培养容器排序">${[...labels].map(([value,label])=>
+        `<option value="${value}" ${value===choice?'selected':''}>${label}</option>`).join('')}</select>
+    </label>`;
+  }
+  function bind(root,changed){
+    const input=root.querySelector('[data-culture-sort]');
+    if(!input)return;
+    input.onchange=()=>{
+      if(!labels.has(input.value)||get()===input.value)return;
+      set(input.value);
+      input.parentElement.querySelector('span').textContent=labels.get(mode);
+      input.parentElement.title='培养容器排序 · '+labels.get(mode);
+      changed();
+    };
+  }
+  return {get,set,kind,sort,plan,markup,bind};
+})();
+
 function cultureCheckMarkup(c){
   const checked=cultureCheckedToday(c),ended=c.status!=='active',empty=!Object.values(c.wells||{}).some(memberActive);
+  if(!ended && layoutOnlyPlate(c))return '<span class="muted">实验布局，无需培养核对</span>';
+  if(!checked&&empty&&emptyReviewPlate(c))return `<button type="button" class="button secondary container-check-button" data-check-culture="${esc(c.id)}" data-check-empty title="仅确认这块板当前为空，不添加操作记录">核对空板</button>`;
   return `<button type="button" class="button secondary container-check-button ${checked?'is-checked':''}" data-check-culture="${esc(c.id)}" title="${esc(c.name)}：核对整个容器 / 培养组的当前记录" ${checked||ended||empty?'disabled':''}>${ended?'培养已结束':checked?'✓ 今日已核对':empty?'填写细胞后核对':'确认今日核对'}</button>`;
 }
 

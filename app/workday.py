@@ -9,8 +9,8 @@ from state_codec import loads_state_blob, unpack_state_blob, ZLIB_PREFIX
 from record_evidence import source_containers
 from medium import merge_medium, medium_summary, number, text
 from transfer_cultivation import CULTURE_ACTIONS
-from store import TZ, current_time, layout_only_plate
-from group_units import group_quantity, member_active
+from store import TZ, current_time, layout_only_plate, empty_review_plate
+from group_units import group_quantity, member_active, well_contains_cells
 from manual_groups import display_containers
 
 ACTIVITY_NAMES={'observe':'观察','medium':'换液','medium_change':'换液','topup':'补液','treatment':'添加处理',
@@ -381,7 +381,8 @@ def event_entry(conn, row, cache=None, payload=None, stable_names=None, record_t
     else:
         containers=names([p['id']]) if p.get('id') else []
         if action=='check':
-            summary={'no_operation':'未操作，确认今日核对','experiment':'已开展实验，确认今日核对'}.get(p.get('reason'),'已检查，无新增状态变化')+'；当天已有操作仍保留'
+            summary={'no_operation':'未操作，确认今日核对','experiment':'已开展实验，确认今日核对',
+                     'empty_plate':'确认今日为空板，尚未填写细胞'}.get(p.get('reason'),'已检查，无新增状态变化')+'；当天已有操作仍保留'
         elif action=='wells':
             patch=p.get('patch',{})
             if patch.get('cell_count') and not patch['cell_count'].get('clear'):
@@ -463,8 +464,12 @@ def build_workday(conn,state,now,preloaded_entries,snapshot_revisions=None,heade
         related=[e for e in entries if related_ids.intersection(e['container_ids']) and not e['undone']]
         if c['status']!='active' and not related:continue
         active_members=[w for w in c['wells'].values() if member_active(w)] if c['status']=='active' else []
+        review_exempt = layout_only_plate(c)
         rows.append({'id':c['id'],'name':c['name'],'type':c['type'],'status':c['status'],
-                     'checked':c['checked_date']==day,'layout_only':layout_only_plate(c),'occupied':len(active_members),
+                     'checked':c['checked_date']==day and not review_exempt,
+                     'layout_only':review_exempt,'review_exempt':review_exempt,
+                     **({'empty_plate':True} if not active_members and empty_review_plate(c) else {}),
+                     'occupied':sum(well_contains_cells(w) and w.get('member_status')!='archived' for w in c['wells'].values()) if c['status']=='active' else 0,
                      'quantity':c['quantity'] if c.get('display_group') else group_quantity(c),'total_members':len(c['wells']),'active_members':len(active_members),
                      'new_today':c['created_at'][:10]==day,'operation_count':sum(e['is_operation'] and
                           ('operation_ids' not in e or not related_ids.isdisjoint(e['operation_ids'])) for e in related),

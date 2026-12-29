@@ -355,5 +355,5 @@ window.HomeShortcuts = (() => {
   document.addEventListener('close', event => {
     if (event.target.matches('dialog') && bar?.isConnected) queueMicrotask(refresh);
   }, true);
-  return {markup, bind, edit, refresh, launch};
+  return {markup, bind, edit, refresh, launch, isPinned: id => preferences().includes(id)};
 })();

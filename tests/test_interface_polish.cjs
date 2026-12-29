@@ -154,6 +154,8 @@ test('keyboard entry and rendered workbench contrast in both appearances', {
       }
 
       await page.setViewportSize({ width: 768, height: 850 });
+      await page.locator('#ws-sidebar.ws-rail').waitFor();
+      assert.equal(await page.locator('#ws-sidebar-toggle').getAttribute('aria-expanded'), 'false');
       assert.equal(await nav.getByRole('group', { name: '实验与资产' }).count(), 1);
       assert.equal(await nav.locator('#nav-group-1').evaluate(el => getComputedStyle(el).clipPath), 'inset(50%)');
 

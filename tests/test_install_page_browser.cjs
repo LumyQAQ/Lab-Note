@@ -19,7 +19,7 @@ test('installation links follow their release channel; guides and commands survi
   t.after(() => browser.close());
 
   let live = true, apiRequests = 0;
-  const tag = 'v1.9.1-beta.1';
+  const tag = 'v1.9.2-beta.1';
   const installer = github + 'download/' + tag + '/Lab-Note-' + tag + '-Windows-x64-Setup.exe';
   const errors = [];
   async function createContext(javaScriptEnabled) {
@@ -34,7 +34,7 @@ test('installation links follow their release channel; guides and commands survi
       apiRequests++;
       if (!live) return route.fulfill({status:403, json:{message:'rate limit exceeded'}});
       const names = ['Lab-Note-' + tag + '-macOS-arm64.dmg', 'Lab-Note-' + tag + '-Windows-x64-Setup.exe'];
-      return route.fulfill({json:[{tag_name:tag, name:'Desktop preview', html_url:github+'tag/'+tag,
+      return route.fulfill({json:[{tag_name:tag, name:'Lab Note 桌面版 Beta 8', html_url:github+'tag/'+tag,
         published_at:'2026-12-02T00:00:00Z', draft:false, prerelease:true,
         assets:names.map(name=>({name,browser_download_url:github+'download/'+tag+'/'+name}))}]});
     });
@@ -57,18 +57,19 @@ test('installation links follow their release channel; guides and commands survi
   await page.goto(site+'index.html#macos-portable');
   const cta=page.locator('#hero-download');
   await page.waitForFunction(wanted => document.querySelector('#hero-download').href === wanted, installer);
+  assert.equal(await page.locator('#hero-version-text').textContent(), '桌面安装版 Beta 8');
   assert.equal(await page.locator('#install-tab-mac').getAttribute('aria-selected'),'true');
   assert.ok(await page.locator('#macos-portable').isVisible());
   assert.equal(await page.locator('.version-choice-grid .is-recommended').count(),1);
-  assert.equal(await page.locator('#guide-mac-dl').getAttribute('href'),'downloads/lab-note-v1.9.0.zip');
+  assert.equal(await page.locator('#guide-mac-dl').getAttribute('href'),'downloads/lab-note-v1.9.1.zip');
 
   live=false;
   await page.reload();
   await page.waitForFunction(() => document.querySelector('#hero-download').href.endsWith('-Windows-x64-Setup.exe'));
-  assert.match(await cta.getAttribute('href'),/v1\.9\.0-beta\.3/);
-  assert.equal(await page.locator('#hero-version-text').textContent(), '桌面安装版 Beta 6');
-  assert.equal(await page.locator('#hero-mac-ver').textContent(), 'Beta 6');
-  assert.equal(await page.locator('#release-timeline-beta .release-ver').first().textContent(), 'Beta 6');
+  assert.match(await cta.getAttribute('href'),/v1\.9\.1-beta\.1/);
+  assert.equal(await page.locator('#hero-version-text').textContent(), '桌面安装版 Beta 7');
+  assert.equal(await page.locator('#hero-mac-ver').textContent(), 'Beta 7');
+  assert.equal(await page.locator('#release-timeline-beta .release-ver').first().textContent(), 'Beta 7');
   const n=apiRequests;
   await page.goto(site+'verification.html');
   assert.equal(apiRequests,n);
@@ -109,8 +110,8 @@ test('installation links follow their release channel; guides and commands survi
   const macErrors=[];
   macPage.on('pageerror',error=>macErrors.push(error.message));
   await macPage.goto(site+'index.html');
-  assert.match(await macPage.locator('#hero-download').getAttribute('href'),/lab-note-v1\.9\.0\.zip$/);
-  assert.match(await macPage.locator('#hero-version-text').textContent(),/v1\.9\.0/);
+  assert.match(await macPage.locator('#hero-download').getAttribute('href'),/lab-note-v1\.9\.1\.zip$/);
+  assert.match(await macPage.locator('#hero-version-text').textContent(),/v1\.9\.1/);
 
   // 4-palette theme preview: topbar orbs & workbench showcase cards stay synced across light/dark & reload.
   assert.equal(await macPage.locator('#site-palette-picker .site-palette-swatch').count(), 4);

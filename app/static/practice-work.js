@@ -37,16 +37,16 @@
       const board=i=>{
         const done=m.checks[i];
         return `<article class="pr-card pr-stack" data-container-card="${i}">
-          <div class="pr-line pw-between">${tag('24孔板')}${tag(done?'今日已核对':'今日待核对',!done)}</div>
+          <div class="pr-line pw-between">${tag('24孔板')}${m.home&&!done?btn('data-home-check="'+i+'"','确认核对'):tag(done?'今日已核对':'今日待核对',!done)}</div>
           <div><strong class="pr-heading">${names[i]}</strong><div class="pr-muted">${ids[i]} · 4 个有细胞的单元</div></div>
-          ${m.home?miniPlate()+btn('data-home-check="'+i+'"'+disabled(done),'未操作'):
+          ${m.home?miniPlate()+btn('data-home-none="'+i+'"'+disabled(done),'未操作'):
             `<div class="pr-muted">今日操作 ${m.events.filter(e=>e.board===i).length} 次 · 记录修改 0 次</div>
             <div class="pr-actions">${btn('data-add="'+i+'"','记录操作')}${btn('data-log="'+i+'"','日志','text')}</div>
             ${btn('data-work-check="'+i+'"'+disabled(done),done?'✓ 今日已核对':'已检查，无新增变化')}`}
         </article>`;
       };
       const logs=[...m.events.map(e=>({board:e.board,text:'观察 · '+e.wells.join('、')+' · '+esc(e.text)})),
-        ...m.checks.flatMap((x,i)=>x?[{board:i,text:x==='home'?'未操作，确认今日核对':'已检查，无新增状态变化'}]:[])];
+        ...m.checks.flatMap((x,i)=>x?[{board:i,text:x==='none'?'未操作，确认今日核对':'已检查，无新增状态变化'}]:[])];
       const progress=btn('data-progress','今日核对　'+count+'/2　·　待核对 '+(2-count));
       root.innerHTML=`<div class="pw pr-stack">
         ${m.home?heading('首页 · 细胞与容器',progress):heading('今日工作',btn('data-back-home','返回首页','text'))}
@@ -79,9 +79,9 @@
       const b=e.target.closest('button');
       if(!b||b.disabled)return;
       const d=b.dataset;
-      if('homeCheck' in d || 'workCheck' in d) {
-        const i=Number(d.homeCheck??d.workCheck);
-        m.intent={board:i,source:m.home?'home':'work'};
+      if('homeCheck' in d || 'homeNone' in d || 'workCheck' in d) {
+        const i=Number(d.homeCheck??d.homeNone??d.workCheck);
+        m.intent={board:i,source:'homeNone' in d?'none':m.home?'home':'work'};
         ctx.commit(()=>{m.checks[i]=m.intent.source;});
         render(m.home?'[data-progress]':'[data-back-home]');
         return;
@@ -115,19 +115,20 @@
     const close=['[data-cancel]','取消本次填写，返回今日工作。'];
     if(m.board!=null&&i!==2)return close;
     if(i===0){
+      if(first==='none')return recover(canUndo,'请撤销「未操作」，改用卡片上的「确认核对」。');
       if(second||first==='work'||m.events.length)return recover(canUndo,'先撤销多余的操作，只核对板 01。');
       if(!m.home)return ['[data-back-home]','先返回首页，找到练习板 01。'];
-      return first?['[data-progress]','点核对进度，查看待核对数。']:['[data-home-check="0"]','点板 01 的「未操作」，核对整板。'];
+      return first?['[data-progress]','点核对进度，查看待核对数。']:['[data-home-check="0"]','点「确认核对」，仅核对练习板 01。'];
     }
     const goWork=['[data-progress]','点核对进度，进入今日工作。'];
     const check=['[data-work-check="1"]','点「已检查，无新增变化」核对板 02。'];
     if(i===1){
-      if(first||m.events.length!==1||second==='home')return recover(canUndo,'先撤销误操作，保留原来的观察。');
+      if(first||m.events.length!==1||(second==='home'||second==='none'))return recover(canUndo,'先撤销误操作，保留原来的观察。');
       if(second)return recover(canUndo,'点撤销，让板 02 恢复待核对。');
       return m.home?goWork:check;
     }
     const e=m.events[0];
-    if(first||second==='home'||(!e&&second)||m.events.length>1||
+    if(first||(second==='home'||second==='none')||(!e&&second)||m.events.length>1||
        (e&&(e.board!==1||!same(e.wells,['B2'])||e.text!=='复查完成'))){
       return m.board!=null?close:recover(canUndo,'撤销误写，只给板 02 的 B2 记观察。');
     }
@@ -145,8 +146,8 @@
   LabPractice.register('work',{
     coach:coachWork,
     lessons:[
-      {name:'未操作也要核对',goal:'在首页将练习板 01 标为「未操作」，再从核对进度进入今日工作。练习板 02 保持待核对。',
-       hint:'「未操作」确认的是整块板。点击「今日核对」可查看两块板的状态和实际操作次数。',
+      {name:'首页直接核对',goal:'练习板 01 今天刚建立。只核对这块板，再点核对进度进入今日工作，查看剩余待核对数。',
+       hint:'卡片上方的「确认核对」保留已有操作，不添加「未操作」说明。点击「今日核对」查看进度。',
        demo:m=>m.home?['[data-home-check="0"]','[data-progress]']:['[data-container-card="0"]','.pw-stats']},
       {name:'核对后撤销',goal:'今天已检查练习板 02，没有新增变化。先核对这块板，再撤销刚才的核对。',
        hint:'在练习板 02 卡片点击「已检查，无新增变化」，再点上方「撤销」。核对前已有的观察记录会保留。',
@@ -160,12 +161,12 @@
     check(m,i,meta){
       const [first,second]=m.checks;
       if(i===0){
-        if(second||m.events.length||first==='work')return missing('请撤销多余的操作。只需在首页点击练习板 01 的「未操作」。');
+        if(second||m.events.length||first&&first!=='home')return missing('请撤销多余的操作。只需点击练习板 01 上方的「确认核对」。');
         if(!first)return missing(m.home?'':'请先返回首页，找到练习板 01。');
         return m.home?missing('已核对 1 个容器。点「今日核对」查看详情。'):passed('待核对还剩 1 个容器。没有新增实际操作。');
       }
       if(i===1){
-        if(m.events.length!==1||first||second==='home')return missing('查看两板状态，撤销多余的操作。需要核对的是练习板 02。');
+        if(m.events.length!==1||first||(second==='home'||second==='none'))return missing('查看两板状态，撤销多余的操作。需要核对的是练习板 02。');
         if(second)return missing('练习板 02 已核对。请在上方撤销这次核对。');
         return meta.undone&&m.intent?.board===1&&m.intent.source==='work'?passed('练习板 02 已恢复待核对，原来的观察仍在。'):missing();
       }

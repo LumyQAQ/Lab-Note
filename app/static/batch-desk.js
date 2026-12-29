@@ -145,7 +145,10 @@ window.BatchDesk = (() => {
     const reuseTitle=fromLog?'沿用历史计数顺序':count?'沿用上次分组':'沿用上次容器';
     const value=s=>q(s).value.trim();
     const field=(row,s)=>row.querySelector(s).value.trim();
-    const alert=m=>{q('[role=alert]').textContent=m;};
+    const alert=m=>{
+      q('[role=alert]').textContent=m;
+      if(m)window.UsageTracker?.step(d,'validation');
+    };
     d.dataset.mode=mode;
     const stamp=localMinute();
     const scope=layout?'':boards.map((c,i)=>`<label class="bd-option">
@@ -531,11 +534,13 @@ window.BatchDesk = (() => {
         const basket=window.LabBasket;
         if(!basket)throw Error('待核对清单暂不可用');
         if(basket.add(items,{revision:rev})!==true)throw Error('加入失败，请检查待核对清单。');
+        window.UsageTracker?.handoff(d);
         edited=false;d.close();basket.open();
       }catch(error){alert(error.message);}
     };
     q('#bd-back').onclick=()=>{
       if(!preview||unknown)return close();
+      window.UsageTracker?.step(d,'back');
       preview=null;q('[data-review]').hidden=true;q('[data-edit]').hidden=false;
       if(count){q('#bd-at').disabled=false;updateHint();}
       q('#bd-go').textContent='预览变更';q('#bd-back').textContent='取消';alert('');
@@ -554,6 +559,7 @@ window.BatchDesk = (() => {
           const result=await api('/api/batch-preview',{revision:rev,items});
           requestId='desk-'+Array.from(crypto.getRandomValues(new Uint32Array(4))).join('-');
           preview={items,ticket:result.ticket};
+          window.UsageTracker?.step(d,'preview');
           q('[data-edit]').hidden=true;q('[data-review]').hidden=false;
           q('[data-review]').innerHTML=`<h3>${esc(result.summary)}</h3><p>尚未写入 · 提交后作为一条记录整批撤销。</p>${reuseDiff(items)}${receipt(result)}`;
           q('#bd-go').textContent='确认整批提交';q('#bd-back').textContent='返回编辑';q('.desk-scroll').scrollTop=0;

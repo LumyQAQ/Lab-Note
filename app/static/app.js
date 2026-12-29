@@ -326,6 +326,7 @@ async function submitCommand(body) {
 async function api(path, body) {
   const result = path === '/api/command' ? await submitCommand(body) : await requestJson(path, body);
   if(path==='/api/command'&&boot){
+    globalThis.UsageTracker?.saved(body?.action);
     if(result.state)boot.state=result.state;
     if ('history_ready' in result) boot.history_ready=result.history_ready;
     if(Object.prototype.hasOwnProperty.call(result,'undo'))boot.undo=result.undo;
@@ -386,19 +387,66 @@ function activeContainers() { return displayContainers().filter(c => c.status ==
 function wellList(container) { return Object.values(container.wells).filter(w => (container.status==='archived'||frozen)?!!w.cell:memberActive(w)); }
 function activeState() { return frozen ? frozen.state : state; }
 function current() { return displayContainers(activeState()).find(c => c.id === currentId); }
-function bindCultureChecks(root){root.querySelectorAll('[data-check-culture]').forEach(button=>button.onclick=()=>confirmCultureToday(button.dataset.checkCulture));}
+function bindCultureChecks(root){
+  root.querySelectorAll('[data-check-culture]').forEach(button=>button.onclick=()=>{
+    if(!button.disabled)return confirmCultureToday(button.dataset.checkCulture,button.hasAttribute('data-check-empty')?'empty_plate':undefined);
+  });
+}
+// Take the position just before applying a response. The user may have scrolled while saving.
+function cultureViewport(){
+  if(frozen||!['home','work','today'].includes(view))return;
+  if(view==='home'&&!$('[data-culture-grid]')||view==='work'&&!$('.work-containers'))return;
+  const list=view==='today'?$('#container-cards'):null;
+  const originalId=currentId;
+  if(view==='today'&&(!list||list.querySelector('.container-card.selected')?.dataset.container!==originalId))return;
+  const page=document.scrollingElement;
+  const top=page?.scrollTop;
+  const listTop=list?.scrollTop;
+  const expanded=list?.parentElement.classList.contains('list-expanded');
+  const plateLeft=list&&$('#detail .plate-scroll')?.scrollLeft;
+  return ()=>{
+    if(list&&originalId===currentId){
+      const fresh=$('#container-cards');
+      if(fresh!==list)fresh?.restoreList?.(expanded,listTop);
+      else if(list.scrollTop!==listTop)list.scrollTop=listTop;
+      const plate=$('#detail .plate-scroll');
+      if(plate&&plateLeft!=null&&plate.scrollLeft!==plateLeft)plate.scrollLeft=plateLeft;
+    }
+    if(page&&page.scrollTop!==top)page.scrollTop=top;
+  };
+}
+function refreshReview(id){
+  const host=view==='home'?$('[data-culture-grid]'):view==='today'?$('#container-cards'):null;
+  if(!host?.applyReview)return render();
+  const restore=cultureViewport();
+  if(!host.applyReview(id,displayContainers()))return render();
+  window.WorkspaceUI?.sync();
+  restore?.();
+}
 async function confirmCultureToday(id,reason){
   if(busy||frozen)return;
   if(dirty){toast('请先保存当前修改，再确认今日核对。',true);return;}
-  if(reason!==undefined&&!['no_operation','experiment'].includes(reason)){toast('请选择有效的今日核对原因。',true);return;}
+  if(reason!==undefined&&!['no_operation','experiment','empty_plate'].includes(reason)){toast('请选择有效的今日核对原因。',true);return;}
   const container=displayContainers().find(c=>c.id===id);
-  if(!container||container.status!=='active'||!Object.values(container.wells||{}).some(memberActive)){toast('只能核对已填写细胞的在培养容器。',true);return;}
+  if(!container||container.status!=='active'||(reason==='empty_plate'?!emptyReviewPlate(container):!Object.values(container.wells||{}).some(memberActive))){
+    toast('当前容器不符合核对条件，请刷新后再试。',true);return;
+  }
+  if(container.checked_date===boot.today)return;
   const payload={id};if(reason!==undefined)payload.reason=reason;
   busy=true;
-  document.querySelectorAll('[data-check-culture],[data-home-action],[data-home-medium]').forEach(button=>button.disabled=true);
-  try{const result=await api('/api/command',{action:'check',payload,revision:state.revision});state=result.state;busy=false;render();toast('该培养记录已核对，已排到待核对记录之后，仍可继续编辑。');}
-  catch(error){toast(error.message,true);busy=false;render();}
-  finally{busy=false;renderUndoControl();}
+  const enabled=[...document.querySelectorAll('[data-check-culture],[data-home-action],[data-home-medium]')].filter(b=>!b.disabled);
+  enabled.forEach(b=>b.disabled=true);
+  try{
+    const result=await api('/api/command',{action:'check',payload,revision:state.revision});
+    state=result.state;
+  }catch(error){toast(error.message,true);return;}
+  finally{
+    busy=false;
+    enabled.forEach(b=>b.disabled=false);
+    renderUndoControl();
+  }
+  refreshReview(id);
+  toast('今日已核对，仍可继续编辑。');
 }
 function shortTime(value) { return value.slice(0,16).replace('T',' '); }
 function typeBadge(c) { return `<span class="pill">${esc(groupTypeLabel(c))}</span>`; }
@@ -406,8 +454,16 @@ function emptyGraphic() { return `<div class="empty-plate" aria-hidden="true">${
 function todayStats() {
   const active = activeContainers(), count = active.reduce((n,c) => n + wellList(c).length, 0);
   const cells = new Set(active.flatMap(c => wellList(c).flatMap(w => (w.components||[w]).map(p=>p.cell))));
-  const checked = active.filter(c => c.checked_date === boot.today).length;
-  return `<div class="stats"><div class="stat"><b>${active.length.toString().padStart(2,'0')}</b><span>培养容器</span><small>${count} 个已填写培养单元</small></div><div class="stat"><b>${cells.size.toString().padStart(2,'0')}</b><span>细胞种类</span><small>按细胞名称汇总</small></div><div class="stat"><b>${checked.toString().padStart(2,'0')}<span> / ${active.length}</span></b><span>今日已核对</span><small>${esc(archiveScheduleLabel())}</small></div></div>`;
+  const reviewable = active.filter(c => !layoutOnlyPlate(c));
+  const checked = reviewable.filter(c => c.checked_date === boot.today).length;
+  const metric=(icon,label,value,caption)=>`<div class="stat">
+    <span class="stat-label"><svg class="shell-icon nav-icon" width="16" height="16" aria-hidden="true"><use href="#icon-${icon}"/></svg>${label}</span>
+    <b>${value}</b><small>${caption}</small></div>`;
+  return `<div class="stats" aria-label="在培养概览">
+    ${metric('culture','培养容器',active.length,count+' 个已填写培养单元')}
+    ${metric('records','细胞种类',cells.size,'按细胞名称汇总')}
+    ${metric('work','今日已核对',checked+'<span> / '+reviewable.length+'</span>',reviewable.length?'待核对 '+(reviewable.length-checked)+' 项':'暂无需核对的容器')}
+  </div>`;
 }
 async function switchView(next) {
   if (automationSaving) { toast('正在保存自动任务设置，请稍候。'); return; }
@@ -423,6 +479,9 @@ function enterView(next) {
   if(next==='today'){const c=displayContainers().find(c=>c.id===currentId);if(groupType(c?.type))selected=new Set(groupDefaultSelection(c));}
 }
 function render() {
+  const restoreViewport=cultureViewport();
+  const viewChanged=$('.sidebar .nav.active')?.dataset.view!==view;
+  window.UsageTracker?.navigate(view);
   window.WorkspaceUI?.sync();
   window.LabRecovery?.refreshTop();
   document.querySelectorAll('[data-view], [data-mobile-view]').forEach(button => {
@@ -431,10 +490,7 @@ function render() {
     if (active) button.setAttribute('aria-current', 'page');
     else button.removeAttribute('aria-current');
   });
-  const title = $('#view-title');
-  const label = $('.sidebar .nav.active').textContent.trim();
-  const viewChanged = title.textContent !== label;
-  title.textContent = label;
+  const label = $('.sidebar .nav.active').getAttribute('aria-label') || $('.sidebar .nav.active').title;
   document.title = label + ' · Lab Note';
   const moreActive = !!$('#mobile-more-sheet [aria-current="page"]');
   moreButton.classList.toggle('active', moreActive);
@@ -454,7 +510,7 @@ function render() {
   if (viewChanged && !modalOpen()) {
     $('#main').focus({preventScroll: true});
     window.scrollTo(0, 0);
-  }
+  } else restoreViewport?.();
   maybeShowUpdatePrompt();
 }
 function openHomeTarget(id,keys){
@@ -478,7 +534,7 @@ function experimentSelection(c,id){
   const active=c?.status==='active'?keys.filter(k=>memberActive(c.wells[k])):[];return active.length?active:keys;
 }
 function renderToday() {
-  $('#content').innerHTML = `<div class="today-top-compact">${todayStats()}<div class="section-head"><div><h2>今天的培养</h2><span class="muted">${esc(archiveScheduleLabel())} · 实际操作发生后填写；未核对记录保留标记。<button class="text-button" id="go-history">历史日记 ↗</button></span></div><div class="actions"><button class="button secondary" id="merge-cultures">手动合并培养组</button><button class="button secondary" id="save-snapshot">保存快照</button><button class="button secondary" id="confirm-day" ${!activeContainers().length?'disabled':''}>✓ 全部核对并保存快照</button><button class="button primary" id="add-container">＋ 新增容器</button></div></div></div>${experimentFilter?`<div class="notice">关联实验：${esc(experimentFilter)} · 已定位相关容器和孔位<button class="text-button" id="clear-experiment-filter">显示全部培养</button></div>`:''}<div id="cultures"></div>`;
+  $('#content').innerHTML = `<div class="today-top-compact"><div class="section-head"><div><h2>培养总览</h2><span class="muted">${esc(archiveScheduleLabel())} · 未核对标记保留　<button class="text-button" id="go-history">历史日记 ↗</button></span></div><div class="actions"><button class="button secondary" id="merge-cultures">手动合并培养组</button><button class="button secondary" id="save-snapshot">保存快照</button><button class="button secondary" id="confirm-day" ${!activeContainers().length?'disabled':''}>✓ 全部核对并保存快照</button><button class="button primary" id="add-container">＋ 新增容器</button></div></div>${todayStats()}</div>${experimentFilter?`<div class="notice">关联实验：${esc(experimentFilter)} · 已定位相关容器和孔位<button class="text-button" id="clear-experiment-filter">显示全部培养</button></div>`:''}<div id="cultures"></div>`;
   if($('#clear-experiment-filter'))$('#clear-experiment-filter').onclick=()=>{if(!canLeave())return;dirty=false;experimentFilter='';selected.clear();renderToday();};
   $('#add-container').onclick = showCreate;
   $('#merge-cultures').onclick = () => openManualGroup();
@@ -488,17 +544,18 @@ function renderToday() {
   renderCultures();
 }
 function filterCulturesList(all) {
-  return sortCulturesByCheck(all.filter(c => (!experimentFilter||Object.values(c.wells).some(w=>w.cell&&w.experiment===experimentFilter)) && (statusFilter === 'all' || c.status === statusFilter) && [c.name,c.id,...Object.values(c.display_members||{}).flatMap(m=>[m.container_name,m.container_id]),...wellList(c).map(w => w.cell)].join(' ').toLowerCase().includes(search.toLowerCase())));
+  const filtered = all.filter(c => (!experimentFilter||Object.values(c.wells).some(w=>w.cell&&w.experiment===experimentFilter)) && (statusFilter === 'all' || c.status === statusFilter) && [c.name,c.id,...Object.values(c.display_members||{}).flatMap(m=>[m.container_name,m.container_id]),...wellList(c).map(w => w.cell)].join(' ').toLowerCase().includes(search.toLowerCase()));
+  return frozen?sortCulturesByCheck(filtered):CultureOrder.sort(filtered);
 }
 function containerCardsMarkup(list) {
   return list.map(c => {
     const wells = wellList(c), days = [...new Set(wells.map(wellDayLabel))];
-    const checked = c.checked_date === (frozen?.date || boot.today);
-    return `<div class="container-card-wrap"><button class="container-card ${c.id===currentId?'selected':''}" data-container="${esc(c.id)}"><div class="card-top">${typeBadge(c)}<span class="pill ${c.status==='archived'?'':checked?'green is-info':'amber is-pending'}">${c.status==='archived'?'已结束':checked?'已核对':'待核对'}</span></div><h3>${esc(c.name)}</h3><p class="cell-names">${esc([...new Set(wells.map(w => w.cell))].join(' · ') || '尚未填写细胞')}</p><p>${days.length?days.join(' / '):'Day —'} · ${wells.length}/${Object.keys(c.wells).length} ${boot.layouts[c.type]?'孔':'个培养单元'}</p>${groupQuantity(c)>1?`<p class="group-status-summary">${groupCounts(c).active} 在培养 · ${groupCounts(c).ended} 已结束${groupCounts(c).empty?' · '+groupCounts(c).empty+' 待填写':''}</p>`:''}<p>${esc(c.location||'未填写位置')}</p></button>${frozen?'':cultureCheckMarkup(c)}</div>`;
+    const cells=[...new Set(wells.map(w=>w.cell))].join(' · ')||'尚未填写细胞';
+    return `<div class="container-card-wrap"><button class="container-card ${c.id===currentId?'selected':''}" data-container="${esc(c.id)}"><div class="card-top">${typeBadge(c)}<span class="state-badges" role="group" aria-label="培养与核对状态"><span class="state-badge ${c.status==='active'?'is-active':''}">${c.status==='active'?'在培养':'已结束'}</span>${c.status==='active'&&layoutOnlyPlate(c)?'<span class="state-badge">无需培养核对</span>':c.status==='active'?`<span class="state-badge ${c.checked_date===(frozen?.date||boot.today)?'pill green is-info':'pill amber is-pending'}">${frozen?'当日':'今日'}${c.checked_date===(frozen?.date||boot.today)?'已核对':'待核对'}</span>`:''}</span></div><h3>${esc(c.name)}</h3>${cells!==c.name?`<p class="cell-names" title="${esc(cells)}">${esc(cells)}</p>`:''}<p>${days.length?days.join(' / '):'Day —'} · ${boot.layouts[c.type]&&Object.values(c.wells).some(plateWellLayout)?plateContentsSummary(c):wells.length+'/'+Object.keys(c.wells).length+' '+(boot.layouts[c.type]?'孔':'个培养单元')}</p>${groupQuantity(c)>1?`<p class="group-status-summary">${groupCounts(c).active} 在培养 · ${groupCounts(c).ended} 已结束${groupCounts(c).empty?' · '+groupCounts(c).empty+' 待填写':''}</p>`:''}${c.location&&!/^[\s—–-]*$/.test(c.location)?`<p>${esc(c.location)}</p>`:''}</button>${window.ObjectCopy?.container(c)??''}${frozen?'':cultureCheckMarkup(c)}</div>`;
   }).join('') || '<div class="no-match">没有符合条件的容器</div>';
 }
 function renderCultures() {
-  const all = displayContainers(activeState());
+  let all = displayContainers(activeState());
   if (!all.length) {
     if (frozen) {
       $('#cultures').innerHTML = '<div class="panel"><h3>这份快照中没有培养容器</h3><p class="muted">历史记录为只读。要新增容器，请返回“当前培养”。</p></div>';
@@ -509,10 +566,47 @@ function renderCultures() {
   }
   const list = filterCulturesList(all);
   if (!list.some(c => c.id === currentId)) { currentId = list[0]?.id; selected=new Set(experimentFilter?experimentSelection(list[0],experimentFilter):(groupType(list[0]?.type)?groupDefaultSelection(list[0]):[])); }
-  $('#cultures').innerHTML = `<div class="cultures-layout"><div class="container-list"><div class="list-top"><span id="container-list-count">容器 / ${list.length}</span><select aria-label="培养状态筛选" id="status-filter"><option value="active">在培养</option><option value="archived">已结束</option><option value="all">全部</option></select></div><input class="search" id="search" aria-label="搜索容器或细胞" placeholder="搜索容器、编号或细胞…" value="${esc(search)}"><div class="mobile-container-bar"><label>当前容器<select id="mobile-container-select" ${list.length ? '' : 'disabled'} aria-label="快速切换容器">${list.map(c=>`<option value="${esc(c.id)}" ${c.id===currentId?'selected':''}>${esc(c.name)} · ${esc(groupTypeLabel(c))}</option>`).join('')}</select></label></div><div id="container-cards">${containerCardsMarkup(list)}</div></div><div id="detail"></div></div>`;
-  const bindContainerCards = () => {
+  $('#cultures').innerHTML = `<div class="mobile-container-bar"><label>当前容器<select id="mobile-container-select" ${list.length ? '' : 'disabled'} aria-label="快速切换容器">${list.map(c=>`<option value="${esc(c.id)}" ${c.id===currentId?'selected':''}>${esc(c.name)} · ${esc(groupTypeLabel(c))}</option>`).join('')}</select></label><button type="button" id="culture-list-toggle" class="button secondary" aria-controls="container-cards" aria-expanded="false">展开列表</button></div><div class="cultures-layout"><div class="container-list"><div class="list-top"><span id="container-list-count">容器 / ${list.length}</span>${!frozen&&all.length>1?CultureOrder.markup():''}<select aria-label="培养状态筛选" id="status-filter"><option value="active">在培养</option><option value="archived">已结束</option><option value="all">全部</option></select></div><input class="search" id="search" aria-label="搜索容器或细胞" placeholder="搜索容器、编号或细胞…" value="${esc(search)}"><div id="container-cards">${containerCardsMarkup(list)}</div></div><div id="detail"></div></div>`;
+  const listToggle=$('#culture-list-toggle');
+  const expandList=open=>{
+    $('#cultures .container-list').classList.toggle('list-expanded',open);
+    listToggle.setAttribute('aria-expanded',String(open));
+    listToggle.textContent=open?'收起列表':'展开列表';
+  };
+  listToggle.onclick=()=>expandList(listToggle.getAttribute('aria-expanded')!=='true');
+  if(!list.length)expandList(true);
+  const cardList=$('#container-cards');
+  let restoredSize;
+  cardList.restoreList=(expanded,top)=>{
+    expandList(expanded);
+    cardList.scrollTop=top;
+    restoredSize=[cardList.clientWidth,cardList.clientHeight];
+  };
+  const revealCurrentCard=()=>{
+    const cards=cardList,button=cards.querySelector('.container-card.selected');
+    if(!button||!cards.clientHeight||cards.scrollHeight<=cards.clientHeight)return;
+    const card=button.parentElement,top=card.offsetTop;
+    if(top<cards.scrollTop||top+card.offsetHeight>cards.scrollTop+cards.clientHeight){
+      cards.scrollTop=top-Math.max(0,(cards.clientHeight-card.offsetHeight)/2);
+    }
+  };
+  if(typeof ResizeObserver!=='undefined'){
+    const observer=new ResizeObserver(()=>{
+      if(!cardList.isConnected){observer.disconnect();return;}
+      // Its first notification after a sync isn't a user resize.
+      if(restoredSize){
+        const [width,height]=restoredSize;
+        restoredSize=null;
+        if(cardList.clientWidth===width&&cardList.clientHeight===height)return;
+      }
+      revealCurrentCard();
+    });
+    observer.observe(cardList);
+  }
+  const bindContainerCards = (reveal=true) => {
     document.querySelectorAll('#container-cards [data-container]').forEach(b => b.onclick = () => { if (!canLeave())return;dirty=false;currentId=b.dataset.container;const c=current();selected=new Set(experimentFilter?experimentSelection(c,experimentFilter):(groupType(c.type)?groupDefaultSelection(c):[]));renderCultures(); });
     bindCultureChecks($('#container-cards'));
+    if(reveal)revealCurrentCard();
   };
   const syncMobileSelect = nextList => {
     const sel = $('#mobile-container-select');
@@ -520,6 +614,27 @@ function renderCultures() {
     sel.innerHTML = nextList.map(c=>`<option value="${esc(c.id)}" ${c.id===currentId?'selected':''}>${esc(c.name)} · ${esc(groupTypeLabel(c))}</option>`).join('');
     sel.value = currentId || '';
     sel.disabled = !nextList.length;
+  };
+  if(!frozen)cardList.applyReview=(id,updated)=>{
+    const item=updated.find(c=>c.id===id);
+    if(!item||!cultureCheckedToday(item))return false;
+    all=updated;
+    const next=filterCulturesList(all);
+    const nodes=new Map([...cardList.querySelectorAll('[data-container]')].map(b=>[b.dataset.container,b.closest('.container-card-wrap')]));
+    if(!nodes.has(id)||next.length!==nodes.size||next.some(c=>!nodes.has(c.id)))return false;
+    const template=document.createElement('template');
+    template.innerHTML=containerCardsMarkup([item]);
+    nodes.set(id,template.content.firstElementChild);
+    cardList.replaceChildren(...next.map(c=>nodes.get(c.id)));
+    bindContainerCards(false);
+    syncMobileSelect(next);
+    if(id===currentId){
+      const check=$('#detail [data-check-culture]');
+      if(check)check.outerHTML=cultureCheckMarkup(item);
+    }
+    const stats=$('.today-top-compact .stats');
+    if(stats)stats.outerHTML=todayStats();
+    return true;
   };
   const applySearch = nextValue => {
     if (!searchInput.isConnected || nextValue === search) return;
@@ -543,6 +658,14 @@ function renderCultures() {
     syncMobileSelect(nextList);
     if (switching) renderDetail();
   };
+  if(!frozen)CultureOrder.bind($('#cultures'),()=>{
+    const next=filterCulturesList(all);
+    const cards=$('#container-cards');
+    const nodes=new Map([...cards.querySelectorAll('[data-container]')].map(b=>[b.dataset.container,b.closest('.container-card-wrap')]));
+    for(const c of next)cards.append(nodes.get(c.id));
+    syncMobileSelect(next);
+    revealCurrentCard();
+  });
   $('#status-filter').value = statusFilter;
   $('#status-filter').onchange = e => { if (!canLeave()) {e.target.value=statusFilter;return;} dirty=false;statusFilter=e.target.value;renderCultures(); };
   if ($('#mobile-container-select')) $('#mobile-container-select').onchange = e => {
@@ -553,6 +676,7 @@ function renderCultures() {
   };
   let searchTimer = null, composingSearch = false;
   const searchInput = $('#search');
+  searchInput.addEventListener?.('focus',()=>{if(listToggle.offsetWidth)expandList(true);});
   searchInput.addEventListener?.('compositionstart', () => { clearTimeout(searchTimer); composingSearch = true; });
   searchInput.addEventListener?.('compositionend', e => { composingSearch = false; applySearch(e.target.value); });
   searchInput.oninput = e => {
@@ -608,7 +732,7 @@ function renderDetail() {
   if(!readonly&&typeof wellGroupSelection==='function')selected=wellGroupSelection(c,selected);
   const grouped=groupType(c.type)&&groupQuantity(c)>1;
   if(plateInteraction.id!==c.id||readonly)plateInteraction={id:c.id,mode:'select'};
-  $('#detail').innerHTML = `<article class="detail"><div class="detail-head"><div><span class="eyebrow">${esc(c.id)}</span><h2>${esc(c.name)}</h2><p>${esc(c.location||'未填写位置')} · ${esc(groupTypeLabel(c))}${boot.layouts[c.type]?' · '+boot.layouts[c.type].join(' 行 × ')+' 列':''}</p>${!frozen?'<div class="detail-utility-links"><button class="text-button" id="container-journal">操作日志</button></div>':''}</div><div class="detail-actions">${!frozen?`${cultureCheckMarkup(c)}<button class="button primary" id="transfer-container" ${c.status!=='active'||!wellList(c).length?'disabled':''}>传代 / 开展实验</button><button class="button secondary" id="container-activity" ${c.status!=='active'?'disabled':''}>＋ 追加操作</button><details class="detail-more-menu"><summary class="button secondary">更多 ▾</summary><div class="detail-more-list"><button class="text-button" id="container-lineage">流转记录</button><button class="text-button" id="rename-container">${c.display_group?'编辑分组':'编辑信息'}</button>${c.display_group?'<button class="text-button" id="unmerge-container">取消显示合并</button>':''}<button class="text-button" id="archive-container">${c.status==='active'?'结束培养':'恢复培养'}</button></div></details>`:'<span class="pill amber">历史只读</span>'}</div></div>${!readonly?`<div class="culture-quick-actions"><span class="muted">常用操作</span>${typeof quickMediumButtons==='function'?quickMediumButtons(c):''}<button type="button" class="button secondary" id="quick-replate" ${!wellList(c).length?'disabled':''}>传代 / 移孔 / 扩孔</button></div>`:''}<div class="detail-body"><div class="plate-area"><div class="plate-top"><span>${grouped?'选择瓶 / 皿成员':readonly?'查看孔位记录':plateInteraction.mode==='select'?'点击或拖动 · 框选多个孔':'拖动所选孔组 · '+(plateInteraction.mode==='copy'?'复制':'移动')}</span><span>${boot.layouts[c.type]?plateContentsSummary(c):wellList(c).length+' / '+Object.keys(c.wells).length+' 已填写'}</span></div>${wellGroupToolsMarkup(c,readonly)}${boot.layouts[c.type]?'<div class="plate-hover-readout" id="plate-hover-readout" aria-live="polite">悬停或聚焦孔位查看详情</div>':''}${plateMarkup(c,readonly)}<div class="selection-tools"><button id="select-all">${grouped?readonly?'选择全部历史成员':'选择全部在培养 / 待填写成员':'全选'}</button><button id="select-filled">选择已填写</button><button id="deselect">取消选择</button>${grouped&&!frozen?`<button type="button" id="end-group-members" ${![...selected].some(k=>memberActive(c.wells[k]))||readonly?'disabled':''}>结束所选瓶 / 皿</button><button type="button" id="restore-group-members" ${![...selected].some(k=>c.wells[k].cell&&(c.status==='archived'||c.wells[k].member_status==='archived'))?'disabled':''}>恢复所选瓶 / 皿</button>`:''}${!readonly&&boot.layouts[c.type]?`<span class="plate-mode-switch" role="group" aria-label="孔板鼠标操作模式">${[['select','框选'],['copy','孔位复制'],['move','孔位移动']].map(([mode,label])=>`<button type="button" data-plate-mode="${mode}" class="${plateInteraction.mode===mode?'active':''}" aria-pressed="${plateInteraction.mode===mode}">${label}</button>`).join('')}</span><button id="relocate-wells">跨孔板复制 / 移动 ↗</button>`:''}</div>${wellGroupDirectoryMarkup(c,readonly)}<div class="legend"><span><i></i>已填写</span><span><i class="empty"></i>空孔</span><span><i class="selected"></i>选中</span></div><p class="plate-help" id="inline-placement-hint" aria-live="polite">${grouped?'默认选中全组在培养成员，可取消选择后单独选择几瓶。已结束成员保留只读记录，可恢复后继续填写。':readonly?'点击一个或多个孔，查看当时的细胞与处理记录。':'按住鼠标从一个孔拖到另一个孔，可框选整片区域。点击行号或列号可批量选择；勾选的字段才会写入。'}</p></div><aside class="inspector" id="inspector">${!readonly&&boot.layouts[c.type]?window.PlateToday?.markup(c)||'':''}<div id="selected-well-inspector"></div></aside></div></article>`;
+  $('#detail').innerHTML = `<article class="detail"><div class="detail-head"><div><span class="object-copy-label"><span class="eyebrow numeric-id">${esc(c.id)}</span>${window.ObjectCopy?.container(c)??''}</span>${c.display_group?'<span class="state-badge is-info">显示合并</span>':''}<h2>${esc(c.name)}</h2><p>${c.location&&!/^[\s—–-]*$/.test(c.location)?esc(c.location)+' · ':''}${esc(groupTypeLabel(c))}${boot.layouts[c.type]?' · '+boot.layouts[c.type].join(' 行 × ')+' 列':''}</p>${!frozen?'<div class="detail-utility-links"><button class="text-button" id="container-journal">操作日志</button></div>':''}</div><div class="detail-actions">${!frozen?`${cultureCheckMarkup(c)}<button class="button primary" id="transfer-container" ${c.status!=='active'||!wellList(c).length?'disabled':''}>传代 / 开展实验</button><button class="button secondary" id="container-activity" ${c.status!=='active'?'disabled':''}>＋ 追加操作</button><details class="detail-more-menu"><summary class="button secondary">更多 ▾</summary><div class="detail-more-list"><button class="text-button" id="container-lineage">流转记录</button><button class="text-button" id="rename-container">${c.display_group?'编辑分组':'编辑信息'}</button>${c.display_group?'<button class="text-button" id="unmerge-container">取消显示合并</button>':''}<button class="text-button" id="archive-container">${c.status==='active'?'结束培养':'恢复培养'}</button></div></details>`:'<span class="pill amber">历史只读</span>'}</div></div>${!readonly?`<div class="culture-quick-actions"><span class="muted">常用操作</span>${typeof quickMediumButtons==='function'?quickMediumButtons(c):''}<button type="button" class="button secondary" id="quick-replate" ${!wellList(c).length?'disabled':''}>传代 / 移孔 / 扩孔</button></div>`:''}<div class="detail-body"><div class="plate-area"><div class="plate-top"><button type="button" class="button secondary well-jump-edit" id="jump-well-editor" aria-controls="inspector" hidden>编辑所选 ↓</button><span>${grouped?'选择瓶 / 皿成员':readonly?'查看孔位记录':plateInteraction.mode==='select'?'点击或拖动 · 框选多个孔':'拖动所选孔组 · '+(plateInteraction.mode==='copy'?'复制':'移动')}</span><span>${boot.layouts[c.type]?plateContentsSummary(c):wellList(c).length+' / '+Object.keys(c.wells).length+' 已填写'}</span></div>${wellGroupToolsMarkup(c,readonly)}${boot.layouts[c.type]?'<div class="plate-hover-readout" id="plate-hover-readout" aria-live="polite">悬停或聚焦孔位查看详情</div>':''}${plateMarkup(c,readonly)}<div class="selection-tools"><button id="select-all">${grouped?readonly?'选择全部历史成员':'选择全部在培养 / 待填写成员':'全选'}</button><button id="select-filled">选择已填写</button><button id="deselect">取消选择</button>${grouped&&!frozen?`<button type="button" id="end-group-members" ${![...selected].some(k=>memberActive(c.wells[k]))||readonly?'disabled':''}>结束所选瓶 / 皿</button><button type="button" id="restore-group-members" ${![...selected].some(k=>c.wells[k].cell&&(c.status==='archived'||c.wells[k].member_status==='archived'))?'disabled':''}>恢复所选瓶 / 皿</button>`:''}${!readonly&&boot.layouts[c.type]?`<span class="plate-mode-switch" role="group" aria-label="孔板鼠标操作模式">${[['select','框选'],['copy','孔位复制'],['move','孔位移动']].map(([mode,label])=>`<button type="button" data-plate-mode="${mode}" class="${plateInteraction.mode===mode?'active':''}" aria-pressed="${plateInteraction.mode===mode}">${label}</button>`).join('')}</span><button id="relocate-wells">跨孔板复制 / 移动 ↗</button>`:''}</div>${wellGroupDirectoryMarkup(c,readonly)}<div class="legend"><span><i></i>已填写</span><span><i class="empty"></i>空孔</span><span><i class="selected"></i>选中</span></div><p class="plate-help" id="inline-placement-hint" aria-live="polite">${grouped?'默认选中全组在培养成员，可取消选择后单独选择几瓶。已结束成员保留只读记录，可恢复后继续填写。':readonly?'点击一个或多个孔，查看当时的细胞与处理记录。':'按住鼠标从一个孔拖到另一个孔，可框选整片区域。点击行号或列号可批量选择；勾选的字段才会写入。'}</p></div><aside class="inspector" id="inspector" aria-label="所选培养单元检查器">${!readonly&&boot.layouts[c.type]?window.PlateToday?.markup(c)||'':''}<div id="selected-well-inspector"></div></aside></div></article>`;
   if (!frozen) {
     $('#archive-container').onclick = async () => { if(!canLeave())return;if(!confirm(c.status==='active'?'结束此容器的培养？记录和历史仍会保留。':'恢复此容器？原 Day 0 保留；若已重新复苏或传代，请随后更新起始日期。'))return;await command('status',{id:c.id,status:c.status==='active'?'archived':'active'}); };
     $('#rename-container').onclick = openContainerEditor;
@@ -616,7 +740,7 @@ function renderDetail() {
       const tools = $('#detail .detail-utility-links');
       if (tools) {
         tools.insertAdjacentHTML('beforeend', LabBasket.button('快速记录','text-button'));
-        LabBasket.bind(tools,{id:c.id,get wells(){return [...selected];}});
+        LabBasket.bind(tools,()=>({id:c.id,wells:[...selected]}));
       }
     }
     if(c.display_group)$('#unmerge-container').onclick=()=>unmergeManualGroup(c.id);
@@ -669,7 +793,12 @@ function renderDetail() {
   document.querySelectorAll('[data-plate-mode]').forEach(b=>b.onclick=()=>{if(busy||!canLeave())return;dirty=false;plateInteraction={id:c.id,mode:b.dataset.plateMode};renderDetail();});
   if(typeof bindWellGroupControls==='function')bindWellGroupControls(c,readonly,selectKeys);
   bindCultureChecks($('#detail'));
-  if(!readonly&&boot.layouts[c.type])window.PlateToday?.bind(c);
+  if(!readonly&&boot.layouts[c.type]){
+    const launch=$('#inspector .plate-today');
+    const quick=$('#detail .culture-quick-actions');
+    if(launch?.children.length===1&&quick)quick.append(launch);
+    window.PlateToday?.bind(c);
+  }
   renderInspector(c, readonly);
 }
 const plateVolumeFields = [
@@ -921,28 +1050,127 @@ function bindPlateContentsEditor(c,keys,wells) {
   };
   refresh();
 }
+function bindWellEditorNavigation(root){
+  const scroller=root.querySelector('.well-edit-scroll');
+  if(!scroller?.addEventListener)return;
+  const back=root.querySelector('[data-back-plate]');
+  if(back)back.onclick=()=>{
+    const plate=$('#detail .plate-area');
+    plate.scrollIntoView({block:'start'});
+    $('#jump-well-editor')?.focus({preventScroll:true});
+  };
+  const nav=root.querySelector('.well-edit-nav');
+  if(!nav)return;
+  const links=[...nav.querySelectorAll('[data-edit-jump]')].map(button=>({
+    button,section:root.querySelector('#'+button.dataset.editJump)
+  })).filter(item=>item.section);
+  let activeLink=null;
+  function highlight(current){
+    if(current===activeLink)return;
+    activeLink=current;
+    for(const link of links){
+      if(link===current)link.button.setAttribute('aria-current','location');
+      else link.button.removeAttribute('aria-current');
+    }
+  }
+  let lastTop=0;
+  const offset=link=>link.section.getBoundingClientRect().top-scroller.getBoundingClientRect().top;
+  for(const link of links)link.button.onclick=()=>{
+    const panel=$('#inspector');
+    if(window.matchMedia('(max-width:619px)').matches){
+      link.section.scrollIntoView({block:'start'});
+    }else{
+      if(panel.getBoundingClientRect().bottom>window.innerHeight)panel.scrollIntoView({block:'start'});
+      scroller.scrollTop=link===links[0]?0:scroller.scrollTop+offset(link)-8;
+    }
+    lastTop=scroller.scrollTop;
+    highlight(link);
+    // Move keyboard navigation to the section without focusing an input on touch screens.
+    link.section.tabIndex=-1;
+    link.section.focus({preventScroll:true});
+  };
+  function syncJump(){
+    lastTop=scroller.scrollTop;
+    const atEnd=lastTop>0&&Math.ceil(lastTop+scroller.clientHeight)>=scroller.scrollHeight;
+    highlight(atEnd?links.at(-1):links.filter(link=>offset(link)<=12).at(-1)||links[0]);
+  }
+  scroller.addEventListener('scroll',()=>{if(scroller.scrollTop!==lastTop)syncJump();},{passive:true});
+  if(typeof ResizeObserver!=='undefined'){
+    const resize=new ResizeObserver(()=>{
+      if(!scroller.isConnected){resize.disconnect();return;}
+      if(scroller.scrollHeight>scroller.clientHeight)syncJump();
+    });
+    resize.observe(scroller);
+  }
+  highlight(links[0]);
+  const form=root.querySelector('#well-form'),note=root.querySelector('.well-edit-note');
+  function refresh(){
+    const items=[...form.querySelectorAll('[data-apply]:checked,[data-medium-apply]:checked,[data-count-apply]:checked')];
+    const fields=items.map(input=>input.hasAttribute('data-count-apply')?'细胞计数':input.closest('label')?.textContent.trim().replace('（北京时间）','')||'');
+    const clear=items.filter(input=>input.dataset.apply&&!form.querySelector('#field-'+input.dataset.apply).value.trim());
+    const msg=items.length?'已勾选 '+items.length+' 项 · '+fields.slice(0,2).join('、')+(items.length>2?' 等':''):'修改时自动勾选，仅保存勾选项';
+    const text=clear.length?'有 '+clear.length+' 项将清空 · 已勾选 '+items.length+' 项':msg;
+    if(note.textContent!==text)note.textContent=text;
+    const detail=fields.join('、');
+    if(note.title!==detail)note.title=detail;
+    note.classList.toggle('has-clear',!!clear.length);
+  }
+  for(const event of ['input','change','click'])form.addEventListener(event,refresh);
+  refresh();
+}
 function renderInspector(c, readonly) {
-  if (!selected.size) { $('#selected-well-inspector').innerHTML = '<span class="eyebrow">WELL DETAILS</span><h3 style="margin-top:12px">选择一个培养单元</h3><p class="muted">点击左侧孔位，查看或编辑细胞、培养天数和特殊处理。</p>';return; }
+  const jump=$('#jump-well-editor');
+  if(jump){
+    jump.hidden=!selected.size;
+    jump.textContent=(readonly?'查看所选':'编辑所选')+' · '+selected.size+' ↓';
+    jump.onclick=()=>{
+      $('#inspector').scrollIntoView({block:'start'});
+      $('#well-edit-title')?.focus({preventScroll:true});
+    };
+  }
+  if (!selected.size) {
+    $('#selected-well-inspector').innerHTML='<div class="well-editor-empty"><h3>选择培养单元</h3><p>点选一个孔位查看记录，或框选多个孔位批量编辑。</p></div>';
+    return;
+  }
   const keys = [...selected], wells = keys.map(k=>c.wells[k]);
   readonly=readonly||wells.some(w=>w.member_status==='archived');
-  const hasComponents=wells.some(w=>w.components);
-  const layoutEditor=!readonly&&!!boot.layouts[c.type]?plateContentsEditorMarkup(c,wells):'';
-  const lineage=[...new Map(wells.flatMap(w=>[[w.maintenance_id,w.pool_id?'合并收集 / 扩孔凭据':'移孔换液凭据'],[w.lineage_correction_id,'来源更正凭据'],[w.lineage_id,'原始来源凭据'],[w.placement_id,'孔位修正凭据']]).filter(([id])=>id)).entries()].map(([id,label])=>`<button type="button" class="text-button" data-lineage="${esc(id)}">${label} ↗</button>`).join('');
-  const composition=wells.map((w,i)=>w.components?'<h3>'+esc(keys[i])+' · 细胞组成</h3>'+componentSummary(w):'').join('');
-  const title = `<span class="eyebrow">${readonly?'CULTURE RECORD':'BATCH EDIT'}</span><h3 style="margin-top:10px">${readonly?'查看记录':'编辑所选'} <span class="muted">/ ${keys.length}</span></h3><div class="selection-summary">${keys.map(k=>esc(groupMemberLabel(c,k))).join(' · ')}</div>${layoutEditor}${lineage}${typeof lineageLinksMarkup==='function'?lineageLinksMarkup(c,keys,activeState()):''}${typeof openLineageCorrection==='function'&&!readonly&&wells.every(w=>w.cell)?'<button type="button" class="text-button" id="correct-lineage">补充 / 更正来源关联</button>':''}${wells.map((w,i)=>w.seeding?'<div class="seeding-member"><small>'+esc(groupMemberLabel(c,keys[i]))+'</small>'+seedingDetailsMarkup(w.seeding)+'</div>':'').join('')}${linkedLabRecordsMarkup(c.id,keys)}${composition}${c.status==='active'?activeTreatmentMarkup(wells.map((w,i)=>({...w,key:groupMemberLabel(c,keys[i])})).filter(memberActive)):''}`;
-  if (readonly) {
-    $('#selected-well-inspector').innerHTML = title + (wells.some(w=>w.member_status==='archived')?'<p class="group-readonly-note">所选包含已结束成员，当前仅查看记录。选择在培养成员可编辑；也可恢复所选已结束成员。</p>':'') + wells.map((w,i)=>`<div class="field"><strong>${esc(groupMemberLabel(c,keys[i]))} · ${esc(plateWellDescription(w)||'空孔')}</strong>${w.cell?`<p class="muted">${wellDayLabel(w)} · ${esc(w.kind)}<br>${esc(w.anchor)}：${esc(w.day0)}<br>批次：${esc(w.batch||'—')}<br>处理：${esc(w.treatment||'未填写')}<br>浓度：${esc(w.concentration||'—')}<br>时间：${esc(w.treated_at||'—')}<br>备注：${esc(w.notes||'—')}<br>实验：${esc(w.experiment||'—')}</p>${mediumDetailsMarkup(w.medium)}${countDetailsMarkup(w.cell_count)}`:''}</div>`).join('');bindLineageButtons($('#selected-well-inspector'));bindLabRecordLinks($('#selected-well-inspector'));return;
+  if(jump&&readonly)jump.textContent='查看所选 · '+keys.length+' ↓';
+  function bindInspectorLinks(){
+    const root=$('#selected-well-inspector');
+    bindLineageButtons(root);bindLabRecordLinks(root);
+    if(readonly||!formAvailable)bindWellEditorNavigation(root);
   }
-  if(wells.some(w=>plateWellLayout(w)&&!w.cell)){
-    $('#selected-well-inspector').innerHTML=title;
+  const hasComponents=wells.some(w=>w.components);
+  const showLayoutEditor=!readonly && !!boot.layouts[c.type];
+  const lineage=[...new Map(wells.flatMap(w=>[[w.maintenance_id,w.pool_id?'合并收集 / 扩孔凭据':'移孔换液凭据'],[w.lineage_correction_id,'来源更正凭据'],[w.lineage_id,'原始来源凭据'],[w.placement_id,'孔位修正凭据'],[w.assay_contents?.effector_transfer_id,'效应来源凭据']]).filter(([id])=>id)).entries()].map(([id,label])=>`<button type="button" class="text-button" data-lineage="${esc(id)}">${label} ↗</button>`).join('');
+  const composition=wells.map((w,i)=>w.components?'<h3>'+esc(keys[i])+' · 细胞组成</h3>'+componentSummary(w):'').join('');
+  const boundGroups=(c.well_groups||[]).filter(group=>group.wells.some(key=>selected.has(key)));
+  const labels=keys.map(key=>groupMemberLabel(c,key));
+  const countLabel=boot.layouts[c.type]?`${keys.length} 孔`:`${keys.length} 个单元`;
+  const scope=`<div class="selection-summary"><span class="numeric-id" title="${esc(labels.join(' · '))}">${esc(labels.join(' · '))}</span>${window.ObjectCopy?.selection(c,keys)??''}${boundGroups.map(group=>`<span class="state-badge is-info">培养组 · ${esc(group.name)}</span>`).join('')}</div>`;
+  const formAvailable=!readonly&&!wells.some(w=>plateWellLayout(w)&&!w.cell);
+  const save=formAvailable?`<button type="submit" form="well-form" id="save-well-fields" class="button primary" aria-label="保存到 ${keys.length} 个培养单元">${showLayoutEditor?'保存培养':'保存 '+countLabel}</button>`:'';
+  const title=`<div class="well-edit-heading"><div><h3 id="well-edit-title" tabindex="-1">${readonly?'查看记录':'编辑所选'} <small>· ${countLabel}</small></h3>${scope}</div>${save}
+    <button type="button" class="text-button well-back" data-back-plate>返回孔板 ↑</button></div>`;
+  const special=showLayoutEditor?plateContentsEditorMarkup(c,wells):'';
+  const evidence=`<section id="well-evidence"><h4>来源与关联</h4>${lineage}${typeof lineageLinksMarkup==='function'?lineageLinksMarkup(c,keys,activeState()):''}${typeof openLineageCorrection==='function'&&!readonly&&wells.every(w=>w.cell)?'<button type="button" class="text-button" id="correct-lineage">补充 / 更正来源关联</button>':''}${wells.map((w,i)=>w.seeding?'<div class="seeding-member"><small>'+esc(groupMemberLabel(c,keys[i]))+'</small>'+seedingDetailsMarkup(w.seeding)+'</div>':'').join('')}${linkedLabRecordsMarkup(c.id,keys)}</section>`;
+  const context=composition+(c.status==='active'?activeTreatmentMarkup(wells.map((w,i)=>({...w,key:groupMemberLabel(c,keys[i])})).filter(memberActive)):'');
+  if (readonly) {
+    $('#selected-well-inspector').innerHTML = title + '<div class="well-edit-scroll">' + special + context + (wells.some(w=>w.member_status==='archived')?'<p class="group-readonly-note">所选包含已结束成员，当前仅查看记录。选择在培养成员可编辑；也可恢复所选已结束成员。</p>':'') + wells.map((w,i)=>`<div class="field"><strong>${esc(groupMemberLabel(c,keys[i]))} · ${esc(plateWellDescription(w)||'空孔')}</strong>${w.cell?`<p class="muted">${wellDayLabel(w)} · ${esc(w.kind)}<br>${esc(w.anchor)}：${esc(w.day0)}<br>批次：${esc(w.batch||'—')}<br>处理：${esc(w.treatment||'未填写')}<br>浓度：${esc(w.concentration||'—')}<br>时间：${esc(w.treated_at||'—')}<br>备注：${esc(w.notes||'—')}<br>实验：${esc(w.experiment||'—')}</p>${mediumDetailsMarkup(w.medium)}${countDetailsMarkup(w.cell_count)}`:''}</div>`).join('')+evidence+'</div>';bindInspectorLinks();return;
+  }
+  if(wells.some(w=>plateWellLayout(w)&&!w.cell)) {
+    const savedLayouts=showLayoutEditor?'':wells.map((w,i)=>plateWellLayout(w)?`<p><strong>${esc(keys[i])}</strong> · ${esc(plateWellDescription(w)||'空孔')}</p>`:'').join('');
+    $('#selected-well-inspector').innerHTML=title+`<div class="well-edit-scroll">${special}${savedLayouts}${context}${evidence}</div>`;
     bindPlateContentsEditor(c,keys,wells);
-    bindLineageButtons($('#selected-well-inspector'));bindLabRecordLinks($('#selected-well-inspector'));return;
+    bindInspectorLinks();
+    return;
   }
   const allEmpty = !c.display_group&&wells.every(w=>!w.cell);
   const sharedDefaults=!c.display_group&&(boot.layouts[c.type]||groupType(c.type))&&!hasComponents?(c.well_defaults||{}):{};
   const treatmentDefault = !c.display_group&&(boot.layouts[c.type]||groupType(c.type)) ? c.default_treated_at || '' : '';
-  $('#selected-well-inspector').innerHTML = title + `<p class="muted">只应用勾选字段。未勾选的原有内容保持不变。<button type="button" class="text-button" id="reset-day">重新计时</button>${Object.keys(sharedDefaults).length?'<button type="button" class="text-button" id="reuse-plate-defaults">沿用首组信息</button>':''}</p>${allEmpty&&Object.keys(sharedDefaults).length?'<p class="muted">已带入本容器首组的细胞类型、批次及 Day 0，可按需要修改。</p>':''}<form id="well-form" novalidate><div class="fields">${fieldSpecs.map(([key,label,type,hint])=>{
-    if(hasComponents&&['cell','kind','batch','day0','anchor'].includes(key))return '';
+  const fieldIntent=(enabled,value)=>enabled?(String(value??'').trim()?'将写入':'将清空'):'保留原值';
+  const identityKeys=new Set(['cell','kind','batch','day0','anchor']);
+  function fieldMarkup([key,label,type,hint]){
     const values = [...new Set(wells.map(w=>w[key]))], mixed = values.length>1;
     let value = mixed?'':values[0];
     const syncTime = key==='treated_at' && !!treatmentDefault;
@@ -959,23 +1187,58 @@ function renderInspector(c, readonly) {
     if(key==='concentration')input=unitChoice(input,unitPresets.concentration,label,true);
     if(key==='cell')input=`<div class="cell-autocomplete">${input.replace('aria-label=', 'autocomplete="off" role="combobox" aria-autocomplete="list" aria-expanded="false" aria-controls="cell-name-suggestions" aria-label=')}<div id="cell-name-suggestions" class="cell-name-suggestions" role="listbox" aria-label="历史细胞名称" hidden></div></div>`;
     if(key==='treatment')input=`<div class="cell-autocomplete">${input.replace('aria-label=', 'autocomplete="off" aria-autocomplete="list" aria-expanded="false" aria-controls="treatment-suggestions" aria-label=')}<div id="treatment-suggestions" class="cell-name-suggestions" role="listbox" aria-label="历史特殊处理" hidden></div></div>`;
-    return `<div class="field ${enabled?'enabled':''}" data-field-wrap="${key}"><div class="field-title"><label><input type="checkbox" data-apply="${key}" ${enabled?'checked':''}>${label}</label></div>${input}${syncTime?'<small class="muted">已带入本容器最近保存的处理时间，可修改或取消勾选。</small>':''}</div>`;
-  }).join('')}</div>${mediumEditorMarkup(wells,(boot.layouts[c.type]||groupType(c.type))?c.medium_defaults:null)}${groupType(c.type)?'<p class="group-count-note muted">以下计数与培养基体积均按每瓶 / 皿填写。多选保存会将同一测量值分别写入所选成员；各成员独立保留记录，数值不会作为全组总量。</p>':''}${countEditorMarkup(wells)}<button type="submit" class="button primary">保存到 ${keys.length} 个培养单元</button><button type="button" class="button danger" id="clear-wells">清空所选内容</button></form>`;
-  bindLineageButtons($('#selected-well-inspector'));bindLabRecordLinks($('#selected-well-inspector'));
+    const describedBy='field-state-'+key+(mixed?' field-mixed-'+key:'');
+    input=input.replace('data-field=', `aria-describedby="${describedBy}" data-field=`);
+    return `<div class="field ${enabled?'enabled':''}" data-field-wrap="${key}"><div class="field-title"><label><input type="checkbox" aria-describedby="${describedBy}" data-apply="${key}" ${enabled?'checked':''}>${label}</label><span class="field-intent" id="field-state-${key}">${fieldIntent(enabled,value)}</span></div>${mixed?`<small class="field-mixed" id="field-mixed-${key}">原值混合</small>`:''}${input}${syncTime?'<small class="muted">已带入上次处理时间，可修改或取消勾选。</small>':''}</div>`;
+  }
+  const links=[
+    ...(showLayoutEditor?[['plate-contents-form','组成']]:[]),
+    ...(!hasComponents?[['well-basics','基本']]:[]),
+    ['well-treatment','处理'],['medium-editor','培养基'],['well-count','计数'],['well-evidence','关联']
+  ];
+  const nav=`<nav class="well-edit-nav" aria-label="编辑区快速定位">${links.map(([id,label])=>
+    `<button type="button" data-edit-jump="${id}" aria-controls="${id}">${label}</button>`).join('')}</nav>`;
+  $('#selected-well-inspector').innerHTML = `<div class="well-pinned">${title}
+    <div class="well-edit-note" role="status" aria-live="polite"></div>${nav}</div>
+    <div class="well-edit-scroll" tabindex="0" aria-label="所选培养单元内容">
+    ${special}
+    <form id="well-form" novalidate>
+      <section id="well-basics">
+        ${context}
+        <div class="well-edit-tools"><button type="button" class="text-button" id="reset-day">重新计时</button>${Object.keys(sharedDefaults).length?'<button type="button" class="text-button" id="reuse-plate-defaults">沿用首组信息</button>':''}</div>
+        ${allEmpty&&Object.keys(sharedDefaults).length?'<p class="muted">已带入首组类型、批次及 Day 0，可修改。</p>':''}
+        <div class="fields">${hasComponents?'':fieldSpecs.filter(([key])=>identityKeys.has(key)).map(fieldMarkup).join('')}</div>
+      </section>
+      <section id="well-treatment"><h4>处理与观察</h4>
+        <div class="fields">${fieldSpecs.filter(([key])=>!identityKeys.has(key)).map(fieldMarkup).join('')}</div>
+      </section>
+      ${mediumEditorMarkup(wells,(boot.layouts[c.type]||groupType(c.type))?c.medium_defaults:null)}
+      <section id="well-count">${groupType(c.type)?'<p class="group-count-note muted">以下计数与培养基体积均按每瓶 / 皿填写。多选保存会将同一测量值分别写入所选成员；各成员独立保留记录，数值不会作为全组总量。</p>':''}${countEditorMarkup(wells)}</section>
+    </form>
+    ${evidence}
+    <button type="button" class="button danger" id="clear-wells">清空所选内容</button></div>`;
+  bindInspectorLinks();
   bindPlateContentsEditor(c,keys,wells);
   $('#reset-day').hidden=hasComponents;
   bindMediumEditor(wells,(boot.layouts[c.type]||groupType(c.type))?c.medium_defaults:null);
   bindCountEditor(wells);
+  bindWellEditorNavigation($('#selected-well-inspector'));
   if($('#correct-lineage')&&typeof openLineageCorrection==='function')$('#correct-lineage').onclick=openLineageCorrection;
-  document.querySelectorAll('[data-apply]').forEach(box => box.onchange=()=>{dirty=true;box.closest('.field').classList.toggle('enabled',box.checked);});
-  function enable(key) {const box=$(`[data-apply="${key}"]`);box.checked=true;box.closest('.field').classList.add('enabled');}
+  function updateFieldIntent(box) {
+    const key=box.dataset.apply;
+    box.closest('.field').classList.toggle('enabled',box.checked);
+    $('#field-state-'+key).textContent=fieldIntent(box.checked,$('#field-'+key).value);
+  }
+  document.querySelectorAll('[data-apply]').forEach(box => box.onchange=()=>{dirty=true;updateFieldIntent(box);});
+  function enable(key) {const box=$(`[data-apply="${key}"]`);box.checked=true;updateFieldIntent(box);}
   document.querySelectorAll('[data-field]').forEach(input=>input.oninput=()=>{dirty=true;enable(input.dataset.field);if(input.dataset.field==='kind'&&input.value){$('#field-anchor').value=input.value==='原代细胞'?'激活扩增':'传代';enable('anchor');}});
   if(!hasComponents)attachCellNameAutocomplete($('#field-cell'),$('#cell-name-suggestions'),()=>cellNameHistory(state,boot.cell_names||[]));
   attachHistoryAutocomplete($('#field-treatment'),$('#treatment-suggestions'),()=>treatmentHistory(state,boot.treatments||[]),{label:'处理',filter:filterTreatments});
   if($('#reuse-plate-defaults'))$('#reuse-plate-defaults').onclick=()=>{for(const [key,value] of Object.entries(sharedDefaults)){$('#field-'+key).value=value;enable(key);}dirty=true;toast('已带入本容器首组的类型、批次和 Day 0 信息，可修改后保存。');};
-  $('#reset-day').onclick=()=>{dirty=true;$('#field-day0').value=boot.today;enable('day0');enable('anchor');$('#field-anchor').value=$('#field-kind').value==='原代细胞'?'激活扩增':'传代';$('#field-day0').focus();if(wells.some(w=>w.cell_count))markCountForClear();toast('已将 Day 0 设为今天；如有旧计数，将在保存时移出当前记录，历史保留。请核对后保存。');};
+  $('#reset-day').onclick=()=>{dirty=true;$('#field-day0').value=boot.today;enable('day0');$('#field-anchor').value=$('#field-kind').value==='原代细胞'?'激活扩增':'传代';enable('anchor');$('#field-day0').focus();if(wells.some(w=>w.cell_count))markCountForClear();toast('已将 Day 0 设为今天；如有旧计数，将在保存时移出当前记录，历史保留。请核对后保存。');};
   $('#well-form').onsubmit = async e=>{
     e.preventDefault();const patch={};document.querySelectorAll('[data-apply]:checked').forEach(box=>{patch[box.dataset.apply]=$(`[data-field="${box.dataset.apply}"]`).value;});
+    if($('#plate-contents-form')?.dataset.edited==='true'&&!confirm('孔内组成尚未保存。放弃布局修改并保存培养记录？'))return;
     const mediumPatch=collectMediumPatch();if(Object.keys(mediumPatch).length)patch.medium=mediumPatch;
     const countPatch=collectCountPatch();if(countPatch!==null)patch.cell_count=countPatch;
     if(!Object.keys(patch).length)return toast('请勾选需要修改的字段',true);
@@ -1057,7 +1320,7 @@ function renderHistory() {
     $('#back-history').onclick=()=>{++syncSequence;syncPending=false;frozen=null;selected.clear();renderHistory();};renderCultures();const records=frozen.state.lab_records||[];if(records.length){$('#content').insertAdjacentHTML('beforeend',`<section class="panel"><h3>本快照中的实验记录</h3>${records.map(labRecordButton).join('')}</section>`);bindLabRecordLinks($('#content'));}return;
   }
   const list=snapshots.filter(s=>!historyDate||s.date===historyDate);
-  $('#content').innerHTML=`<div class="section-head"><div><h2>历史日记</h2><span class="muted">每个日期可以保留多个版本，旧记录始终可查。</span></div><div class="actions"><input id="history-date" class="history-date" type="date" aria-label="按日期筛选快照" value="${historyDate}"><button id="all-dates" class="button secondary">全部日期</button></div></div><div class="notice">快照保存的是当时已录入的状态。没有快照的日期不会被推断为“无变化”；未核对记录请结合原始实验记录使用。</div>${list.length?`<div class="table-wrap"><table><thead><tr><th>记录日期</th><th>保存时间</th><th>来源</th><th>核对状态</th><th></th></tr></thead><tbody>${list.map(s=>`<tr><td><strong>${s.date}</strong></td><td>${shortTime(s.at).slice(11)}<small>北京时间</small></td><td>${s.source==='auto'?'自动留档':'手动保存'}</td><td><span class="pill ${s.verified?'green is-info':'amber is-pending'}">${s.verified?'已核对':'未核对'}</span></td><td><button class="button secondary" data-snapshot="${s.id}">打开日记 ↗</button></td></tr>`).join('')}</tbody></table></div>`:`<div class="empty-state">${emptyGraphic()}<h2>${historyDate?'这一天没有快照':'第一篇日记，等你写下'}</h2><p>在当前培养页保存快照，或完成今日核对。${esc(archiveScheduleLabel())}；自动任务需保持程序运行。</p></div>`}`;
+  $('#content').innerHTML=`<div class="section-head"><div><h2>历史日记</h2><span class="muted">按日期查看留档与历史版本。</span></div><div class="actions"><input id="history-date" class="history-date" type="date" aria-label="按日期筛选快照" value="${historyDate}"><button id="all-dates" class="button secondary">全部日期</button></div></div><div class="notice">快照保存的是当时已录入的状态。没有快照的日期不会被推断为“无变化”；未核对记录请结合原始实验记录使用。</div>${list.length?`<div class="table-wrap"><table><thead><tr><th>记录日期</th><th>保存时间</th><th>来源</th><th>核对状态</th><th></th></tr></thead><tbody>${list.map(s=>`<tr><td><strong>${s.date}</strong></td><td>${shortTime(s.at).slice(11)}<small>北京时间</small></td><td>${s.source==='auto'?'自动留档':'手动保存'}</td><td><span class="pill ${s.verified?'green is-info':'amber is-pending'}">${s.verified?'已核对':'未核对'}</span></td><td><button class="button secondary" data-snapshot="${s.id}">打开日记 ↗</button></td></tr>`).join('')}</tbody></table></div>`:`<div class="empty-state">${emptyGraphic()}<h2>${historyDate?'这一天没有快照':'第一篇日记，等你写下'}</h2><p>在当前培养页保存快照，或完成今日核对。${esc(archiveScheduleLabel())}；自动任务需保持程序运行。</p></div>`}`;
   $('#history-date').onchange=e=>updateSnapshotList(e.target.value);$('#all-dates').onclick=()=>updateSnapshotList('');
   document.querySelectorAll('[data-snapshot]').forEach(b=>b.onclick=()=>openHistorySnapshot(b.dataset.snapshot));
   if(snapshotsBefore!=null){
@@ -1395,9 +1658,14 @@ function renderEvents() {
 }
 function renderFaq() {
   const questions = [...document.querySelectorAll('template[data-faq-question]')];
-  $('#content').innerHTML = '<section class="faq-page"><div class="section-head"><h2>常见问题</h2></div><ul class="faq-list"></ul></section>';
+  $('#content').innerHTML = `<section class="faq-page">
+    <div class="section-head"><h2>常见问题</h2>
+      <input type="search" id="faq-search" aria-label="搜索常见问题" placeholder="搜索问题或解答"></div>
+    <p id="faq-empty" class="muted" role="status" hidden>没有找到相关问题，请试试其他关键词。</p>
+    <ul class="faq-list"></ul></section>`;
   const dialog = $('#faq-dialog'), list = $('.faq-list');
   window.WorkspaceUI?.addHelp(list);
+  const entries=[];
   for (const item of questions) {
     const li = document.createElement('li'), button = document.createElement('button');
     button.type = 'button';
@@ -1411,7 +1679,15 @@ function renderFaq() {
     };
     li.append(button);
     list.append(li);
+    entries.push({li,text:(button.textContent+' '+item.content.textContent).toLowerCase()});
   }
+  $('#faq-search').oninput=e=>{
+    const words=e.target.value.toLowerCase().trim().split(/\s+/);
+    for(const {li,text} of entries)li.hidden=!words.every(word=>text.includes(word));
+    const empty=entries.every(({li})=>li.hidden);
+    list.hidden=empty;
+    $('#faq-empty').hidden=!empty;
+  };
 }
 
 function formatBytes(value) {
@@ -1450,7 +1726,8 @@ const desktopGenerations = {
   "1.8.2-beta.1": "Beta 3",
   "1.9.0-beta.1": "Beta 4",
   "1.9.0-beta.2": "Beta 5",
-  "1.9.0-beta.3": "Beta 6"
+  "1.9.0-beta.3": "Beta 6",
+  "1.9.1-beta.1": "Beta 7"
 };
 function displayVersion(version) {
   if (!version) return '新版';
@@ -1776,7 +2053,7 @@ function renderBackup() {
     ? '<p class="muted" style="margin:6px 0 0">如需修改或直接打开本地备份目录，请在电脑端操作。</p>'
     : `<div class="actions backup-dir-actions"><button id="open-backup-dir" type="button" class="button secondary">打开当前备份地址</button><button id="edit-backup-dir" type="button" class="button secondary">修改本地备份地址</button>${isCustomDir ? '<button id="reset-backup-dir-quick" type="button" class="text-button">恢复默认目录</button>' : ''}</div><div id="backup-dir-editor" class="backup-dir-editor" hidden><label>本地备份目录路径<div class="backup-dir-input-row"><input id="backup-dir-input" type="text" value="${esc(backupDir)}" placeholder="本地文件夹的完整路径" autocomplete="off" spellcheck="false"><button id="pick-backup-dir" type="button" class="button secondary">选择文件夹…</button></div></label><p class="muted">可指向 云盘同步文件夹、外接硬盘或其他本地文件夹；保存后，新的手动备份与已开启的定时备份都会写入此处，原目录已有备份不会被删除。</p><div class="actions"><button id="save-backup-dir" type="button" class="button primary">保存备份地址</button>${isCustomDir ? '<button id="reset-backup-dir" type="button" class="button secondary">恢复默认目录</button>' : ''}<button id="cancel-backup-dir" type="button" class="button quiet">取消</button></div></div>`;
 
-  $('#content').innerHTML=`<div class="backup-layout"><div class="section-head"><div><h2>数据与备份</h2><span class="muted">记录保存在本机数据库中。</span></div></div><div class="panel"><span class="eyebrow">LOCAL STORAGE</span><h3>你的实验记录，保存在这里</h3><code>${esc(boot.data_dir)}/culture.sqlite3</code><p class="muted">包含当前培养、每次操作前后的状态和全部历史快照。新建或修改点击保存后立即写入；还没有点击保存的表单内容不在备份中。</p><p class="muted" id="storage-usage"></p><div class="backup-dir-box"><div class="backup-dir-head"><span>本地备份地址</span><span class="state-badges"><span class="state-badge ${isCustomDir ? 'is-saved' : ''}">${isCustomDir ? '自定义' : '默认'}</span>${dirMissing ? '<span class="state-badge is-pending">当前不可访问</span>' : ''}</span></div><code class="backup-dir-path">${esc(backupDir)}</code><p class="muted" style="margin:0 0 10px">最近独立备份：${esc(boot.last_backup||'尚无备份')}</p>${backupDirControls}</div><div class="actions"><button id="download-backup" class="button primary">↓ 创建并下载完整备份</button><button id="compact-storage" type="button" class="button secondary">无损压缩历史记录</button></div><p class="muted">压缩前会创建并校验完整备份。压缩后仍可还原快照、查询历史和撤销操作。</p><p class="muted" style="margin-top:15px">下载 ZIP 内含数据库、完整 JSON 和恢复说明。每次保存快照也会在当前备份地址中自动备份并校验完整性。建议定期把 ZIP 另存到外置硬盘。</p></div><div class="panel" id="word-templates-panel"><span class="eyebrow">RECORD TEMPLATES</span><h3>实验记录 Word 模版管理（标准版 + 自定义建档）</h3><p class="muted">已内置标准六栏目模版及 Transwell / 类器官初始模版；后续从「实验记录」导出 Word 时自动按默认模版排版。也支持上传你自己现有的 <code>.docx</code> 模版建档（自动解析栏目结构，或保留带 <code>{{title}}</code> / <code>{{section:purpose}}</code> 占位符的原版样式精准套打）。</p><div id="word-tpl-list" class="word-tpl-list"><p class="muted">正在加载模版列表…</p></div><form id="word-tpl-upload-form" class="word-tpl-upload" novalidate><div class="two"><label>模版名称（选填，留空取文件名）<input id="word-tpl-name" type="text" maxlength="80" placeholder="如 课题组正式六栏目模版 / 医院记录表"></label><label>上传自备 Word 模版（.docx）<input id="word-tpl-file" type="file" accept=".docx,application/vnd.openxmlformats-officedocument.wordprocessingml.document" required></label></div><label class="inline-check" style="margin-bottom:10px"><input id="word-tpl-default" type="checkbox" checked>建档后设为默认 Word 导出模版</label><div class="actions"><button id="word-tpl-submit" type="submit" class="button primary">上传并建档模版</button></div></form></div><div class="panel" id="mcp-integration-panel"><span class="eyebrow">AI AGENT · WORKBUDDY / MCP</span><h3>连接 WorkBuddy 与其他 AI 助手（零依赖本机接口）</h3><p class="muted">支持在腾讯 WorkBuddy、Claude Desktop、Cursor、Codex 中用自然语言查库位、记换液、建实验草稿与导出 Word。仅通过 <code>127.0.0.1</code> 访问本机服务，数据不离设备，所有写入走事务校验并支持一键撤销。</p>${boot.mobile_client ? '<p class="muted">请在电脑端复制本机 MCP 配置与技能包路径。</p>' : '<pre id="mcp-config-preview" class="mcp-config-pre" style="margin:10px 0;padding:10px 12px;border-radius:8px;overflow:auto;font-size:12px">正在生成本机 MCP 配置…</pre><div class="actions"><button id="copy-mcp-config" type="button" class="button primary">一键复制 MCP 配置 JSON</button><button id="copy-skill-path" type="button" class="button secondary">复制技能包 SKILL.md 路径</button></div><p class="muted" id="mcp-skill-note" style="margin-top:10px"></p>'}</div><div class="panel" id="version-card"></div><div class="panel"><span class="eyebrow">EXPORT & HANDOFF</span><h3>带进你的实验记录</h3><p class="muted">日记导出为可用浏览器打开和打印的 HTML；CSV 可用 Excel 继续整理。导出内容包含容器编号、日期、孔位和关联实验编号。历史版本请从“历史日记”打开后导出。</p><div class="actions"><a href="/api/diary.html" class="button secondary">导出当前日记</a><a href="/api/export.csv" class="button secondary">导出当前 CSV</a></div></div><div class="panel" id="automation-panel"></div></div>`;
+  $('#content').innerHTML=`<div class="backup-layout"><div class="section-head"><div><h2>数据与备份</h2><span class="muted">记录保存在本机数据库中。</span></div></div><div class="panel"><span class="eyebrow">LOCAL STORAGE</span><h3>本机存储与备份</h3><code>${esc(boot.data_dir)}/culture.sqlite3</code><p class="muted">包含当前培养、每次操作前后的状态和全部历史快照。新建或修改点击保存后立即写入；还没有点击保存的表单内容不在备份中。</p><p class="muted" id="storage-usage"></p><div class="backup-dir-box"><div class="backup-dir-head"><span>本地备份地址</span><span class="state-badges"><span class="state-badge ${isCustomDir ? 'is-saved' : ''}">${isCustomDir ? '自定义' : '默认'}</span>${dirMissing ? '<span class="state-badge is-pending">当前不可访问</span>' : ''}</span></div><code class="backup-dir-path">${esc(backupDir)}</code><p class="muted" style="margin:0 0 10px">最近独立备份：${esc(boot.last_backup||'尚无备份')}</p>${backupDirControls}</div><div class="actions"><button id="download-backup" class="button primary">↓ 创建并下载完整备份</button><button id="compact-storage" type="button" class="button secondary">无损压缩历史记录</button></div><p class="muted">压缩前会创建并校验完整备份。压缩后仍可还原快照、查询历史和撤销操作。</p><p class="muted" style="margin-top:15px">下载 ZIP 内含数据库、完整 JSON 和恢复说明。每次保存快照也会在当前备份地址中自动备份并校验完整性。建议定期把 ZIP 另存到外置硬盘。</p></div><div class="panel" id="word-templates-panel"><span class="eyebrow">RECORD TEMPLATES</span><h3>实验记录 Word 模版管理（标准版 + 自定义建档）</h3><p class="muted">已内置标准六栏目模版及 Transwell / 类器官初始模版；后续从「实验记录」导出 Word 时自动按默认模版排版。也支持上传你自己现有的 <code>.docx</code> 模版建档（自动解析栏目结构，或保留带 <code>{{title}}</code> / <code>{{section:purpose}}</code> 占位符的原版样式精准套打）。</p><div id="word-tpl-list" class="word-tpl-list"><p class="muted">正在加载模版列表…</p></div><form id="word-tpl-upload-form" class="word-tpl-upload" novalidate><div class="two"><label>模版名称（选填，留空取文件名）<input id="word-tpl-name" type="text" maxlength="80" placeholder="如 课题组正式六栏目模版 / 医院记录表"></label><label>上传自备 Word 模版（.docx）<input id="word-tpl-file" type="file" accept=".docx,application/vnd.openxmlformats-officedocument.wordprocessingml.document" required></label></div><label class="inline-check" style="margin-bottom:10px"><input id="word-tpl-default" type="checkbox" checked>建档后设为默认 Word 导出模版</label><div class="actions"><button id="word-tpl-submit" type="submit" class="button primary">上传并建档模版</button></div></form></div><div class="panel" id="mcp-integration-panel"><span class="eyebrow">AI AGENT · WORKBUDDY / MCP</span><h3>连接 WorkBuddy 与其他 AI 助手（零依赖本机接口）</h3><p class="muted">支持在腾讯 WorkBuddy、Claude Desktop、Cursor、Codex 中用自然语言查库位、记换液、建实验草稿与导出 Word。仅通过 <code>127.0.0.1</code> 访问本机服务，数据不离设备，所有写入走事务校验并支持一键撤销。</p>${boot.mobile_client ? '<p class="muted">请在电脑端复制本机 MCP 配置与技能包路径。</p>' : '<pre id="mcp-config-preview" class="mcp-config-pre" style="margin:10px 0;padding:10px 12px;border-radius:8px;overflow:auto;font-size:12px">正在生成本机 MCP 配置…</pre><div class="actions"><button id="copy-mcp-config" type="button" class="button primary">一键复制 MCP 配置 JSON</button><button id="copy-skill-path" type="button" class="button secondary">复制技能包 SKILL.md 路径</button></div><p class="muted" id="mcp-skill-note" style="margin-top:10px"></p>'}</div><div class="panel" id="version-card"></div><div class="panel"><span class="eyebrow">EXPORT & HANDOFF</span><h3>带进你的实验记录</h3><p class="muted">日记导出为可用浏览器打开和打印的 HTML；CSV 可用 Excel 继续整理。导出内容包含容器编号、日期、孔位和关联实验编号。历史版本请从“历史日记”打开后导出。</p><div class="actions"><a href="/api/diary.html" class="button secondary">导出当前日记</a><a href="/api/export.csv" class="button secondary">导出当前 CSV</a></div></div><div class="panel" id="automation-panel"></div></div>`;
   if (!boot.mobile_client) {
     const importPanel = document.createElement('div');
     importPanel.className = 'panel'; importPanel.id = 'backup-import-panel';
@@ -2075,7 +2352,7 @@ document.addEventListener('click', event => {
   }
 }, true);
 window.addEventListener('beforeunload',e=>{if(automationSaving||backupImportInProgress||dirty||$('#cryo-dialog').open||$('#manual-group-dialog').open||$('#well-group-dialog')?.open||$('#transfer-dialog').open||$('#transfer-system-dialog').open||$('#transfer-review-dialog').open||$('#occupied-target-dialog').open||$('#relocation-dialog').open||$('#activity-dialog').open||$('#quick-medium-dialog').open||$('#lab-record-dialog').open){e.preventDefault();e.returnValue='';}});
-async function start(){try{await load();render();if (automaticUpdatesEnabled()) setTimeout(() => runUpdateCheck(false), 1500);}catch(error){$('#connection').hidden=false;$('#connection').textContent='未连接到工作台。请检查网络和运行 Lab Note 的电脑，然后刷新页面。';}}
+async function start(){try{await load();render();window.UsageTracker?.init();if (automaticUpdatesEnabled()) setTimeout(() => runUpdateCheck(false), 1500);}catch(error){$('#connection').hidden=false;$('#connection').textContent='未连接到工作台。请检查网络和运行 Lab Note 的电脑，然后刷新页面。';}}
 start();
 function editingOrBusy() {
   return dirty || busy || automationSaving || modalOpen() || inlineRelocationActive

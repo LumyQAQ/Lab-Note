@@ -2,6 +2,90 @@
 window.WorkspaceUI = (() => {
   const $id = id=>document.getElementById(id);
   const settings=$id('ws-settings-dialog');
+  // Only presentation preferences live in this browser. The compact rail always shows all destinations.
+  function setupNavigation(){
+    const sidebar=$id('ws-sidebar'),toggle=$id('ws-sidebar-toggle');
+    if(!sidebar||!toggle||!window.matchMedia)return ()=>{};
+    const key='lab-note:sidebar:v1';
+    const narrow=window.matchMedia('(max-width:850px)');
+    const groups=[...sidebar.querySelectorAll('.nav-group-title')];
+    const entries=[...sidebar.querySelectorAll('.nav')];
+    let prefs={},previous='',peek=false;
+    try{prefs=JSON.parse(localStorage.getItem(key))||{};}catch{}
+    let compact=prefs.compact===true;
+    const closed=new Set(groups.filter(b=>Array.isArray(prefs.closed)&&prefs.closed.includes(b.id)).map(b=>b.id));
+    function save(){
+      try{localStorage.setItem(key,JSON.stringify({compact,closed:[...closed]}));}catch{}
+    }
+    function layout(){
+      const rail=narrow.matches?!peek:compact;
+      sidebar.classList.toggle('ws-rail',rail);
+      toggle.title=rail?'展开侧栏':'收起侧栏';
+      toggle.setAttribute('aria-label',toggle.title);
+      toggle.setAttribute('aria-expanded',String(!rail));
+      for(const button of groups){
+        const visible=rail||!closed.has(button.id);
+        button.setAttribute('aria-expanded',String(visible));
+        $id(button.getAttribute('aria-controls')).hidden=!visible;
+      }
+    }
+    const dismiss=()=>{
+      if(!peek)return;
+      peek=false;
+      layout();
+    };
+    toggle.onclick=()=>{
+      if(narrow.matches)peek=!peek;
+      else{compact=!compact;save();}
+      layout();
+    };
+    for(const button of groups)button.onclick=()=>{
+      if(closed.has(button.id))closed.delete(button.id);
+      else closed.add(button.id);
+      layout();
+      save();
+    };
+    narrow.addEventListener?.('change',()=>{peek=false;layout();});
+    document.addEventListener('pointerdown',e=>{if(peek&&!sidebar.contains(e.target))dismiss();});
+    document.addEventListener('focusin',e=>{if(peek&&!sidebar.contains(e.target))dismiss();});
+    sidebar.addEventListener('keydown',e=>{
+      if(peek&&e.key==='Escape'){dismiss();toggle.focus();}
+    });
+    sidebar.addEventListener('click',e=>{if(e.target.closest('.nav'))dismiss();});
+    for(const entry of entries)if(entry.title)entry.setAttribute('aria-label',entry.title);
+    layout();
+    const badges=['work','today'].map(name=>{
+      const entry=entries.find(item=>item.dataset.view===name);
+      const badge=document.createElement('span');
+      badge.className='ws-nav-count';badge.setAttribute('aria-hidden','true');badge.hidden=true;
+      entry.append(badge);
+      return {entry,badge,label:entry.title};
+    });
+    return ()=>{
+      const target=entries.find(entry=>entry.dataset.view===view);
+      if(target&&previous!==view){
+        const group=target.closest('.nav-group').querySelector('.nav-group-title');
+        if(previous&&closed.delete(group.id)){layout();save();}
+        previous=view;
+        for(const entry of entries)entry.removeAttribute('aria-current');
+        target.setAttribute('aria-current','page');
+        $id('ws-category').textContent=group.textContent;
+        $id('ws-view-title').textContent=view==='home'?'工作台':target.getAttribute('aria-label');
+        $id('ws-view-icon').setAttribute('href',target.querySelector('use')?.getAttribute('href') || '#icon-home');
+      }
+      const work=boot.workday;
+      const active=work?.containers?.filter(c=>c.status==='active').length;
+      for(const {entry,badge,label} of badges){
+        const pending=entry.dataset.view==='work';
+        const n=pending?work?.counts?.pending:active;
+        const value=Number.isInteger(n)&&n>0?String(n):'';
+        if(value===badge.dataset.count)continue;
+        badge.hidden=!value;badge.dataset.count=value;
+        entry.title=value?label+' · '+(pending?'待核对 ':'在培养 ')+value:label;
+      }
+    };
+  }
+  const syncNavigation=setupNavigation();
   const pages={home:'shortcuts',work:'work',today:'culture',labs:'records',animals:'animals',cryo:'cryo',drugs:'drugs',history:'history',events:'history',backup:'backup'};
   const read=()=>boot?.workspace_preferences;
   let pending=false;
@@ -47,6 +131,7 @@ window.WorkspaceUI = (() => {
   }
   function sync() {
     if(!boot||!state)return;
+    syncNavigation();
     if(firstSync){
       firstSync=false;
       if(window.location?.hash?.startsWith('#practice'))setTimeout(FirstTour.openLink,0);
@@ -54,6 +139,8 @@ window.WorkspaceUI = (() => {
     $id('workspace-settings').disabled=false;
     const p=read();
     $id('ws-pair-row').hidden=!!boot.mobile_client;
+    const usage = $id('ws-usage-row');
+    if (usage) usage.hidden = boot.mobile_client !== false || !window.UsagePanel || window.parent !== window;
     $id('ws-release-notice').hidden=!p||fresh()||p.news_disabled||p.release_id===p.seen_release;
     for(const [id,key] of [['ws-disable-tour','disabled'],['ws-disable-news','news_disabled']]){
       const input=$id(id);

@@ -19,6 +19,17 @@ app/mac_update.py
 app/agent_api.py
 app/backup_import.py
 app/automation.py
+app/usage_analytics.py
+app/usage_reports.py
+app/static/object-copy.css
+app/static/object-copy.js
+app/static/object-references.css
+app/static/object-references.js
+app/static/quick-scope.css
+app/static/quick-scope.js
+app/static/usage-panel.css
+app/static/usage-panel.js
+app/static/usage-tracker.js
 app/static/automation.js
 app/static/automation.css
 app/static/backup-import.js

@@ -2,18 +2,34 @@
 // Local, deliberately small grammar. One unsupported clause keeps the entire input editable.
 window.DeskLanguage = (() => {
   const norm=s=>s.trim().toLowerCase();
-  function unique(objects,key,what) {
+  function unique(objects,key,what,offset) {
     if(!key) throw Error('请填写'+what+'名称或完整编号');
     const id=objects.find(c=>norm(c.id)===norm(key));
     if(id)return id;
     const matches=objects.filter(c=>norm(c.name||c.title||'')===norm(key));
-    if(matches.length!==1)throw Error(matches.length?'有同名'+what+'，请改用完整编号':'找不到'+what+'「'+key+'」，请核对名称或编号');
+    if(matches.length>1){
+      const err=Error('有同名'+what+'，请核对位置或日期后选择。');
+      err.reference={query:key,kind:what==='实验'?'record':'container',ids:matches.map(c=>c.id),offset};
+      throw err;
+    }
+    if(!matches.length)throw Error('找不到'+what+'「'+key+'」，请核对名称或编号');
     return matches[0];
   }
-  function targets(source,objects) {
+  function targets(source,objects,offset) {
     // Match a complete name first: a name can itself contain punctuation.
-    if(objects.some(c=>[c.id,c.name].some(v=>norm(v)===norm(source))))return [unique(objects,source,'容器')];
-    return source.split(/、|，|,|\s*和\s*/u).map(s=>unique(objects,s.trim(),'容器'));
+    if(objects.some(c=>[c.id,c.name].some(v=>norm(v)===norm(source))))return [unique(objects,source,'容器',offset)];
+    let start=0;
+    const list=source.split(/[、，,和]/u).map(raw=>{
+      const s=raw.trim(),at=offset+start+raw.indexOf(s);
+      start+=raw.length+1;
+      return unique(objects,s,'容器',at);
+    });
+    if(new Set(list.map(c=>c.id)).size!==list.length){
+      const error=Error('这项操作重复引用了同一容器，请核对名称或编号。');
+      error.duplicateTarget=true;
+      throw error;
+    }
+    return list;
   }
   function selection(c,scope) {
     if(!scope||scope==='整板'||scope==='全部') {
@@ -30,15 +46,18 @@ window.DeskLanguage = (() => {
       throw Error('选区重复、为空或不在培养中。请列出完整孔号或填写准确组名');
     return keys.slice();
   }
-  function scopeFor(prefix,objects) {
+  function scopeFor(prefix,objects,offset) {
     // Prefer the entire string as a target. Only split off an unambiguous, explicit scope.
-    try {return {list:targets(prefix,objects),scope:''};}
+    try {return {list:targets(prefix,objects,offset),scope:''};}
     catch(original) {
+      if(original.reference&&norm(original.reference.query)===norm(prefix))throw original;
       const points=Array.from(prefix.matchAll(/\s+/g)).reverse();
       for (const point of points) {
         const scope=prefix.slice(point.index).trim();
         if(!/^(?:组[:：]|全部$|整板$|[A-Za-z]+\d|培养瓶|培养皿)/u.test(scope))continue;
-        try {return {list:targets(prefix.slice(0,point.index),objects),scope};} catch {}
+        try {return {list:targets(prefix.slice(0,point.index),objects,offset),scope};} catch(e) {
+          if(e.reference||e.duplicateTarget)throw e;
+        }
       }
       throw original;
     }
@@ -58,10 +77,11 @@ window.DeskLanguage = (() => {
     const relativeDay=!time&&!named()&&line.match(/^(今天|今日|昨天)\s*/);
     if(relativeDay)line=line.slice(relativeDay[0].length);
     if(!named())line=line.replace(/^(?:给|将|把|对)\s*/,'');
+    const offset=input.lastIndexOf(line);
     const r=line.match(/^(.+?)\s*(?:追加实验备注|补充实验备注|追加备注)\s*[:：]\s*(.+)$/u);
     if(r) {
       if(time||relativeDay?.[1]==='昨天')throw Error('实验备注请把时间写在冒号后的正文里');
-      const rec=unique((db.lab_records||[]).filter(z=>!z.merged_into),r[1].trim(),'实验');
+      const rec=unique((db.lab_records||[]).filter(z=>!z.merged_into),r[1].trim(),'实验',offset);
       if(!['draft','running'].includes(rec.status))throw Error('只能补充草稿或进行中的实验');
       return [{action:'record_note',payload:{id:rec.id,version:rec.version,details:r[2].trim()}}];
     }
@@ -75,7 +95,7 @@ window.DeskLanguage = (() => {
     if(!explicit)prefix=prefix.replace(/(?:今天|今日|都|均|进行了|完成了|已完成|已进行|两板|两块板)+$/,'').trim();
     if(!explicit&&action.includes('核对'))prefix=prefix.replace(/(?:整板|全部)$/,'').trim();
     if(!explicit)prefix=prefix.replace(/^(C-[a-f0-9]{10})(?=整板|全部|组[:：]|[A-H]\d)/iu,'$1 ');
-    const {list,scope}=scopeFor(prefix,db.containers);
+    const {list,scope}=scopeFor(prefix,db.containers,offset);
     return list.map(c=>{
       if(c.status!=='active')throw Error(c.name+' 已结束，请重新选择');
       const id=c.id;
@@ -87,8 +107,11 @@ window.DeskLanguage = (() => {
         if(scope||!text||list.length!==1||time)throw Error('改名请指定一个容器和一个新名称');
         return {action:'rename',payload:{id,name:text}};
       }
-      if(!scope&&Object.values(c.wells).filter(memberActive).length>1)
-        throw Error('请明确写出孔号、组:组名或“整板”，以免批量误记');
+      if(!scope&&Object.values(c.wells).filter(memberActive).length>1){
+        const err=Error('请明确选择孔位或培养组，以免批量误记。');
+        if(list.length===1)err.reference={query:prefix,kind:'container',scope:c.id,offset};
+        throw err;
+      }
       const p={id,wells:selection(c,scope),occurred_at:at};
       if(action==='计数'){
         const m=text.match(/^(\d+(?:\.\d+)?|\.\d+)(?:[eE]([+-]?\d{1,2}))?\s*(?:个|cells?)?\s*\/\s*ml(?:\s*[,， ]\s*(?:每孔)?(\d+(?:\.\d+)?|\.\d+)\s*ml)?$/i);
@@ -108,13 +131,22 @@ window.DeskLanguage = (() => {
     });
   }
   function parse(text,db,defaultTime='',now=localMinute()) {
-    const lines=text.trim().split(/[\n；;。]+/u).map(z=>z.trim()).filter(Boolean);
+    if(text.length>16000)throw Error('内容过长，请拆分录入');
+    const lines=Array.from(text.matchAll(/[^\n；;。]+/gu)).filter(m=>m[0].trim());
     if(!lines.length)throw Error('请输入要记录的内容');
-    if(text.length>16000||lines.length>300||lines.some(line=>line.length>1500))throw Error('内容过长，请拆分录入');
+    if(lines.length>300||lines.some(m=>m[0].trim().length>1500))throw Error('内容过长，请拆分录入');
     const out=[];
     for(const [i,line] of lines.entries()){
-      try{out.push(...parseLine(line,db,defaultTime,now));}
-      catch(e){throw Error('第 '+(i+1)+' 句 · '+e.message);}
+      try{out.push(...parseLine(line[0],db,defaultTime,now));}
+      catch(e){
+        const error=Error('第 '+(i+1)+' 句 · '+e.message);
+        if(e.reference){
+          const {query,offset}=e.reference;
+          if(offset>=0&&line[0].slice(offset,offset+query.length)===query)
+            error.reference={...e.reference,start:line.index+offset,end:line.index+offset+query.length};
+        }
+        throw error;
+      }
       if(out.length>300)throw Error('每批最多 300 项');
     }
     return out;

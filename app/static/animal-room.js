@@ -4,8 +4,8 @@ window.AnimalRoom = (() => {
   let mode = 'room', focusCage = '', cache = null, pending = null, lastRequest = null;
   const stamp = () => [boot.boot_id, state.revision, boot.today].join('|');
   const counters = [
-    ['active_cages', '当前在养笼'], ['active_animals', '当前在养动物'],
-    ['treatment_cages', '治疗周期中'], ['alert_animals', '伦理预警个体'], ['due_tasks', '今日待办']
+    ['active_cages', '在养笼数'], ['active_animals', '在养只数'],
+    ['treatment_cages', '治疗中笼'], ['alert_animals', '预警个体'], ['due_tasks', '今日待办']
   ];
   const studyOrder = ['running','planned','draft','completed','cancelled'];
   const breedingPurposes = {breeding:'繁育笼', weaning:'断奶笼', breeder_stock:'种鼠备养笼'};
@@ -86,7 +86,11 @@ window.AnimalRoom = (() => {
     else host.innerHTML='<div id="animal-room-cages" aria-busy="true"></div>';
     get().then(data => {
       if (!host.isConnected) return;
-      for (const [key] of counters) content.querySelector(`[data-room-stat="${key}"]`).textContent = data.summary[key];
+      for (const [key] of counters) {
+        const stat=content.querySelector(`[data-room-stat="${key}"]`);
+        stat.textContent=data.summary[key];
+        stat.classList.toggle('room-attention',['due_tasks','alert_animals'].includes(key)&&data.summary[key]>0);
+      }
       if (mode === 'room') {
         const cards = host.querySelector('#animal-room-cages');
         AnimalRoomCards.render(cards, data, focusCage);

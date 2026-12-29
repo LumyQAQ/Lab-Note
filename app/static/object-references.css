@@ -1,0 +1,50 @@
+/* Compact, in-flow lookup — phone keyboards never have to clear a floating menu. */
+#lab-basket .qr-top,.qr-filters,.qr-page,.qr-search,.qr-linked,.qr-line{display:flex;align-items:center;gap:6px 10px;min-width:0}
+#lab-basket .qr-top{justify-content:space-between;flex-wrap:wrap;margin:0 0 5px}
+#lab-basket .qr-top label{margin:0}
+#lab-basket .qr-top .text-button{margin:0}
+#lab-basket [data-qr-insert]{padding:5px 10px;min-height:33px;gap:5px;color:var(--green);border-color:var(--line);font-size:13px}
+#lab-basket [data-qr-insert] span{font-weight:700;font-size:16px;line-height:1}
+#lab-basket [data-qr-current]{margin-inline-start:auto;max-width:min(52%,350px);overflow:hidden;text-overflow:ellipsis;white-space:nowrap;display:block}
+#lab-basket .qr-target{min-width:0;align-self:end}
+#lab-basket .qr-target select{margin:0;text-overflow:ellipsis}
+#lab-basket .qr-panel{padding:11px 13px;min-width:0;background:var(--surface);border:1px solid var(--line);border-radius:12px;margin-block:7px;box-shadow:0 3px 12px -8px #1c332b35}
+.qr-search{justify-content:space-between;margin-block-end:6px}
+.qr-search input{flex:1;min-width:0}
+.qr-query,.qr-empty,[data-qr-stats]{font-size:13px;color:var(--secondary);line-height:1.55}
+.qr-filters{flex-wrap:wrap;gap:6px;margin-block:4px}
+.qr-filters button{min-height:32px;font-size:13px;padding:4px 10px;font-weight:600;border:1px solid transparent;background:transparent;color:var(--secondary);border-radius:8px}
+.qr-filters [aria-pressed=true]{color:var(--green);background:var(--light);border-color:var(--line)}
+#lab-basket .qr-filters label{display:flex;align-items:center;margin:0 0 0 4px;min-height:32px}
+#lab-basket .qr-filters input[type=checkbox]{margin:0;width:16px;height:16px;padding:0;accent-color:var(--green)}
+[data-qr-stats]{margin-inline-start:auto}
+[data-qr-say]{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%);white-space:nowrap}
+.qr-line{border-top:1px solid var(--line);gap:8px;padding-block:2px}
+.qr-line .text-button{flex-shrink:0}
+#lab-basket .qr-line .qr-result{display:grid;flex:1;min-width:0;gap:4px;min-height:54px;line-height:1.5;text-align:left;color:var(--ink);border:0;background:none;border-radius:9px;padding:7px 8px;white-space:normal;overflow-wrap:anywhere}
+.qr-result strong{font-weight:610;font-size:14px}
+.qr-badge{font-size:12px;color:var(--green);background:var(--light);padding:2px 5px;border-radius:5px;display:inline-block;margin-inline-end:7px}
+#lab-basket .qr-result small{font-size:12px;color:var(--secondary);font-weight:450;overflow-wrap:anywhere;max-width:100%}
+#lab-basket .qr-result:disabled{opacity:1;cursor:default;color:var(--secondary)}
+.qr-result code,.qr-token code{font:12px var(--numeric);font-variant-numeric:tabular-nums;overflow-wrap:anywhere}
+#lab-basket .qr-result.qr-highlight{box-shadow:inset 0 0 0 2px var(--green);background:var(--light)}
+[data-qr-list]{max-height:min(35dvh,304px);overflow-y:auto;overscroll-behavior:contain;scroll-padding-block:4px;padding-inline:3px}
+.qr-page{justify-content:flex-end}
+.qr-linked{flex-wrap:wrap;gap:5px;margin:7px 0}
+.qr-linked:empty{display:none}
+.qr-token{display:inline-flex;align-items:center;max-width:100%;gap:5px;border:1px solid var(--line);border-radius:8px;padding:2px 4px 2px 9px;font-size:12px;color:var(--green);background:var(--light);line-height:1.5;overflow-wrap:anywhere}
+.qr-token code{margin-inline-start:5px}
+.qr-token.qr-unknown{background:var(--pending-bg);color:var(--pending-fg);padding:6px 9px}
+.qr-token.qr-repeat{border-color:var(--pending-fg);background:var(--pending-bg);color:var(--pending-fg)}
+#lab-basket .qr-panel button:focus-visible,#lab-basket .qr-top button:focus-visible{outline:2px solid var(--green);outline-offset:1px}
+@media (hover:hover){#lab-basket .qr-result:enabled:hover,.qr-filters button:hover{background:var(--light)}}
+@media(max-width:680px){
+ #lab-basket .qr-panel{padding:9px}
+ #lab-basket [data-qr-insert],.qr-filters button{min-height:38px}
+ #lab-basket [data-qr-current]{flex-basis:100%;max-width:100%;text-align:left}
+ .qr-line{gap:3px}
+ #lab-basket .qr-line .qr-result{padding-inline:3px}
+ .qr-filters{gap:3px}
+ .qr-filters button{padding-inline:7px}
+ .qr-query{font-size:12px}
+}

@@ -14,13 +14,13 @@
 
 | 版本 | 下载 | 启动 |
 | --- | --- | --- |
-| macOS 便携正式版 1.9.0 | [macOS ZIP](docs/downloads/lab-note-v1.9.0.zip) | 安装 Python 3.9+，解压后双击「启动实验日记.command」 |
-| Windows 便携预览版 1.9.0-preview.1 | [Windows 10 / 11 x64 ZIP](https://github.com/LumyQAQ/Lab-Note/releases/download/v1.9.0-preview.1/Lab-Note-1.9.0-preview.1-Windows-x64.zip) | 全部解压后双击 `Start-Lab-Note.cmd`，已附 Python |
-| 桌面安装版 Beta 6 | [macOS Apple silicon DMG](https://github.com/LumyQAQ/Lab-Note/releases/download/v1.9.0-beta.3/Lab-Note-v1.9.0-beta.3-macOS-arm64.dmg) · [Windows x64 安装器](https://github.com/LumyQAQ/Lab-Note/releases/download/v1.9.0-beta.3/Lab-Note-v1.9.0-beta.3-Windows-x64-Setup.exe) | 安装后打开 Lab Note，已附 Python，支持应用内一键更新 |
+| macOS 便携正式版 1.9.1 | [macOS ZIP](docs/downloads/lab-note-v1.9.1.zip) | 安装 Python 3.9+，解压后双击「启动实验日记.command」 |
+| Windows 便携预览版 1.9.1-preview.1 | [Windows 10 / 11 x64 ZIP](https://github.com/LumyQAQ/Lab-Note/releases/download/v1.9.1-preview.1/Lab-Note-1.9.1-preview.1-Windows-x64.zip) | 全部解压后双击 `Start-Lab-Note.cmd`，已附 Python |
+| 桌面安装版 Beta 7 | [macOS Apple silicon DMG](https://github.com/LumyQAQ/Lab-Note/releases/download/v1.9.1-beta.1/Lab-Note-v1.9.1-beta.1-macOS-arm64.dmg) · [Windows x64 安装器](https://github.com/LumyQAQ/Lab-Note/releases/download/v1.9.1-beta.1/Lab-Note-v1.9.1-beta.1-Windows-x64-Setup.exe) | 安装后打开 Lab Note，已附 Python，支持应用内一键更新 |
 
 ## 桌面安装版 Beta
 
-桌面安装版附带三份 Word 模板、WorkBuddy MCP / CLI 接入文件与应用内 Ed25519 验签更新。[Beta 6 发行说明](https://github.com/LumyQAQ/Lab-Note/releases/tag/v1.9.0-beta.3)
+桌面安装版附带三份 Word 模板、WorkBuddy MCP / CLI 接入文件与应用内 Ed25519 验签更新。[Beta 7 发行说明](https://github.com/LumyQAQ/Lab-Note/releases/tag/v1.9.1-beta.1)
 
 桌面版支持单一实例和系统托盘。托盘菜单可打开工作台、打开当前备份目录、复制 WorkBuddy MCP 配置或退出。应用通过本机 API 操作记录，退出会关闭由它启动的 Python 后端。
 
@@ -29,6 +29,10 @@
 此 Beta 未提供开发者证书签名和 Apple 公证。macOS 首次打开被拦截时，可到系统设置的隐私与安全性页面选择仍要打开；Windows SmartScreen 可选择更多信息后仍要运行。
 
 ## 近期更新
+
+### 便携版 1.9.1 与桌面版 Beta 7
+
+首页核对完成后自动展开当天分区，仍有待办时优先显示待核对内容。工作台支持收起侧栏、在孔位旁直接编辑、复制对象编号及在草稿中引用记录。可选的本机使用分析默认关闭，启用后可查看周报。[1.9.1 发行说明](https://github.com/LumyQAQ/Lab-Note/releases/tag/v1.9.1)
 
 ### 便携版 1.9.0 与桌面版 Beta 6
 
@@ -82,7 +86,7 @@
 
 默认优先使用 8875，端口冲突时自动改用空闲端口。要切换运行中服务的端口，先执行 `Stop-Lab-Note.cmd`。记录和日志位于 `%LOCALAPPDATA%\Lab Note`。可双击 `Check-Lab-Note.cmd` 用临时库自检。
 
-主分支包含两平台的共用源码。[Windows 预览版 1.9.0-preview.1 发行说明与附件](https://github.com/LumyQAQ/Lab-Note/releases/tag/v1.9.0-preview.1)
+主分支包含两平台的共用源码。[Windows 预览版 1.9.1-preview.1 发行说明与附件](https://github.com/LumyQAQ/Lab-Note/releases/tag/v1.9.1-preview.1)
 <!-- repository-only:end -->
 
 [软件署名及发布校验](AUTHORS.md)
@@ -111,10 +115,10 @@
    xattr -dr com.apple.quarantine "/实际解压路径/Lab-Note"
    ```
 
-3. **从终端获取便携包。** 用 `git clone https://github.com/LumyQAQ/Lab-Note.git` 克隆官方仓库后，可从 `docs/downloads/` 取对应版本的 ZIP 和签名。也可用下面的 `curl` 命令从官方 Release 下载 v1.9.0 的 ZIP。
+3. **从终端获取便携包。** 用 `git clone https://github.com/LumyQAQ/Lab-Note.git` 克隆官方仓库后，可从 `docs/downloads/` 取对应版本的 ZIP 和签名。也可用下面的 `curl` 命令从官方 Release 下载 v1.9.1 的 ZIP。
 
    ```sh
-   curl -fLO https://github.com/LumyQAQ/Lab-Note/releases/download/v1.9.0/lab-note-v1.9.0.zip
+   curl -fLO https://github.com/LumyQAQ/Lab-Note/releases/download/v1.9.1/lab-note-v1.9.1.zip
    ```
 
    终端直接获取的文件通常没有浏览器附加的隔离标记。验签并解压后，在包含 `app/` 的目录运行 `python3 app/launch.py`。
@@ -163,9 +167,15 @@ python3 -m unittest discover -s tests -v
 
 从 1.4.0 首次升级，请先下载备份，停止旧服务，再解压新版到新目录并启动。从 1.5.0 起，macOS 的独立解压版可双击包内的「更新培养工作台.command」升级到后续正式版。脚本先验证下载包签名、备份数据库，再替换程序。若使用了自定义数据目录，更新脚本也需传入相同的 `--data-dir`。若同一程序同时服务多个数据目录，请先停止其他实例。Windows 预览版通过此页检查新版本，下载后停止旧版、解压并运行新版。
 
+## 本机使用分析
+
+使用分析默认关闭。可在电脑上的「设置 → 使用分析」开启、暂停或清空。开启后会统计操作类别、耗时和提交来源，不采集输入内容或实验正文。统计保存在当前数据目录的 `Usage/`，不上传，也不随实验备份导出。明细保留 30 天，汇总和周报最多保留 180 天。
+
+启用周报后，程序在北京时间每周一 09:00 汇总上周的使用情况。如果当时没有运行，下次启动会补生成。可以在使用分析中按周查看或下载 Markdown 文件。
+
 ## 备份与恢复
 
-桌面版 Beta 6 与便携版 v1.9.0 均可在「数据与备份 → 导入旧版完整备份」选择旧版导出的 ZIP（最大 64 MB）。先校验 SHA-256、数据库结构与 Word 模板并显示记录数量，勾选替换确认后自动备份当前数据，再导入数据库、完整历史、胶图附件和自定义 Word 模板。导入入口仅限电脑本机，ZIP 不会上传到外部服务。导入是一次性替换，不会合并或持续同步两份数据库。请先停止旧版编辑；导入失败时程序会恢复导入前数据，若中途退出则在下次启动时检查恢复。
+桌面版 Beta 7 与便携版 v1.9.1 均可在「数据与备份 → 导入旧版完整备份」选择旧版导出的 ZIP（最大 64 MB）。先校验 SHA-256、数据库结构与 Word 模板并显示记录数量，勾选替换确认后自动备份当前数据，再导入数据库、完整历史、胶图附件和自定义 Word 模板。导入入口仅限电脑本机，ZIP 不会上传到外部服务。导入是一次性替换，不会合并或持续同步两份数据库。请先停止旧版编辑；导入失败时程序会恢复导入前数据，若中途退出则在下次启动时检查恢复。
 
 
 从旧版升级前，可在旧版的「数据与备份」下载 ZIP 并留存。新版可以读取旧库。写入压缩历史后，恢复到 1.4.0 需要使用升级前备份。

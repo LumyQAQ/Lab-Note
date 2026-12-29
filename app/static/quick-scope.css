@@ -1,0 +1,82 @@
+.qr-scope {
+  min-width: 0;
+  padding: 10px;
+  margin-top: 6px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  color: var(--ink);
+  background: var(--paper);
+}
+.qr-scope-head, .qr-scope-actions, .qr-scope-group-buttons {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 10px;
+}
+.qr-scope-head {justify-content: space-between; margin-bottom: 6px}
+.qr-scope-title, .qr-scope-count, .qr-scope-note {overflow-wrap: anywhere}
+.qr-scope-count, .qr-scope-note {font-size: 13px; color: var(--secondary)}
+.qr-scope-groups {margin: 4px 0 8px}
+.qr-scope-groups summary {padding: 4px 0}
+.qr-scope-group-buttons {padding: 4px 0}
+.qr-scope-group-buttons .qr-scope-option {width: auto; text-align: start; padding-inline: 8px}
+.qr-scope .touch-range-button {min-height: 32px; padding: 4px 8px; margin: 4px 0}
+.qr-scope .qr-scope-scroll {
+  min-width: 0;
+  max-width: 100%;
+  overflow-x: auto;
+  padding: 4px 3px;
+  margin: 3px 0;
+  overscroll-behavior-inline: contain;
+}
+.qr-scope-map {
+  display: grid;
+  grid-template-columns: 18px repeat(var(--qr-columns), minmax(36px, 1fr));
+  align-items: stretch;
+  width: max-content;
+  min-width: 100%;
+  gap: 4px;
+}
+.qr-scope-axis {
+  align-self: center;
+  justify-self: center;
+  font-size: 12px;
+  color: var(--secondary);
+}
+.qr-scope-option {
+  width: 100%;
+  min-width: 0;
+  min-height: 34px;
+  padding: 2px 4px;
+  border: 1px solid var(--line-input, var(--line));
+  border-radius: 7px;
+  color: var(--ink);
+  background: var(--surface);
+  font: inherit;
+  font-size: 13px;
+  font-weight: 600;
+  cursor: pointer;
+  overflow-wrap: anywhere;
+}
+.qr-scope-option:disabled {
+  color: var(--secondary);
+  border-style: dashed;
+  border-color: var(--line);
+  opacity: .68;
+  cursor: default;
+}
+.qr-scope-option[aria-pressed=true] {background: var(--green); color: var(--surface); border-color: var(--green)}
+.qr-scope-option[aria-pressed=mixed] {background: var(--light); border-color: var(--green)}
+.qr-scope-option[data-range-corner] {outline: 2px dashed var(--green)}
+.qr-scope-option:focus-visible {outline: 2px solid var(--green); outline-offset: 2px}
+.qr-scope-members {display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 140px), 1fr)); gap: 6px; padding-block: 5px}
+.qr-scope-members .qr-scope-option {text-align: start; padding: 6px 9px}
+.qr-scope-option small {display: block; color: inherit; font-size: 12px; font-weight: 450}
+.qr-scope-actions {margin-top: 5px}
+.qr-scope-actions .qr-scope-back {margin-inline-start: auto}
+@media (max-width: 680px) {
+  .qr-scope {padding: 8px}
+  .qr-scope-option {min-height: 40px}
+  .qr-scope-map {grid-template-columns: 16px repeat(var(--qr-columns), minmax(33px, 1fr))}
+  .qr-scope-head, .qr-scope-actions {gap: 4px 8px}
+}

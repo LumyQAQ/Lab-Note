@@ -1,5 +1,53 @@
 [
   {
+    "version": "1.9.1",
+    "date": "2026-12-29",
+    "title": "首页核对、侧栏编辑与本机周报",
+    "highlights": [
+      "首页可以直接核对容器和空板。还有待办时收起已核对分区，当天全部核对完成后自动展开，方便回看。",
+      "新增按容器、实验、待核对优先、名称或创建时间排序。实验记录可按模块筛选，动物房可只看有预警的笼位。",
+      "工作台侧栏可收起，选中孔位后可以在旁边编辑。切换核对对象时尽量保持原来的浏览位置。",
+      "支持复制对象编号，在快速记录和批量草稿中引用已有对象，提交前可核对关联范围。",
+      "新增可选的本机使用分析和每周汇总。默认关闭，启用后可查看、下载周报，也可暂停采集或清空统计。"
+    ],
+    "mac": {
+      "tag": "v1.9.1",
+      "release_url": "https://github.com/LumyQAQ/Lab-Note/releases/tag/v1.9.1",
+      "download_url": "downloads/lab-note-v1.9.1.zip"
+    },
+    "win": {
+      "tag": "v1.9.1-preview.1",
+      "release_url": "https://github.com/LumyQAQ/Lab-Note/releases/tag/v1.9.1-preview.1",
+      "download_url": "https://github.com/LumyQAQ/Lab-Note/releases/download/v1.9.1-preview.1/Lab-Note-1.9.1-preview.1-Windows-x64.zip"
+    }
+  },
+  {
+    "version": "1.9.1-beta.1",
+    "date": "2026-12-29",
+    "channel": "desktop-beta",
+    "title": "首页核对、侧栏编辑与本机周报",
+    "highlights": [
+      "首页可以直接核对容器和空板。还有待办时收起已核对分区，当天全部核对完成后自动展开，方便回看。",
+      "新增按容器、实验、待核对优先、名称或创建时间排序。实验记录可按模块筛选，动物房可只看有预警的笼位。",
+      "工作台侧栏可收起，选中孔位后可以在旁边编辑。切换核对对象时尽量保持原来的浏览位置。",
+      "支持复制对象编号，在快速记录和批量草稿中引用已有对象，提交前可核对关联范围。",
+      "新增可选的本机使用分析和每周汇总。默认关闭，启用后可查看、下载周报，也可暂停采集或清空统计。"
+    ],
+    "desktop": {
+      "mac": {
+        "tag": "v1.9.1-beta.1",
+        "release_url": "https://github.com/LumyQAQ/Lab-Note/releases/tag/v1.9.1-beta.1",
+        "download_url": "https://github.com/LumyQAQ/Lab-Note/releases/download/v1.9.1-beta.1/Lab-Note-v1.9.1-beta.1-macOS-arm64.dmg"
+      },
+      "win": {
+        "tag": "v1.9.1-beta.1",
+        "release_url": "https://github.com/LumyQAQ/Lab-Note/releases/tag/v1.9.1-beta.1",
+        "download_url": "https://github.com/LumyQAQ/Lab-Note/releases/download/v1.9.1-beta.1/Lab-Note-v1.9.1-beta.1-Windows-x64-Setup.exe"
+      }
+    },
+    "generation": 7
+  },
+  {
     "version": "1.9.0",
     "date": "2026-12-16",
     "title": "新手练习、自定义首页与批量核对",

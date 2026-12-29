@@ -1,6 +1,6 @@
 'use strict';
 
-const cacheName = 'lab-note-shell-v1.9.0';
+const cacheName = 'lab-note-shell-v1.9.1';
 // Only public files in the distributed application. Navigations (including / and /pair)
 // and data requests always reach the server and its authentication checks.
 const shell = new Set([
@@ -19,6 +19,15 @@ const shell = new Set([
   '/result-paste.js', '/lineage-links.js', '/archived-cultures.js', '/archived-cultures.css',
   '/cryo-storage.js', '/cryo-storage.css', '/notebook.webmanifest', '/notebook-256.png',
   '/notebook-512.png',
+  '/object-copy.css',
+  '/object-copy.js',
+  '/object-references.css',
+  '/object-references.js',
+  '/quick-scope.css',
+  '/quick-scope.js',
+  '/usage-panel.css',
+  '/usage-panel.js',
+  '/usage-tracker.js',
   '/batch-desk.css',
   '/batch-desk.js',
   '/desk-basket.css',

@@ -37,3 +37,106 @@
   overflow-wrap: anywhere;
 }
 .lab-table-scroll textarea[data-lab-column="file"] { width: 240px; min-height: 3.5rem; }
+
+/* A single module selector on narrow screens; shortcuts use the same filter. */
+.record-workspace .record-controls {display:grid;align-items:center;gap:10px 12px;
+  grid-template-columns:minmax(0,1fr) minmax(124px,auto) max-content;margin:0 0 14px}
+.record-controls label {margin:0;min-width:0}
+.record-controls .lab-module-bar {display:flex;align-items:center;gap:8px;
+  grid-column:1/-1;min-width:0;border-bottom:1px solid var(--line);padding:0 0 10px}
+.record-controls .lab-tabs {margin:0;display:flex;flex-wrap:wrap;gap:4px;min-width:0}
+.record-controls .lab-module-picker {flex:none;display:flex;position:relative;align-items:center;
+  justify-content:center;gap:6px;padding:7px 10px;border-radius:7px;background:var(--surface);
+  border:1px solid var(--line);color:var(--secondary);font-size:12px;line-height:1.45;cursor:pointer}
+.lab-module-picker::after {content:"";width:6px;height:6px;border:solid currentColor;border-width:0 1px 1px 0;transform:translateY(-2px) rotate(45deg)}
+.lab-module-picker:focus-within {outline:2px solid var(--green);outline-offset:2px}
+#lab-module-picker {position:absolute;inset:0;width:100%;opacity:0;cursor:pointer}
+#lab-result-count {font-size:12px;white-space:nowrap;font-variant-numeric:tabular-nums;color:var(--secondary)}
+#lab-record-list .record-table,#animal-study-list .table-wrap {margin:0;background:var(--surface);border-radius:12px;border:1px solid var(--line)}
+#lab-record-list table,#animal-study-list table {min-width:0;width:100%;table-layout:fixed;border-spacing:0}
+#lab-record-list th,#animal-study-list th {padding:10px 14px;background:var(--module-tint);font-size:12px;color:var(--secondary);font-weight:550}
+#lab-record-list th:nth-child(2) {width:14%}
+#lab-record-list th:nth-child(3) {width:112px}
+#lab-record-list th:nth-child(4) {width:15%}
+#lab-record-list th:last-child {width:246px}
+.reagent-workspace #lab-record-list th:last-child {width:110px}
+#animal-study-list th:first-child {width:45%}
+#lab-record-list td,#animal-study-list td {vertical-align:middle;padding:12px 14px;overflow-wrap:anywhere;font-size:13px;line-height:1.45}
+#lab-record-list td small,#animal-study-list td small {font-size:12px;line-height:1.45;margin:3px 0 0;color:var(--secondary)}
+#content :is(#lab-record-list,#animal-study-list) .lab-record-link {padding:0;min-width:0;color:var(--ink);overflow-wrap:anywhere}
+#content :is(#lab-record-list,#animal-study-list) .lab-record-link strong {font-size:14px;font-weight:600;line-height:1.5}
+#content :is(#lab-record-list,#animal-study-list) .lab-record-link small {font-size:11px;font-family:var(--numeric);letter-spacing:0}
+#lab-record-list .record-date {font-size:12px;white-space:nowrap;font-variant-numeric:tabular-nums;color:var(--secondary)}
+#lab-record-list .record-actions>div {display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+#lab-record-list .lab-inline-status {font-size:12px;min-width:0;width:90px;min-height:32px;border-radius:6px;padding:4px 6px;margin:0}
+#lab-record-list .lab-complete-button,#lab-record-list .record-actions .text-button {font-size:12px;margin:0;padding:5px 7px;min-height:32px;white-space:nowrap}
+#lab-record-list .record-actions .text-button {color:var(--secondary);padding-inline:0;text-decoration:none}
+#lab-record-dialog .lab-editor-header {background:var(--surface)}
+#lab-record-dialog .lab-editor-anchors {gap:4px;scrollbar-width:thin}
+#lab-record-dialog .lab-editor-anchors button {color:var(--secondary);font-weight:500;border-radius:6px}
+#lab-record-dialog .lab-editor-anchors button:focus-visible {color:var(--ink);background:var(--light)}
+#lab-record-dialog .lab-editor-actions {background:var(--surface)}
+@media(hover:hover){
+  #content :is(#lab-record-list,#animal-study-list) .lab-record-link:hover strong {color:var(--green);text-decoration:underline;text-underline-offset:3px}
+  #lab-record-list tbody tr:hover,#animal-study-list tbody tr:hover {background:color-mix(in srgb,var(--sidebar,var(--paper)) 32%,var(--surface))}
+}
+@media(max-width:1120px){
+  #content :is(#lab-record-list,#animal-study-list) :is(table,tbody) {display:block;width:100%;min-width:0}
+  #content :is(#lab-record-list,#animal-study-list) thead {position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%)}
+  #content :is(#lab-record-list,#animal-study-list) tr {display:grid;grid-template-columns:minmax(0,1fr) auto;align-items:center;gap:6px 12px;border-bottom:1px solid var(--line);padding:14px}
+  #content :is(#lab-record-list,#animal-study-list) tr:last-child {border-bottom:0}
+  #content :is(#lab-record-list,#animal-study-list) td {display:block;border:0;min-width:0;width:auto;margin:0;padding:0;text-align:left;white-space:normal}
+  #lab-record-list .record-main {grid-column:1/-1}
+  #lab-record-list .record-actions {grid-column:1/-1}
+  #lab-record-list .record-actions>div {justify-content:flex-start}
+  #lab-record-list .record-actions .text-button {margin-left:auto}
+  #lab-record-list .record-type,#lab-record-list .record-origin {font-size:12px;color:var(--secondary)}
+  #lab-record-list .record-origin {grid-column:1/-1}
+  #lab-record-list :is(.record-type,.record-origin) small {display:inline;margin-left:8px}
+  #animal-study-list tr td:first-child {grid-column:1/-1}
+  #animal-study-list tr td:nth-child(3)::before {content:"最近观察　";color:var(--secondary)}
+}
+@media(max-width:850px){
+  .record-workspace .record-controls {grid-template-columns:minmax(0,1fr) minmax(0,.88fr);gap:8px}
+  .record-controls .lab-module-bar {grid-column:1;grid-row:1;border:none;padding:0}
+  .record-controls .lab-tabs,.lab-module-picker>span,.lab-module-picker::after {display:none}
+  .record-controls .lab-module-picker {display:block;border:0;padding:0;width:100%;background:none}
+  #lab-module-picker {position:static;opacity:1}
+  .record-controls .record-query {grid-row:2;grid-column:1/-1}
+  .record-controls .record-state {grid-column:2;grid-row:1}
+  .reagent-workspace .record-query {grid-column:1;grid-row:1}
+  #lab-result-count {grid-column:1/-1;justify-self:end}
+}
+@media(max-width:680px){
+  .record-workspace>.section-head .actions {display:grid;grid-template-columns:minmax(0,1.25fr) minmax(0,1fr);width:100%}
+  #content .record-workspace .section-head .actions button {width:100%;min-width:0;padding-inline:4px}
+  #lab-document-review {grid-area:1/1}
+  #lab-record-list .lab-inline-status {min-height:40px;font-size:16px;width:112px}
+  #lab-record-list .lab-complete-button,#lab-record-list .record-actions .text-button {min-height:40px}
+  #content #animal-study-list tr td:nth-child(n+2) {grid-column:1/-1}
+}
+
+/* The editor keeps its original scroller, anchors and field order. */
+#lab-basic>.lab-editor-grid {gap:12px 16px;margin:14px 0}
+#lab-basic>.lab-editor-grid label {margin:0;display:grid;align-content:start;gap:6px;color:var(--secondary);font-size:12px}
+#lab-basic>.lab-editor-grid :is(input,textarea,select) {margin:0;padding:8px 10px;min-width:0;min-height:38px;width:100%;border-radius:7px;font-size:14px;color:var(--ink)}
+#lab-basic>.lab-editor-grid textarea {min-height:62px}
+#lab-record-form .lab-editor-header .eyebrow {letter-spacing:.04em;font-variant-numeric:tabular-nums}
+#lab-record-form .lab-editor-anchors button {min-height:34px}
+#lab-editor-scroll .lab-table-section>.section-head h3 {font-size:16px;font-weight:600}
+@media(min-width:1024px){
+  #lab-basic>.lab-editor-grid {grid-template-columns:repeat(4,minmax(0,1fr))}
+  #lab-basic>.lab-editor-grid .lab-span-two {grid-column:span 2}
+  #lab-basic>.lab-editor-grid .lab-span-two:has(textarea) {grid-column:1/-1}
+}
+@media(max-width:680px){
+  #lab-basic>.lab-editor-grid {grid-template-columns:repeat(2,minmax(0,1fr));gap:10px}
+  #lab-basic>.lab-editor-grid .lab-span-two {grid-column:1/-1}
+  #lab-basic>.lab-editor-grid :is(input,textarea,select) {font-size:16px;min-height:40px;padding:6px}
+  #lab-editor-scroll .lab-table-section>.section-head {gap:8px}
+  #lab-record-form .lab-editor-actions .lab-editor-tools {display:flex;flex-wrap:wrap;align-items:center;gap:0 10px;min-width:0;max-width:100%}
+  #lab-record-form .lab-editor-tools .text-button {white-space:nowrap;flex:none;min-height:32px;display:inline-flex;align-items:center;padding-inline:0;font-size:12px}
+  #lab-record-form .lab-editor-actions .dialog-actions {gap:6px}
+  #lab-record-form .lab-editor-actions .dialog-actions>.button {min-height:40px;margin:0}
+  #lab-record-form .lab-editor-actions .dialog-actions {padding-bottom:env(safe-area-inset-bottom,0)}
+}

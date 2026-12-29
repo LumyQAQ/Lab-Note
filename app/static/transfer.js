@@ -463,6 +463,7 @@ function transferPayload(){
 }
 function returnTransferEdit(targetIndex=null,source=false){
   if(busy)return;
+  window.UsageTracker?.step($('#transfer-dialog'),'back');
   $('#transfer-review-dialog').close();invalidateTransfer(false);
   if(targetIndex!==null||source){
     if(transferDraft.mode==='assay')switchTransferMode(transferDraft.cultureMode);
@@ -572,6 +573,7 @@ function previewTransfer(saveError=''){
   const includeCulture=d.mode!=='assay'||!!d.culturePrepared;
   let operation=null,error=saveError;
   try{operation=transferReviewOperation(includeCulture);}catch(e){error=error||e.message;}
+  if(!saveError)window.UsageTracker?.step($('#transfer-dialog'),error?'validation':'preview');
   const endScope=transferReviewSourceScope(includeCulture);
   const draw=()=>transferReviewMarkup(operation,error,includeCulture,endScope);
   const markup=includeCulture?withTransferCulture(draw):draw();

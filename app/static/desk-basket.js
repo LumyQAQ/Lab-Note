@@ -18,7 +18,7 @@ window.LabBasket = (() => {
   function bind(root,context={}){
     const launch=root.querySelector('[data-lb-open]');
     if(!launch)return;
-    launch.onclick=()=>open(context);
+    launch.onclick=()=>open(typeof context==='function'?context():context);
     badges();
   }
   function add(items,{revision,origin='批量录入'}={}){
@@ -52,9 +52,12 @@ window.LabBasket = (() => {
     const go=q('[data-go]'),back=q('[data-back]'),fresh=q('[data-refresh]');
     const scope=model.key();
     let preview=null,waiting=false,mode='',editing=false,unsaved=false,elsewhere=false,editTop=0;
-    let formDirty=false,timeout,versionAtOpen=state.revision;
+    let formDirty=false,timeout,versionAtOpen=state.revision,wordPicker=null;
     const message=text=>q('[role=alert]').textContent=text||'';
-    const alertError=e=>message(e.message||String(e));
+    const alertError=e=>{
+      if(!e.status)window.UsageTracker?.step(d,'validation');
+      message(e.message||String(e));
+    };
     const nRows=()=>draft.rows.length;
     const isChanged=()=>draft.stamp!==model.read().stamp;
     const editable=()=>!waiting&&!preview&&!draft.pending&&!elsewhere;
@@ -100,7 +103,7 @@ window.LabBasket = (() => {
       flush();
       const rows=items.map(t=>model.wrap(t,source,revision));
       change([...draft.rows,...rows],clear?{text:'',time:''}:{});
-      if(clear){q('#lb-text').value='';q('#lb-time').value='';}
+      if(clear){q('#lb-text').value='';q('#lb-time').value='';wordPicker?.reset();}
       return true;
     }
     session={append};
@@ -132,9 +135,13 @@ window.LabBasket = (() => {
     }
     function words(){
       const c=state.containers.find(c=>c.status==='active'&&Object.values(c.wells).some(memberActive));
-      panel.innerHTML='<label class="lb-words">记录今天做了什么<textarea rows="3" maxlength="16000" id="lb-text" placeholder="用容器名称或编号开头，一行一件事。也可以用分号分隔。"></textarea></label>'+
+      panel.innerHTML='<div class="qr-top"><label for="lb-text">记录今天做了什么</label>'+
+        '<button type="button" data-qr-current hidden class="text-button"></button>'+
+        '<button type="button" data-qr-insert class="button secondary" aria-expanded="false" aria-controls="qr-picker"><span aria-hidden="true">@</span> 插入对象</button></div>'+
+        '<textarea class="lb-words" rows="3" maxlength="16000" id="lb-text" placeholder="输入名称、粘贴编号，或用 @ 查找容器和实验。每行记录一件事。"></textarea>'+
+        '<div class="qr-panel" id="qr-picker" data-qr-panel hidden></div><div data-qr-linked class="qr-linked"></div>'+
         '<div class="lb-examples"><button class="text-button" data-example>填入示例</button>'+
-        '<details><summary>可识别的写法</summary><p>本机按规则解析，不会发送到云端。多孔请写明范围。同名对象请用编号。</p>'+
+        '<details><summary>可识别的写法</summary><p>本机按规则解析。点「插入对象」可按名称查找，同名时核对位置或日期。多孔可点「选范围」。</p>'+
         '<p>今天 14:30 样例板 A1、A2 观察：外观无变化<br>样例板 已核对<br>'+
         '样例板 改名为 样例板二<br>样例板 组:对照 计数 2.5e5 个/mL<br>实验编号 追加备注：文件已核对</p>'+
         '<p>还支持换液、半换液、补液与备注。结束、删除或跨板转移请在原工作页单独核对。</p></details></div>'+
@@ -142,11 +149,12 @@ window.LabBasket = (() => {
         '<button class="text-button" data-now>用当前时间</button><button class="button secondary" data-parse>解析到清单</button></div>';
       q('#lb-text').value=draft.text;q('#lb-time').value=draft.time;
       q('#lb-text').oninput=q('#lb-time').oninput=persistText;
+      wordPicker=window.ObjectReferences?.words(panel,context,{message,editable});
       q('[data-now]').onclick=()=>{q('#lb-time').value=localMinute();persistText();};
       q('[data-example]').onclick=()=>{
         if(q('#lb-text').value.trim())return message('已保留原文，请先处理输入内容');
         q('#lb-text').value='样例板 A1 观察：外观无变化；样例板 已核对';
-        persistText();q('#lb-text').focus();q('#lb-text').select();
+        persistText();wordPicker?.reset();q('#lb-text').focus();q('#lb-text').select();
         message(c?'示例仅演示格式，请替换为实际对象和记录。':'工作台暂无在培养记录。');
       };
       q('[data-parse]').onclick=()=>{
@@ -155,7 +163,10 @@ window.LabBasket = (() => {
           const items=DeskLanguage.parse(draft.text,state,draft.time);
           append(items,'语段录入',state.revision,true);
           if(items.some(i=>i.action==='activity'&&!i.payload.occurred_at))message('还有未填的操作时间，可编辑相应条目补充。');
-        }catch(e){alertError(e);}
+        }catch(e){
+          alertError(e);
+          if(e.reference)wordPicker?.resolve(e.reference);
+        }
       };
     }
     function editor(host,index=-1){
@@ -164,19 +175,24 @@ window.LabBasket = (() => {
       const initial=old?.item.action||(context.records?'record_note':'activity');
       const choices=editingRow?[initial]:['activity','check','rename','well_group_save','record_note'];
       host.innerHTML='<form class="lb-form"><div class="lb-grid"><label>操作<select name="action">'+choices.map(k=>opt(k,model.actions[k])).join('')+
-        '</select></label><label>记录对象<select name="target" required></select></label></div>'+
+        '</select></label><div class="qr-target"><div class="qr-top"><label>记录对象</label>'+
+        '<button type="button" class="text-button" aria-expanded="false" data-qr-find>搜索对象</button></div>'+
+        '<select name="target" required aria-label="记录对象"></select></div></div><div class="qr-panel" data-qr-panel hidden></div>'+
         '<div data-fields></div><div class="lb-end"><button type="button" class="text-button" data-cancel>取消</button>'+
         '<button type="submit" class="button secondary">'+(editingRow?'应用修改':'加入清单')+'</button></div></form>';
       const form=host.querySelector('form'),field=n=>form.elements.namedItem(n),val=n=>field(n)?.value.trim()||'';
       field('action').value=initial;
-      function fields(){
+      const picker=window.ObjectReferences?.attachForm(form,{getAction:()=>val('action'),message});
+      function fields(first=false){
         const a=val('action'),record=a==='record_note',activity=a==='activity',needs=activity||['plate_contents','well_group_save'].includes(a);
+        const targetId=first?p.id||context.id||'':val('target');
+        const previousWells=first?null:val('wells').split(/[,，、\s]+/).filter(Boolean);
         field('target').innerHTML=opt('','选择'+(record?'实验':'容器'))+targets(record);
-        field('target').value=p.id||context.id||'';
+        field('target').value=[...field('target').options].some(o=>o.value===targetId)?targetId:'';
         const count=activity&&p.kind==='count',measure=p.cell_count;
-        const wells=p.wells||context.wells||[];
+        const wells=previousWells||p.wells||(val('target')===context.id?context.wells:[])||[];
         const details=record||activity;
-        form.querySelector('[data-fields]').innerHTML=(needs?'<label>单元或孔位（用逗号分隔）<input name="wells" value="'+esc(wells.join('、'))+'" required></label>':'')+
+        form.querySelector('[data-fields]').innerHTML=(needs?'<div class="qr-top"><label>单元或孔位（用逗号分隔）</label><button type="button" class="text-button" data-qr-scope aria-expanded="false">选择孔位或组</button></div><input name="wells" aria-label="单元或孔位（用逗号分隔）" value="'+esc(wells.join('、'))+'" required>':'')+
           (activity?'<div class="lb-grid"><label>记录类型<select name="kind">'+Object.entries(model.kinds).filter(([k])=>editingRow?k===p.kind:['observe','note','count'].includes(k)).map(([k,v])=>opt(k,v)).join('')+
            '</select></label><label>操作时间（北京）<input type="datetime-local" name="time" required max="'+esc(localMinute())+'" value="'+esc(p.occurred_at||'')+'"></label></div>'+
            '<div data-count class="lb-grid" '+(count?'':'hidden')+'><label>数值（'+esc(measure?.unit||'个/mL')+'）<input name="number" inputmode="text" value="'+esc(measure?.coefficient||'')+'"></label>'+
@@ -186,7 +202,7 @@ window.LabBasket = (() => {
           (details?'<label>本次'+(record?'追加的实验备注':'说明')+'<textarea name="details" rows="2" maxlength="5000">'+esc(p.details||'')+'</textarea></label>':'')+
           '<small data-current></small>';
         if(activity)field('kind').onchange=()=>form.querySelector('[data-count]').hidden=val('kind')!=='count';
-        showCurrent();
+        picker?.sync();showCurrent();
       }
       function showCurrent(){
         const a=val('action'),c=model.locate({action:a,payload:{id:val('target')}});
@@ -197,9 +213,9 @@ window.LabBasket = (() => {
         form.querySelector('[data-current]').textContent=c?(a==='record_note'?'库内 v'+c.version+' · '+(c.notes||'暂无备注').slice(-300):
           desc||'当前名称 · '+c.name):'请明确选择目标，不会自动匹配同名对象';
       }
-      field('action').onchange=fields;
-      field('target').onchange=()=>{if(field('wells'))field('wells').value='';showCurrent();};
-      form.oninput=event=>{if(event.target.name==='wells')showCurrent();formDirty=true;controls();};
+      field('action').onchange=()=>fields();
+      field('target').onchange=()=>{if(field('wells'))field('wells').value='';picker?.sync();showCurrent();};
+      form.oninput=event=>{if(event.target.closest('[data-qr-panel]'))return;if(event.target.name==='wells')showCurrent();formDirty=true;controls();};
       function done(){
         editing=false;formDirty=false;message('');
         if(editingRow){paint();}else{editor(panel);controls();}
@@ -231,7 +247,7 @@ window.LabBasket = (() => {
           store({...draft,rows});done();if(!editingRow)paint();
         }catch(error){alertError(error);}
       };
-      fields();controls();
+      fields(true);controls();
     }
     async function inbox(){
       panel.innerHTML='<p>正在读取本机助手草稿…</p>';
@@ -264,7 +280,7 @@ window.LabBasket = (() => {
       if(editing||formDirty)return message('请先应用修改或取消编辑');
       flush();message('');
       if(next==='files'){window.DeskFiles.open();return;}
-      mode=next;
+      mode=next;wordPicker=null;
       all('[data-mode]').forEach(b=>b.setAttribute('aria-pressed',String(b.dataset.mode===next)));
       if(next==='words')words();
       if(next==='form')editor(panel);
@@ -294,15 +310,19 @@ window.LabBasket = (() => {
       }catch(error){alertError(error);}
     };
     function edit(){
+      if(preview)window.UsageTracker?.step(d,'back');
       preview=null;message('');paint();scroll.scrollTop=editTop;
     }
     async function refresh(){
       const result=await readBoot(boot);
       if(!d.open)return;
       if(result.data_dir!==boot.data_dir||result.state.created_at!==state.created_at)throw Error('工作台已切换，请关闭后重新载入页面');
+      const changedVersion=state.revision!==result.state.revision;
+      if(changedVersion&&context.wells?.length)context.wells=[];
       applyBoot(result);versionAtOpen=state.revision;
       if(elsewhere){draft=model.read();elsewhere=false;selectMode('words');}
-      preview=null;paint();
+      else if(mode==='form'&&!editing&&!formDirty)editor(panel);
+      preview=null;paint();wordPicker?.refresh();
       message(draft.rows.some(model.problem)?'请核对标出的条目，其余修改已保留。':'已核对当前版本，请重新预览。');
     }
     function finished(result){
@@ -322,6 +342,7 @@ window.LabBasket = (() => {
       editTop=scroll.scrollTop;
       const data=await api('/api/batch-preview',{revision:state.revision,items});
       preview={ticket:data.ticket,revision:state.revision,requestId:'basket-'+model.newId()};
+      window.UsageTracker?.step(d,'preview');
       final.innerHTML='<h3>'+esc(data.summary)+'</h3>'+BatchDesk.receipt(data);
       message('');scroll.scrollTop=0;
     }

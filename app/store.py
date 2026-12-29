@@ -103,6 +103,12 @@ def layout_only_plate(container):
             and not any(member_active(w) for w in wells))
 
 
+def empty_review_plate(container):
+    """Empty plates can be acknowledged explicitly without inventing an operation."""
+    return (container['type'] in LAYOUTS and container['status'] == 'active'
+            and bool(container['wells']) and all(not any(w.values()) for w in container['wells'].values()))
+
+
 def assay_volume(value, label):
     if not isinstance(value, str):
         raise ValueError(f'{label}须为正数（µL）')
@@ -1055,10 +1061,13 @@ class Store:
                     validate_record_attachments(self.directory, saved_record, conn=conn)
             elif action == 'check':
                 reason=payload.get('reason')
-                if 'reason' in payload and reason not in ['no_operation','experiment']:
+                if 'reason' in payload and reason not in ['no_operation','experiment','empty_plate']:
                     raise ValueError('请选择有效的今日核对原因')
                 container=next((c for c in state['containers'] if c['id']==payload.get('id')),None)
-                if not container or container['status']!='active' or not any(member_active(w) for w in container['wells'].values()):
+                if reason == 'empty_plate':
+                    if not container or not empty_review_plate(container):
+                        raise ValueError('仅可核对在用且尚未填写任何内容的空孔板')
+                elif not container or container['status']!='active' or not any(member_active(w) for w in container['wells'].values()):
                     raise ValueError('只能核对已填写细胞的在培养容器')
                 container['checked_date']=current_time().date().isoformat()
                 payload={'id':container['id'],'name':container['name'],'checked_date':container['checked_date']}
@@ -1225,6 +1234,13 @@ class Store:
             if undo_target is not None:
                 conn.execute('INSERT INTO reversals VALUES(?,?,?)',(undo_target,inserted.lastrowid,now))
             conn.commit()
+            # Only a new commit produces a usage event. A diagnostic failure cannot undo it.
+            observer = getattr(self, 'on_usage_commit', None)
+            if observer is not None:
+                try:
+                    observer(True, undone_action=payload.get('original_action', '') if action == 'undo' else '')
+                except Exception:
+                    pass
             self._remember_committed_event(conn, inserted.lastrowid, now, action, payload, previous, state, undo_target)
             if inserted.lastrowid > RECENT_EVENTS:
                 self._schedule_history_compression()
@@ -1344,7 +1360,9 @@ class Store:
                     raise Conflict('记录已变化，请刷新后再保存快照')
                 active = [c for c in state['containers'] if c['status'] == 'active']
                 reviewable = [c for c in active if not layout_only_plate(c)]
-                verified = bool(active) and all(c['checked_date'] == day and any(member_active(w) for w in c['wells'].values()) for c in reviewable)
+                verified = bool(active) and all(c['checked_date'] == day and
+                    (any(member_active(w) for w in c['wells'].values()) or empty_review_plate(c))
+                    for c in reviewable)
                 for container in state['containers']:
                     for well in container['wells'].values():
                         well['day'] = day_number(well['day0'], day) if well['cell'] else None
