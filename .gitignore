@@ -407,6 +407,8 @@
 !/tests/test_cell_prep_server.py
 !/tests/test_cell_prep_pages.cjs
 !/tests/test_cell_prep_wayfinding.cjs
+!/tests/test_release_assets.cjs
+!/tests/test_sw_rollover.cjs
 !/tests/test_cryo_excel_import_browser.cjs
 !/tests/test_cryo_import.py
 !/tests/test_cryo_import_template.py

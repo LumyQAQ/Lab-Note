@@ -31,6 +31,150 @@ function code(plan, compressed = false) {
   return compressed ? 'z_' + gzipSync(plain).toString('base64url') : plain;
 }
 
+test('draft durability and the ability to reopen offline are reported independently', {
+  skip:process.env.LAB_NOTE_BROWSER_TEST !== '1',timeout:30000,
+}, async () => {
+  const {chromium} = require('playwright-core');
+  const server = http.createServer(serve);
+  server.listen(0,'127.0.0.1');
+  await once(server,'listening');
+  const site = 'http://127.0.0.1:'+server.address().port+scope;
+  let browser;
+  try {
+    browser = await chromium.launch({headless:true,args:['--no-proxy-server'],
+      executablePath:process.env.LAB_NOTE_BROWSER_EXECUTABLE||undefined});
+    for (const mode of ['allow','block']) {
+      const ctx = await browser.newContext({serviceWorkers:mode,viewport:{width:390,height:790},hasTouch:true});
+      const page = await ctx.newPage(), errors=[];
+      page.setDefaultTimeout(3500);
+      page.on('pageerror',err=>errors.push(err.message));
+      await page.goto(site);
+      if(mode==='allow') await page.waitForFunction(()=>!!navigator.serviceWorker.controller);
+      await page.locator('[data-scenario=batch]').tap();
+      await page.locator('[data-field=title]').fill('离线核对');
+      await page.waitForFunction(()=>localStorage.getItem('cell-prep.v1.workspace-v2')?.includes('离线核对'));
+      const draft = ()=>page.evaluate(()=>localStorage.getItem('cell-prep.v1.workspace-v2'));
+      const baseline=await draft();
+      const verify = async (saved,cached)=>{
+        await page.locator('[data-action=more]').tap();
+        await page.locator('#dialog [data-offline-state='+cached+']').waitFor();
+        const text = await page.locator('#dialog [data-save-state]').innerText();
+        assert.match(text,saved?/草稿已保存/:/草稿未保存/);
+        assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth &&
+          document.querySelector('#dialog').scrollWidth<=document.querySelector('#dialog').clientWidth+1),true);
+        await page.locator('[data-action=close-dialog]').tap();
+      };
+      await verify(true,mode==='allow'?'ready':'unknown');
+      if(mode==='allow'){
+        await ctx.setOffline(true);
+        await page.reload();
+        await page.evaluate(()=>{
+          const save=Storage.prototype.setItem;
+          Storage.prototype.setItem=function(k,v){
+            if(k==='cell-prep.v1.workspace-v2')throw new DOMException('synthetic','QuotaExceededError');
+            return save.call(this,k,v);
+          };
+        });
+        await page.locator('[data-field=title]').fill('不能持久化的修改');
+        await page.locator('#draft-warning').waitFor();
+        await verify(false,'ready');
+        await page.reload();
+        assert.equal(await page.locator('[data-field=title]').inputValue(),'离线核对');
+        assert.equal(await page.evaluate(async()=>{
+          const key=(await caches.keys()).find(k=>k.startsWith('cell-prep-shell-'));
+          return (await caches.open(key)).delete('./engine.js');
+        }),true);
+        await verify(true,'incomplete');
+        assert.equal(await page.evaluate(()=>!!navigator.serviceWorker.controller),true);
+      }
+      assert.equal(await draft(),baseline);
+      assert.deepEqual(errors,[]);
+      await ctx.close();
+    }
+  } finally {await browser?.close();server.close();server.closeAllConnections?.()}
+});
+
+test('optional tools fail independently without disabling editing, share links or local backups', {
+  skip: process.env.LAB_NOTE_BROWSER_TEST !== '1', timeout: 40000,
+}, async () => {
+  const { chromium } = require('playwright-core');
+  let missing;
+  const server = http.createServer((req,res) => {
+    const asset = req.url.split('?')[0].split('/').at(-1);
+    if (asset && asset === missing) return res.writeHead(503).end();
+    serve(req,res);
+  });
+  server.listen(0,'127.0.0.1');
+  await once(server,'listening');
+  const url = 'http://127.0.0.1:' + server.address().port + scope;
+  let browser;
+  try {
+    browser = await chromium.launch({headless:true, args:['--no-proxy-server'],
+      executablePath: process.env.LAB_NOTE_BROWSER_EXECUTABLE || undefined});
+    for (const file of ['xlsx-writer.js','qrcodegen.js','bridge.js']) {
+      missing = file;
+      const context = await browser.newContext({viewport:{width:390,height:790},hasTouch:true});
+      const page = await context.newPage(), errors = [], unexpected = [];
+      page.setDefaultTimeout(5000);
+      const btn = action => page.locator('[data-action='+action+']');
+      const draft = () => page.evaluate(() => localStorage.getItem('cell-prep.v1.workspace-v2'));
+      page.on('pageerror',e => errors.push(e.message));
+      context.on('request',req => {
+        if (/^https?:/.test(req.url()) && (req.method()!=='GET' || !req.url().startsWith(url) ||
+            req.url().endsWith('/bridge.js'))) unexpected.push(req.url());
+      });
+      await page.goto(url);
+      await page.locator('[data-scenario=batch]').tap();
+      await page.locator('[data-field=title]').fill('临时离线核对');
+      await page.waitForFunction(()=>localStorage.getItem('cell-prep.v1.workspace-v2')?.includes('临时离线核对'));
+      const original = await draft();
+      await btn('more').tap();
+      assert.equal(await btn('export-xlsx').isDisabled(),file==='xlsx-writer.js',file);
+      if (file==='xlsx-writer.js') {
+        const help = page.locator('#xlsx-unavailable');
+        assert.equal(await help.isVisible(),true);
+        assert.match(await help.innerText(),/复制.*汇总/);
+        assert.equal(await btn('export-xlsx').getAttribute('aria-describedby'),'xlsx-unavailable');
+      }
+      const download = async action => {
+        const [item] = await Promise.all([page.waitForEvent('download'),page.locator('#dialog [data-action='+action+']').tap()]);
+        assert.equal(await item.failure(),null);
+        return fs.readFileSync(await item.path());
+      };
+      assert.equal(JSON.parse((await download('export-json')).toString()).title,'临时离线核对');
+      if (file!=='xlsx-writer.js') assert.equal((await download('export-xlsx')).toString('ascii',0,2),'PK');
+      await btn('close-dialog').tap();
+      await btn('share-plan').tap();
+      await page.waitForFunction(()=>document.querySelector('[data-field=shareUrl]')?.value.includes('#plan='));
+      assert.equal(await btn('copy-link').isEnabled(),true);
+      assert.equal(await btn('copy-code').isEnabled(),true);
+      if (file==='qrcodegen.js') {
+        const msg = await page.locator('#dialog').innerText();
+        assert.match(msg,/二维码组件未加载/);
+        assert.doesNotMatch(msg,/链接过长|手机扫码/);
+      } else assert.equal(await page.locator('.qr').isVisible(),true);
+      assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),true);
+      assert.equal(await draft(),original);
+      if (file==='bridge.js') await page.waitForFunction(()=>!!navigator.serviceWorker.controller);
+      missing = null;
+      await page.reload();
+      await page.waitForFunction(()=>!!navigator.serviceWorker.controller);
+      await context.setOffline(true);
+      await page.reload();
+      assert.equal(await draft(),original);
+      assert.equal(await page.locator('[data-field=title]').inputValue(),'临时离线核对');
+      await btn('more').tap();
+      assert.equal((await download('export-xlsx')).toString('ascii',0,2),'PK');
+      await btn('close-dialog').tap();
+      await btn('share-plan').tap();
+      await page.locator('svg.qr').waitFor();
+      assert.deepEqual(errors,[]);
+      assert.deepEqual(unexpected,[]);
+      await context.close();
+    }
+  } finally { await browser?.close(); server.close(); server.closeAllConnections?.(); }
+});
+
 test('Pages Cell-Prep protects drafts across scan, paste, file, history and offline use', {
   skip: process.env.LAB_NOTE_BROWSER_TEST !== '1' && 'Set LAB_NOTE_BROWSER_TEST=1 to run the browser suite',
   timeout: 60000,
@@ -286,6 +430,476 @@ test('Pages Cell-Prep protects drafts across scan, paste, file, history and offl
     if (browser) await browser.close();
     server.close();
     server.closeAllConnections?.();
+  }
+});
+
+test('public sharing uses only visible schema fields without changing the local draft', {
+  skip: process.env.LAB_NOTE_BROWSER_TEST !== '1', timeout: 45000,
+}, async () => {
+  const {chromium} = require('playwright-core');
+  const server=http.createServer(serve);
+  server.listen(0,'127.0.0.1');
+  await once(server,'listening');
+  const site='http://127.0.0.1:'+server.address().port+scope;
+  const presets=require(path.join(root,'presets.js'));
+  const quick=presets.find(x=>x.plan.scenario==='quick').plan;
+  const gradient=presets.find(x=>x.plan.scenario==='et_gradient').plan;
+  const batch={version:1,title:'虚构分组',scenario:'batch',stocks:quick.stocks,
+    plates:[{id:'demo-1',name:'展示板',enabled:true}],
+    groups:[{...quick.quick,id:'g1',plateWells:{'demo-1':quick.quick.wells}}]};
+  let browser;
+  try {
+    browser=await chromium.launch({headless:true,args:['--no-proxy-server'],executablePath:process.env.LAB_NOTE_BROWSER_EXECUTABLE||undefined});
+    for(const [base,attached] of [[quick,true],[batch,true],[gradient,true],[quick,false],[batch,false]]){
+      const page=await browser.newPage({viewport:{width:390,height:795},hasTouch:true});
+      const errors=[],outside=[];
+      page.on('pageerror',e=>errors.push(e.message));
+      page.on('request',q=>{if(!q.url().startsWith(site)||q.method()!=='GET')outside.push(q.url());});
+      page.setDefaultTimeout(4500);
+      const mark='LOCAL_MARKER_';
+      const sample=structuredClone(base);
+      sample.title='展示稿 · '+sample.scenario;
+      sample.userMemo=mark+'root';
+      sample.notes=[mark+'notes'];
+      if(attached)sample.codePage={notes:['显式附加内容']};
+      sample.stocks[0].link={name:mark+'association'};
+      sample.stocks[0].flowSource={label:mark+'source'};
+      sample.stocks[0].custom={memo:mark+'stock'};
+      if(sample.quick)sample.quick.hidden=mark+'quick';
+      if(sample.gradient)sample.gradient.hidden=mark+'gradient';
+      if(sample.groups){
+        sample.groups[0].localLabel=mark+'group';
+        sample.plates[0].revisionNote=mark+'plate';
+      }
+      const btn=name=>page.locator('dialog [data-action="'+name+'"]');
+      await page.goto(site+'#plan='+code(sample,true));
+      await page.waitForFunction(()=>!location.hash);
+      const activeDraft=()=>page.evaluate(()=>JSON.parse(localStorage.getItem('cell-prep.v1.workspace-v2')));
+      const original=await activeDraft();
+      assert.ok(JSON.stringify(original).includes(mark));
+      for(const phase of ['initial','history']){
+       if(phase==='history'){
+         await page.locator('[data-action=more]').tap();
+         await btn('history').tap();await btn('save-record').tap();await btn('close-dialog').tap();
+         await page.goto(site+'#plan='+code({...sample,title:'临时对照'}));
+         await btn('apply-import').tap();
+         await page.locator('[data-action=more]').tap();
+         await btn('history').tap();await btn('restore-record').first().tap();await btn('apply-import').tap();
+       }
+       for(const mode of attached?['basic','full']:['basic']){
+        await page.locator('[data-action=share-plan]').tap();
+        if(attached)await btn('share-'+mode).tap();
+        await page.waitForFunction(()=>document.querySelector('[data-field=shareUrl]')?.value);
+        const hash=(await page.locator('[data-field=shareUrl]').inputValue()).split('#plan=')[1];
+        const data=hash.startsWith('z_')?gunzipSync(Buffer.from(hash.slice(2),'base64url')).toString():hash;
+        const shared=JSON.parse(Buffer.from(data,'base64url').toString());
+        assert.ok(!JSON.stringify(shared).includes(mark),base.scenario+': hidden metadata in '+mode+' link');
+        assert.deepEqual(shared.codePage,mode==='full'?sample.codePage:undefined);
+        assert.equal(shared.title,sample.title);
+        assert.equal(shared.stocks[0].id,sample.stocks[0].id);
+        if(sample.groups)assert.deepEqual(shared.groups[0].plateWells,base.groups[0].plateWells);
+        const beforeDownload=page.waitForEvent('download');
+        await btn('export-json').tap();
+        const dl=await beforeDownload;
+        assert.deepEqual(JSON.parse(fs.readFileSync(await dl.path(),'utf8')),shared);
+        await dl.delete();
+        await btn('close-dialog').tap();
+       }
+       const saved=(await activeDraft()).plans[sample.scenario];
+       assert.deepEqual(saved,original.plans[sample.scenario]);
+       await page.locator('[data-action=more]').tap();
+       const exported=page.waitForEvent('download');
+       await btn('export-json').tap();
+       const localFile=await exported;
+       const local=JSON.parse(fs.readFileSync(await localFile.path(),'utf8'));
+       assert.equal(local.userMemo,sample.userMemo);
+       assert.deepEqual(local.codePage,sample.codePage);
+       assert.ok(!local.stocks[0].link && !local.stocks[0].flowSource);
+       await localFile.delete();await btn('close-dialog').tap();
+      }
+      assert.deepEqual(errors,[]);assert.deepEqual(outside,[]);
+      await page.close();
+    }
+  }finally{await browser?.close();server.close();server.closeAllConnections?.();}
+});
+
+test('returning through an unchanged share preserves the source draft, but not a different recipient or edit', {
+  skip: process.env.LAB_NOTE_BROWSER_TEST !== '1', timeout: 45000,
+}, async () => {
+  const {chromium}=require('playwright-core');
+  const server=http.createServer(serve);
+  server.listen(0,'127.0.0.1');
+  await once(server,'listening');
+  const site='http://127.0.0.1:'+server.address().port+scope;
+  let browser;
+  try {
+    browser=await chromium.launch({headless:true,args:['--no-proxy-server'],executablePath:process.env.LAB_NOTE_BROWSER_EXECUTABLE||undefined});
+    const sample=require(path.join(root,'presets.js')).find(x=>x.plan.scenario==='et_gradient').plan;
+    const original={...sample,title:'演示 · 同名',privateMemo:'LOCAL_COPY_ONLY',codePage:{notes:['LOCAL_ATTACHMENT']}};
+    const page=await browser.newPage({viewport:{width:390,height:790},hasTouch:true});
+    const errors=[];
+    page.on('pageerror',e=>errors.push(e.message));
+    page.setDefaultTimeout(4000);
+    const btn=name=>page.locator('[data-action="'+name+'"]').first();
+    const state=()=>page.evaluate(()=>localStorage.getItem('cell-prep.v1.workspace-v2'));
+    const scan=async str=>{
+      await page.goto(site+'#plan='+str);
+      await page.waitForFunction(()=>!location.hash);
+    };
+    await scan(code(original));
+    await btn('complete').tap();
+    await page.waitForFunction(()=>Object.keys(JSON.parse(localStorage.getItem('cell-prep.v1.workspace-v2')).progress.et_gradient).length===1);
+    const stored=await state();
+    let lastLink;
+    for (const choice of ['basic','full']) {
+      await btn('share-plan').tap();await btn('share-'+choice).tap();
+      await page.waitForFunction(()=>document.querySelector('[data-field=shareUrl]')?.value);
+      const hash=(await page.locator('[data-field=shareUrl]').inputValue()).split('#plan=')[1];
+      lastLink=hash;
+      const data=hash.startsWith('z_')?gunzipSync(Buffer.from(hash.slice(2),'base64url')).toString():hash;
+      const shared=JSON.parse(Buffer.from(data,'base64url').toString());
+      assert.equal(shared.privateMemo,undefined);
+      await btn('close-dialog').tap();
+      await scan(hash);
+      assert.equal(await page.locator('dialog').isVisible(),false,choice+' re-scan suggested a destructive replacement');
+      assert.equal(await state(),stored);
+      assert.equal(await btn('complete').getAttribute('aria-pressed'),'true');
+      const other={...shared,stocks:shared.stocks.map((s,i)=>i?s:{...s,name:'另一项修改'})};
+      for(const changed of [other,{...shared,privateMemo:'NEW_METADATA'},{...shared,codePage:{notes:['DIFFERENT']}}]){
+        await scan(code(changed));
+        await btn('cancel-import').tap();
+        assert.equal(await state(),stored);
+      }
+    }
+    // A newer local edit no longer matches the exported snapshot. Keep it
+    // unless the user explicitly approves replacing it with that snapshot.
+    await page.evaluate(()=>{
+      const key='cell-prep.v1.workspace-v2',w=JSON.parse(localStorage.getItem(key));
+      w.plans.et_gradient.title='另一项本机改动';
+      localStorage.setItem(key,JSON.stringify(w));
+    });
+    await page.reload();
+    await btn('complete').waitFor();
+    const newer=await state();
+    await scan(lastLink);
+    await btn('cancel-import').tap();
+    assert.equal(await state(),newer);
+    assert.deepEqual(errors,[]);
+  } finally {
+    await browser?.close();server.close();server.closeAllConnections?.();
+  }
+});
+
+test('an otherwise identical long list shows a later difference without disclosing hidden notes', {
+  skip: process.env.LAB_NOTE_BROWSER_TEST !== '1', timeout: 45000,
+}, async () => {
+  const {chromium}=require('playwright-core');
+  const server=http.createServer(serve);
+  server.listen(0,'127.0.0.1');await once(server,'listening');
+  const site='http://127.0.0.1:'+server.address().port+scope;
+  const sample=require(path.join(root,'presets.js')).find(x=>x.plan.scenario==='quick').plan;
+  const items=['一','二','三','本机名称','五','六'].map((name,i)=>({...sample.quick,name,id:'item'+i}));
+  const plan={scenario:'batch',version:1,stocks:sample.stocks,plates:[],groups:items,title:'同名清单',
+    privateMemo:'PRIVATE_EXAMPLE',codePage:{notes:['PRIVATE_ATTACHMENT']}};
+  let browser;
+  try {
+    browser=await chromium.launch({headless:true,args:['--no-proxy-server'],executablePath:process.env.LAB_NOTE_BROWSER_EXECUTABLE||undefined});
+    const page=await browser.newPage({viewport:{width:390,height:790},hasTouch:true});
+    const errors=[];
+    page.on('pageerror',e=>errors.push(e.message));
+    page.setDefaultTimeout(3800);
+    const btn=k=>page.locator('[data-action="'+k+'"]').first();
+    const disk=()=>page.evaluate(()=>localStorage.getItem('cell-prep.v1.workspace-v2'));
+    const scan=async x=>{await page.goto(site+'#plan='+code(x));await page.waitForFunction(()=>!location.hash);};
+    await scan(plan);
+    await btn('complete').tap();
+    await page.waitForFunction(()=>JSON.parse(localStorage.getItem('cell-prep.v1.workspace-v2')).progress.batch.item0);
+    const initial=await disk();
+    await btn('share-plan').tap();await btn('share-basic').tap();
+    await page.waitForFunction(()=>document.querySelector('[data-field=shareUrl]')?.value);
+    const hash=(await page.locator('[data-field=shareUrl]').inputValue()).split('#plan=')[1];
+    const raw=hash.startsWith('z_')?gunzipSync(Buffer.from(hash.slice(2),'base64url')).toString():hash;
+    const clean=JSON.parse(Buffer.from(raw,'base64url').toString());
+    await btn('close-dialog').tap();
+    await scan(clean);
+    assert.ok(!await page.locator('dialog').isVisible());
+    assert.equal(await disk(),initial);
+    for(const label of ['原来的名称','对方修改 <b>第四项</b>']){
+      const changed=structuredClone(clean);
+      changed.groups[3].name=label;
+      await scan(changed);
+      const dialog=page.locator('dialog');
+      const text=await dialog.innerText();
+      assert.ok(text.includes('第 4 组') && text.includes('本机名称') && text.includes(label),'preview must identify the changed row and both names');
+      assert.match(text,/附加内容/);assert.match(text,/勾选/);
+      assert.doesNotMatch(text,/PRIVATE_/);
+      assert.ok(await dialog.evaluate(el=>el.scrollWidth<=el.clientWidth+1));
+      await btn('cancel-import').tap();
+      assert.equal(await disk(),initial);
+    }
+    assert.deepEqual(errors,[]);
+  }finally{await browser?.close();server.close();server.closeAllConnections?.();}
+});
+
+test('local history keeps a distinct association when only the shareable fields match', {
+  skip: process.env.LAB_NOTE_BROWSER_TEST !== '1',timeout:45000,
+}, async () => {
+  const {chromium}=require('playwright-core');
+  const server=http.createServer(serve);
+  server.listen(0,'127.0.0.1'); await once(server,'listening');
+  const site='http://127.0.0.1:'+server.address().port+scope;
+  const demo=require(path.join(root,'presets.js')).find(x=>x.plan.scenario==='et_gradient').plan;
+  const tagged=tag=>({...demo, title:'同名模板',
+    stocks:demo.stocks.map(stock=>({...stock,link:{name:'local-only-'+tag},flowSource:{label:'ref-only-'+tag}}))});
+  let browser;
+  try{
+    browser=await chromium.launch({headless:true,args:['--no-proxy-server'],executablePath:process.env.LAB_NOTE_BROWSER_EXECUTABLE||undefined});
+    const ctx=await browser.newContext({viewport:{width:390,height:805},hasTouch:true});
+    const page=await ctx.newPage(),errors=[],network=[];
+    page.on('pageerror',err=>errors.push(err.message));
+    page.on('request',q=>{if(!q.url().startsWith(site)||q.method()!=='GET')network.push(q.method());});
+    page.setDefaultTimeout(3400);
+    await page.goto(site+'#plan='+code(tagged('new')));
+    await page.waitForFunction(()=>!location.hash && !!navigator.serviceWorker.controller);
+    const action=k=>page.locator('[data-action="'+k+'"]').first();
+    const current=()=>page.evaluate(()=>JSON.parse(localStorage.getItem('cell-prep.v1.workspace-v2')));
+    await action('complete').tap();
+    await page.waitForFunction(()=>Object.keys(JSON.parse(localStorage.getItem('cell-prep.v1.workspace-v2')).progress.et_gradient).length===1);
+    const before=await current();
+    const history=JSON.stringify([{id:'legacy',plan:tagged('old'),checks:before.progress.et_gradient,savedAt:'2026-01-02T03:04:05Z'}]);
+    await page.evaluate(data=>localStorage.setItem('cell-prep.v1.records',data),history);
+    await ctx.setOffline(true);
+    const restore=async()=>{
+      await action('more').tap();await action('history').tap();await action('restore-record').tap();
+    };
+    await restore();
+    assert.ok(await action('apply-import').isVisible(),'same visible fields must not mask a different local link');
+    const prompt=await page.locator('dialog').innerText();
+    assert.match(prompt,/本机关联/);assert.doesNotMatch(prompt,/local-only|ref-only/);
+    await action('cancel-import').tap();assert.deepEqual(await current(),before);
+    await restore();await action('apply-import').tap();
+    await page.reload();
+    assert.equal(await action('complete').getAttribute('aria-pressed'),'true');
+    const restored=await current();
+    assert.deepEqual(restored.plans.et_gradient.stocks,tagged('old').stocks);
+    assert.deepEqual(restored.previous.et_gradient[0].plan.stocks,tagged('new').stocks);
+    await action('share-plan').tap();
+    await page.waitForFunction(()=>document.querySelector('[data-field=shareUrl]')?.value);
+    const raw=(await page.locator('[data-field=shareUrl]').inputValue()).split('#plan=')[1];
+    const plain=raw.startsWith('z_')?gunzipSync(Buffer.from(raw.slice(2),'base64url')).toString():raw;
+    assert.doesNotMatch(Buffer.from(plain,'base64url').toString(),/local-only|ref-only/);
+    await action('close-dialog').tap();
+    await action('more').tap();await action('undo-import').tap();
+    assert.deepEqual((await current()).plans.et_gradient.stocks,tagged('new').stocks);
+    assert.equal(await page.evaluate(()=>localStorage.getItem('cell-prep.v1.records')),history);
+    assert.deepEqual(errors,[]);assert.deepEqual(network,[]);
+  }finally{await browser?.close();server.close();server.closeAllConnections?.();}
+});
+
+test('offline self-scan accepts legacy spellings without dropping local history, private fields or progress', {
+  skip: process.env.LAB_NOTE_BROWSER_TEST !== '1',timeout:45000,
+}, async () => {
+  const {chromium}=require('playwright-core');
+  const server=http.createServer(serve);server.listen(0,'127.0.0.1');await once(server,'listening');
+  const site='http://127.0.0.1:'+server.address().port+scope;
+  const demo=require(path.join(root,'presets.js')).find(x=>x.plan.scenario==='et_gradient').plan;
+  let browser;
+  try {
+    browser=await chromium.launch({headless:true,args:['--no-proxy-server'], executablePath:process.env.LAB_NOTE_BROWSER_EXECUTABLE||undefined});
+    for(const variant of ['plain','memo','attachment']){
+      const withAttachment=variant==='attachment';
+      const ctx=await browser.newContext({viewport:{width:390,height:790},hasTouch:true});
+      const page=await ctx.newPage(),errors=[];
+      page.on('pageerror',e=>errors.push(e.message));page.setDefaultTimeout(4000);
+      const original=structuredClone(demo);
+      if(variant!=='plain')original.privateMemo='only-in-my-local-draft';
+      if(withAttachment)original.codePage={notes:['local-attachment']};
+      // The extra legacy row is deliberately unreferenced by the demo results.
+      original.stocks.push({id:'legacy-row',name:'旧格式样例',mode:'total',subMode:'total_with_vol',stockVolMl:1});
+      const btn=name=>page.locator('[data-action="'+name+'"]').first();
+      const workspace=()=>page.evaluate(()=>localStorage.getItem('cell-prep.v1.workspace-v2'));
+      const scan=async x=>{
+        await page.goto(site+'#plan='+code(x));
+        await page.waitForFunction(()=>!location.hash);
+      };
+      await scan(original);
+      await page.waitForFunction(()=>!!navigator.serviceWorker.controller);
+      await ctx.setOffline(true);
+      await btn('complete').tap();
+      await page.locator('[data-action=complete]').nth(1).tap();
+      await page.waitForFunction(()=>Object.keys(JSON.parse(localStorage.getItem('cell-prep.v1.workspace-v2')).progress.et_gradient).length===2);
+      const before=await workspace();
+      await btn('share-plan').tap();
+      if(withAttachment)await btn('share-basic').tap();
+      await page.waitForFunction(()=>document.querySelector('[data-field=shareUrl]')?.value);
+      const data=(await page.locator('[data-field=shareUrl]').inputValue()).split('#plan=')[1];
+      const plain=data.startsWith('z_')?gunzipSync(Buffer.from(data.slice(2),'base64url')).toString():data;
+      const incoming=JSON.parse(Buffer.from(plain,'base64url').toString());
+      await btn('close-dialog').tap();
+      assert.equal(incoming.privateMemo,undefined);assert.equal(incoming.codePage,undefined);
+      for(const form of ['groups','plates','total_cells','volumeValue']){
+        const legacy=structuredClone(incoming);
+        if(form==='groups'||form==='plates')delete legacy[form];
+        if(form==='total_cells')legacy.stocks[1].mode=form;
+        if(form==='volumeValue'){
+          const row=legacy.stocks[1];row.volumeValue=row.stockVolMl;row.volumeUnit='mL';delete row.stockVolMl;
+        }
+        await scan(legacy);
+        assert.equal(await page.locator('dialog').isVisible(),false,form+' should be equivalent');
+        assert.equal(await workspace(),before);
+        assert.equal(await btn('complete').getAttribute('aria-pressed'),'true');
+        assert.equal(await page.locator('[data-action=complete][aria-pressed=true]').count(),2);
+        legacy.stocks[0].name='有改动';
+        await scan(legacy);await btn('cancel-import').tap();assert.equal(await workspace(),before);
+      }
+      assert.deepEqual(errors,[]);await ctx.close();
+    }
+  }finally{await browser?.close();server.close();server.closeAllConnections?.();}
+});
+
+test('a failed first scan can retry or export the incoming file without overwriting a draft', {
+  skip: process.env.LAB_NOTE_BROWSER_TEST !== '1', timeout: 45000,
+}, async () => {
+  const { chromium } = require('playwright-core');
+  const server = http.createServer(serve);
+  server.listen(0,'127.0.0.1');
+  await once(server,'listening');
+  const site = 'http://127.0.0.1:' + server.address().port + scope;
+  const base = require(path.join(root,'presets.js')).find(row=>row.plan.scenario==='et_gradient').plan;
+  const incoming = {...base, title:'刚收到的方案 · <测试>'};
+  const original = {active:'batch', plans:{batch:{scenario:'batch',version:1,title:'已有的其他场景',stocks:[],groups:[],plates:[]}},
+    progress:{batch:{}},previous:{},batchStarter:3};
+  let browser;
+  try {
+    browser = await chromium.launch({headless:true,args:['--no-proxy-server'],executablePath:process.env.LAB_NOTE_BROWSER_EXECUTABLE || undefined});
+    for (const variant of ['empty','other','unavailable','hidden','conflict','cancel']) {
+      const page=await browser.newPage({viewport:{width:390,height:790},hasTouch:true});
+      const errors=[];
+      page.on('pageerror',e=>errors.push(e.message));
+      page.setDefaultTimeout(3500);
+      await page.addInitScript(({variant,original})=>{
+        const key='cell-prep.v1.workspace-v2';
+        if(variant==='other'||variant==='hidden')localStorage.setItem(key,JSON.stringify(original));
+        const get=Storage.prototype.getItem,set=Storage.prototype.setItem;
+        window.statusCheck=()=>get.call(localStorage,key);
+        window.unlock=()=>{Storage.prototype.getItem=get; Storage.prototype.setItem=set;};
+        if(variant==='unavailable'||variant==='hidden') Storage.prototype.getItem=()=>{throw new DOMException('Blocked','SecurityError');};
+        Storage.prototype.setItem=()=>{throw new DOMException('Full','QuotaExceededError');};
+      },{variant,original});
+      const url=site+'#plan='+code(incoming,true);
+      await page.goto(url);
+      await page.waitForFunction(()=>!location.hash);
+      if (variant==='other'||variant==='unavailable') await page.waitForTimeout(5050);
+      const btn=name=>page.locator('#dialog [data-action="'+name+'"]');
+      const modal=page.locator('#dialog');
+      assert.ok(await modal.isVisible(),variant+' requires a recovery action after the fragment is cleared');
+      assert.ok((await modal.innerText()).includes(incoming.title));
+      assert.ok(await modal.evaluate(el=>el.scrollWidth<=el.clientWidth+1));
+      assert.equal(await modal.locator('[data-field=receivedUrl]').inputValue(),url);
+      const before=variant==='other'||variant==='hidden'?JSON.stringify(original):null;
+      assert.equal(await page.evaluate(()=>window.statusCheck()),before);
+      await btn('retry-received').tap();
+      assert.equal(await page.evaluate(()=>window.statusCheck()),before);
+      const event=page.waitForEvent('download');
+      await btn('export-received').tap();
+      const download=await event;
+      assert.deepEqual(JSON.parse(fs.readFileSync(await download.path(),'utf-8')),incoming);
+      await download.delete();
+      await page.evaluate(()=>window.unlock());
+      if(variant==='cancel'){
+        await btn('close-dialog').tap();
+        assert.equal(await page.evaluate(()=>window.statusCheck()),before);
+        assert.ok(!await btn('retry-received').isVisible());
+      } else if(variant==='conflict'||variant==='hidden'){
+        if(variant==='conflict') await page.evaluate(w=>localStorage.setItem('cell-prep.v1.workspace-v2',JSON.stringify(w)),original);
+        await btn('retry-received').tap();
+        assert.equal(await page.evaluate(()=>window.statusCheck()),JSON.stringify(original));
+        assert.ok(await modal.isVisible());
+        const message = await modal.getByRole('status').innerText();
+        assert.match(message,/刷新后再导入/);
+        assert.doesNotMatch(message,/另存到历史/);
+      } else {
+        await btn('retry-received').tap();
+        await modal.waitFor({state:'hidden'});
+        const disk=JSON.parse(await page.evaluate(()=>window.statusCheck()));
+        assert.equal(disk.plans.et_gradient.title,incoming.title);
+        if(variant==='other') assert.deepEqual(disk.plans.batch,original.plans.batch);
+      }
+      assert.deepEqual(errors,[]);
+      await page.close();
+    }
+  } finally {
+    await browser?.close();server.close();server.closeAllConnections?.();
+  }
+});
+
+test('a pending scan under native storage pressure cannot overwrite a second tab, and a bad scan revokes the previous action', {
+  skip: process.env.LAB_NOTE_BROWSER_TEST !== '1', timeout: 45000,
+}, async () => {
+  const { chromium } = require('playwright-core');
+  const server=http.createServer(serve);
+  server.listen(0,'127.0.0.1');
+  await once(server,'listening');
+  const site='http://127.0.0.1:'+server.address().port+scope;
+  const base=require(path.join(root,'presets.js')).find(row=>row.plan.scenario==='et_gradient').plan;
+  const added={...base,title:'新收到的外部稿'}, other={...base,title:'另一页先保存的版本'};
+  let browser;
+  try{
+    browser=await chromium.launch({headless:true,args:['--no-proxy-server'],executablePath:process.env.LAB_NOTE_BROWSER_EXECUTABLE||undefined});
+    for(const suffix of ['', 'index.html']){
+      const context=await browser.newContext({viewport:{width:390,height:780},hasTouch:true});
+      const a=await context.newPage(), b=await context.newPage();
+      const errors=[];
+      for(const p of [a,b]){p.setDefaultTimeout(4500);p.on('pageerror',e=>errors.push(e.message));}
+      await a.goto(site+suffix);
+      await a.waitForFunction(()=>!!navigator.serviceWorker.controller);
+      await b.goto(site+suffix);
+      await context.setOffline(true);
+      const full=await a.evaluate(()=>{
+        for(let n=0;n<32;n++){
+          try{ localStorage.setItem('fill','x'.repeat(1024*1024*(n+1))); }
+          catch(e){
+            if(e.name!=='QuotaExceededError')throw e;
+            let available=n*1024*1024;
+            for(let step=524288;step>=1;step>>=1){
+              try{localStorage.setItem('fill','x'.repeat(available+step));available+=step;}
+              catch(error){if(error.name!=='QuotaExceededError')throw error;}
+            }
+            return true;
+          }
+        }
+        return false;
+      });
+      assert.ok(full,'use the isolated browser quota without mocking the storage API');
+      const retry=a.locator('[data-action=retry-received]');
+      const scan=async fragment=>{await a.goto(site+suffix+fragment);await a.waitForFunction(()=>!location.hash);};
+      await scan('#plan='+code(added));
+      await retry.waitFor();
+      await scan('#plan=invalid!');
+      assert.ok(!await retry.isVisible());
+      assert.ok(!await a.locator('dialog').isVisible());
+      await scan('#plan='+code(added,true));
+      await retry.waitFor();
+      await b.evaluate(()=>localStorage.removeItem('fill'));
+      await b.goto(site+suffix+'#plan='+code(other));
+      await b.waitForFunction(()=>!location.hash);
+      const disk=()=>b.evaluate(()=>localStorage.getItem('cell-prep.v1.workspace-v2'));
+      const before=await disk();
+      assert.equal(JSON.parse(before).plans.et_gradient.title,other.title);
+      await retry.tap();
+      assert.equal(await disk(),before);
+      assert.ok(await retry.isVisible());
+      assert.match(await a.locator('dialog').innerText(),/另一页面/);
+      assert.match(await a.locator('dialog [role=status]').innerText(),/下载收到的方案/);
+      assert.equal(await a.locator('[data-field=receivedUrl]').inputValue(),site+suffix+'#plan='+code(added,true));
+      await a.locator('[data-action=close-dialog]').tap();
+      await a.reload();
+      assert.equal(await disk(),before);
+      assert.deepEqual(errors,[]);
+      await context.close();
+    }
+  }finally{
+    await browser?.close();server.close();server.closeAllConnections?.();
   }
 });
 

@@ -2,6 +2,7 @@
 <html lang="zh-CN" data-edition="public">
 <head>
   <meta charset="utf-8">
+  <meta name="cell-prep-shell" content="cell-prep-shell-v12">
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
   <meta name="theme-color" content="#f5f6f1" media="(prefers-color-scheme: light)">
   <meta name="theme-color" content="#111715" media="(prefers-color-scheme: dark)">
@@ -11,12 +12,23 @@
   <link rel="icon" href="./icon-192.png" sizes="192x192">
   <link rel="apple-touch-icon" href="./icon-192.png">
   <link rel="stylesheet" href="./style.css?v=6">
+  <script>
+    // A first visit has no installed shell. Keep the original URL, including
+    // the local plan fragment, available to the browser's normal reload.
+    document.addEventListener("DOMContentLoaded", () => {
+      // Deferred scripts have run by now. Empty HTTP 200 bodies fire no error.
+      if (document.documentElement.dataset.shellStarted) return;
+      document.getElementById("top-bar").hidden = true;
+      document.getElementById("mode-bar").hidden = true;
+      document.getElementById("shell-error").hidden = false;
+      document.getElementById("retry-shell").onclick = () => location.reload();
+    }, { once: true });
+  </script>
   <script defer src="./engine.js"></script>
   <script defer src="./presets.js?v=4"></script>
   <script defer src="./xlsx-writer.js"></script>
   <script defer src="./qrcodegen.js"></script>
-  <script defer src="./bridge.js"></script>
-  <script defer src="./app.js?v=6"></script>
+  <script defer src="./app.js?v=10"></script>
 </head>
 <body>
   <header id="top-bar">
@@ -45,7 +57,13 @@
       <button type="button" data-action="save-page-history">本页另存到历史</button>
       <button type="button" data-action="export-json">导出当前方案</button>
     </div>
-    <div id="workspace"></div>
+    <div id="workspace">
+      <section id="shell-error" class="panel" hidden role="alert">
+        <h1>Cell-Prep 暂未加载完成</h1>
+        <p>请检查网络后重试。原链接仍保留在本页。</p>
+        <button type="button" class="primary" id="retry-shell">重新加载</button>
+      </section>
+    </div>
     <noscript><p class="panel">请启用 JavaScript 后打开细胞配液。</p></noscript>
   </main>
   <div id="notice" class="notice" role="status" hidden></div>

@@ -4,6 +4,8 @@
   const engine = window.CellPrepEngine;
   const bridge = window.CellPrepBridge;
   const presets = window.CellPrepPresets;
+  if (!engine || !presets) return; // The document provides a retry control on failed loads.
+  document.documentElement.dataset.shellStarted = "yes";
   const $ = (selector, root = document) => root.querySelector(selector);
   const all = (selector, root = document) => Array.from(root.querySelectorAll(selector));
   const workspace = $("#workspace");
@@ -153,12 +155,18 @@
     toastTimer = setTimeout(() => { toast.hidden = true; }, 4000);
   }
 
-  function persist(workspaceState) {
+  function persist(workspaceState, receiving = false) {
     const encoded = JSON.stringify(workspaceState);
     try {
-      if (lastStored === undefined) throw new Error();
       const disk = localStorage.getItem(workspaceKey);
+      if (lastStored === undefined) {
+        if (receiving && (disk !== null || localStorage.getItem(key("draft")) !== null)) {
+          return "发现之前无法读取的本机草稿，未替换。请下载收到的方案，刷新后再导入。";
+        }
+        throw new Error();
+      }
       if (disk !== lastStored && disk !== encoded) {
+        if (receiving) return "另一页面已更新草稿，未替换。请下载收到的方案，刷新后再导入。";
         return "另一页面已更新草稿，本页未覆盖它。可先把本页方案和勾选另存到历史，再刷新。";
       }
       if (disk !== encoded) localStorage.setItem(workspaceKey, encoded);
@@ -176,6 +184,7 @@
     const warning = $("#draft-warning");
     warning.hidden = !message;
     $("span", warning).textContent = message;
+    updateDraftStatus();
   }
 
   function savePageHistory() {
@@ -754,6 +763,7 @@
 
   dialog.addEventListener("close", () => {
     if (dialog.open) return;
+    if ($("[data-action=retry-received]", dialog)) $("#dialog-content").replaceChildren();
     if (modalOrigin?.isConnected) modalOrigin.focus({ preventScroll: true });
     modalOrigin = null;
   });
@@ -812,6 +822,9 @@
   const jsonExport = () => download("cell-prep.json", JSON.stringify(portablePlan(), null, 2), "application/json");
 
   function graphic(url) {
+    if (typeof window.qrcodegen?.QrCode?.encodeText !== "function") {
+      return '<p class="note" role="status">二维码组件未加载。可复制链接或导出 JSON。</p>';
+    }
     try {
       const qr = qrcodegen.QrCode.encodeText(url, qrcodegen.QrCode.Ecc.LOW);
       let path = "";
@@ -823,8 +836,10 @@
       const size = qr.size + 8;
       return `<svg class="qr" role="img" aria-label="分享方案二维码" viewBox="-4 -4 ${size} ${size}" shape-rendering="crispEdges">
         <rect x="-4" y="-4" width="${size}" height="${size}" fill="white"/><path d="${path}" fill="black"/></svg>`;
-    } catch {
-      return '<p class="note">方案链接过长，无法生成二维码。可复制链接或导出 JSON。</p>';
+    } catch (error) {
+      const reason = error instanceof RangeError && error.message === "Data too long"
+        ? "方案链接过长，无法生成二维码" : "暂时无法生成二维码";
+      return `<p class="note" role="status">${reason}。可复制链接或导出 JSON。</p>`;
     }
   }
 
@@ -865,20 +880,60 @@
     } finally { await reader.cancel().catch(() => {}); }
   }
 
+  // Publish the editor's inputs only. Imported extensions remain in the
+  // local draft, but cannot silently ride along in a new QR or share file.
+  function sharedPlan(source) {
+    const scalar = v => v === null || ["string","number","boolean"].includes(typeof v);
+    function pick(item, keys, lists = []) {
+      const out = {};
+      for (const key of keys.split(" ")) {
+        const v = item[key];
+        if (v === undefined) continue;
+        if (!scalar(v) && !(lists.includes(key) && Array.isArray(v) && v.every(scalar))) {
+          throw new Error("有输入字段格式异常，请检查后再分享。");
+        }
+        out[key] = v;
+      }
+      return out;
+    }
+    const out = pick(source, "version title scenario tinyThresholdUl example");
+    const fields = "id name mode subMode readings unit basis df dfByVolume sampleUl diluentUl stockVolMl volumeUnit volumeValue totalCells totalUnit useTotalOverride viabilityPct showDead grid habit squares liveCounts deadCounts liveTotal deadTotal squareVolUl carByEvents positiveEvents singletEvents positivityPct";
+    out.stocks = source.stocks.map(row => pick(row, fields, ["readings","liveCounts","deadCounts"]));
+    out.plates = (source.plates ?? []).map(row => pick(row, "id name enabled"));
+    const common = "id name enabled stockId subMode marginMode marginValue matchMode refStockId refPositivityPct utdStockId";
+    const ids = new Set(out.plates.map(row => row.id));
+    function rowInputs(row) {
+      const clean = pick(row, common + " plateId wells cellsPerWell volPerWellUl reserveCells reserveVolMl targetConc targetConcValue targetUnit targetVolMl");
+      if (row.plateWells != null) {
+        const pairs = Object.entries(row.plateWells);
+        if (pairs.some(([key,v]) => !ids.has(key) || !scalar(v))) {
+          throw new Error("方案里有未对应到当前板的分组数据，请先核对。");
+        }
+        clean.plateWells = Object.fromEntries(pairs);
+      }
+      return clean;
+    }
+    out.groups = source.scenario === "batch" ? source.groups.map(rowInputs) : [];
+    if (source.scenario === "quick") out.quick = rowInputs(source.quick);
+    if (source.scenario === "et_gradient") {
+      out.gradient = pick(source.gradient, common + " ratios strategy wellsPerRatio targetCellsPerWell effectorVolPerWellUl", ["ratios"]);
+    }
+    return out;
+  }
+
   function sharePlan() {
-    const outgoing = portablePlan();
-    if (outgoing.codePage) {
+    const source = portablePlan();
+    const outgoing = sharedPlan(source);
+    if (source.codePage) {
       const body = modal("选择分享内容", `
         <p class="note">这份方案带有附加说明或孔位图，可能包含当前页面未显示的信息。</p>
         <div class="button-row">
           ${button("share-basic", "仅分享通用方案", "", "primary")}
           ${button("share-full", "包含附加内容")}
         </div>`);
-      $("[data-action=share-basic]", body).onclick = () => doAction(() => {
-        const { codePage, ...basic } = outgoing;
-        return showShare(basic);
-      });
-      $("[data-action=share-full]", body).onclick = () => doAction(() => showShare(outgoing));
+      $("[data-action=share-basic]", body).onclick = () => doAction(() => showShare(outgoing));
+      $("[data-action=share-full]", body).onclick = () =>
+        doAction(() => showShare({ ...outgoing, codePage: source.codePage }));
       return;
     }
     return showShare(outgoing);
@@ -895,9 +950,9 @@
     let code = encoded;
     const loading = encoded.length > 950;
     const body = modal("发到手机", `<div class="share-graphic" data-share-graphic>
-      ${loading ? '<p class="muted" role="status">正在生成二维码…</p>' : graphic(link(code, false))}</div>
+      ${loading ? '<p class="muted" role="status">正在生成分享链接…</p>' : graphic(link(code, false))}</div>
       <p class="muted" data-share-note></p>
-      <p class="muted">链接含方案名称和输入值${outgoing.codePage ? "，含附加说明或孔位图" : ""}，不含本机勾选进度。</p>
+      <p class="muted">链接和本页文件含名称、编号及输入值${outgoing.codePage ? "，并附带完整说明或孔位图" : ""}，不含本机勾选进度。</p>
       ${isWeb && base !== currentUrl ? toggle("currentShareUrl", "改用当前网址", false) : ""}
       ${field("shareUrl", "分享链接", loading ? "" : link(code, false), { attrs: "readonly" })}
       <div class="share-actions button-row">
@@ -909,9 +964,11 @@
     const urlField = $("[data-field=shareUrl]", body);
     const useCurrent = $("[data-field=currentShareUrl]", body);
     const shareNote = $("[data-share-note]", body);
-    const note = () => useCurrent?.checked ?
-      (local ? "此网址仅能在当前设备打开" : "手机需能访问此服务器") :
-      (base === publicUrl ? "手机扫码直接打开公网离线版（无需连电脑，断网可用）" : "手机扫码打开此页面，首次加载后可离线使用");
+    const note = () => {
+      if (useCurrent?.checked) return local ? "此网址仅能在当前设备打开" : "手机需能访问此服务器";
+      const method = $("svg.qr", body) ? "手机扫码或打开链接" : "在手机上打开链接";
+      return `${method}，首次打开需联网。`;
+    };
     const updateShare = () => {
       if (!dialog.open || !urlField.isConnected) return;
       const url = link(code, useCurrent?.checked);
@@ -938,7 +995,7 @@
     ? `${plan.plates.length} 块板 · ${plan.groups.length} 组 · ${plan.stocks.length} 份原液`
     : `${plan.stocks.length} 份原液`;
 
-  function applyImport(next, { checks, step = "bench", origin, restore, pristine } = {}) {
+  function applyImport(next, { checks, step = "bench", origin, restore, pristine, onSaveBlocked } = {}) {
     const target = next.scenario;
     const prior = pristine ? null : plans[target];
     // A single storage write replaces the destination and preserves its own
@@ -955,8 +1012,11 @@
       active: target, plans: { ...plans, [target]: next }, progress: { ...progress, [target]: nextChecks },
       previous: { ...previous, [target]: revisions }, origins: { ...origins, [target]: origin },
       tinyThreshold, batchStarter: 3,
-    });
-    if (problem) throw new Error("当前方案未替换。" + problem);
+    }, Boolean(onSaveBlocked));
+    if (problem) {
+      if (onSaveBlocked) return onSaveBlocked(problem);
+      throw new Error("当前方案未替换。" + problem);
+    }
     clearTimeout(draftTimer);
     draftTimer = null;
     $("#draft-warning").hidden = true;
@@ -1004,7 +1064,7 @@
       if (disk === lastStored) return false;
       latest = JSON.parse(disk);
       const isObject = value => value && typeof value === "object" && !Array.isArray(value);
-      if (!latest?.plans?.[target] || latest.origins?.[target] !== origin ||
+      if (!origin || !latest?.plans?.[target] || latest.origins?.[target] !== origin ||
           latest.batchStarter !== 3 || !isObject(latest.progress) || !isObject(latest.previous) ||
           !scenarios.includes(latest.active) || !latest.plans[latest.active]) throw new Error();
       for (const [scenario, plan] of Object.entries(latest.plans)) {
@@ -1033,16 +1093,117 @@
     return true;
   }
 
+  // A scan into an empty scene normally opens without a dialog. If saving
+  // fails, keep the validated incoming plan available until the user closes it.
+  function recoverScan(incoming, next, origin, problem) {
+    const body = modal("收到的方案尚未保存", `
+      <div class="import-summary"><strong>${html(planName(next))}</strong>
+        <p>${scenarioNames[next.scenario]} · ${describe(next)}</p></div>
+      <p class="warning" role="status">${html(problem)}</p>
+      <p>当前草稿未改变。关闭或刷新前，可下载收到的原始文件。</p>
+      ${field("receivedUrl", "原分享链接（可复制）", location.href, { attrs: "readonly" })}
+      <div class="button-row import-buttons">
+        ${button("export-received", "下载收到的方案")}
+        ${button("retry-received", "重试保存", "", "primary")}
+      </div>`);
+    $("[data-field=receivedUrl]", body).onfocus = event => event.target.select();
+    $("[data-action=export-received]", body).onclick = () =>
+      doAction(() => download("cell-prep-received.json", JSON.stringify(incoming, null, 2), "application/json"));
+    $("[data-action=retry-received]", body).onclick = () => doAction(() => {
+      // The first read may have been blocked. Do not claim an unseen draft,
+      // including older workspaces, even if access has since been granted.
+      if (lastStored === undefined) {
+        try {
+          if (localStorage.getItem(workspaceKey) === null && localStorage.getItem(key("draft")) === null) {
+            lastStored = null;
+          }
+        } catch { /* Leave the guard in place. */ }
+      }
+      applyImport(next, { origin, pristine: true, onSaveBlocked: reason => {
+        $("[role=status]", body).textContent = reason;
+      } });
+    });
+  }
+
+  // A self-share may omit local fields by design. Only project the local
+  // side: new notes or changed values on the incoming side must stay visible.
+  function comparableShare(plan) {
+    // Reuse the importer's legacy field migration without dropping metadata.
+    const copy = recover(plan);
+    for (const stock of copy.stocks) {
+      if (stock.mode === "total_cells") stock.mode = "total";
+      if (stock.mode === "total" && typeof stock.stockVolMl === "string" &&
+          stock.stockVolMl.trim() && Number.isFinite(Number(stock.stockVolMl))) {
+        stock.stockVolMl = Number(stock.stockVolMl);
+      }
+    }
+    return stableJSON(copy);
+  }
+
+  function matchesSharedView(prior, incoming) {
+    try {
+      const local = portablePlan(prior);
+      const projected = sharedPlan(local);
+      if (Object.hasOwn(incoming, "codePage")) {
+        if (!local.codePage) return false;
+        projected.codePage = local.codePage;
+      }
+      return comparableShare(projected) === comparableShare(incoming);
+    } catch {
+      // A non-shareable draft still needs the regular replacement preview.
+      return false;
+    }
+  }
+
+  function describeImportChange(prior, next) {
+    if (!prior) return "";
+    const notices = [];
+    try {
+      const local = portablePlan(prior);
+      const visible = sharedPlan(local);
+      const received = sharedPlan(portablePlan(next));
+      const links = plan => plan.stocks.filter(s => s.link || s.flowSource)
+        .map(s => [s.id, s.link, s.flowSource]);
+      if (stableJSON(links(prior)) !== stableJSON(links(next))) {
+        notices.push("本机关联信息不同。替换后采用所选方案的关联，原稿保留在自动备份中。");
+      }
+      for (const [key, unit] of [["groups","组"], ["stocks","份原液"], ["plates","块板"]]) {
+        const a = visible[key], b = received[key];
+        const pos = Array.from({ length: Math.max(a.length,b.length) }, (_, i) => i)
+          .find(i => stableJSON(a[i]) !== stableJSON(b[i]));
+        if (pos === undefined) continue;
+        const row = "第 " + (pos + 1) + " " + unit;
+        const before = a[pos]?.name || "未命名", after = b[pos]?.name || "未命名";
+        notices.push(!a[pos] ? row + " 新增「" + after + "」" :
+          !b[pos] ? row + " 将移除「" + before + "」" :
+          before !== after ? row + " 本机「" + before + "」 → 收到「" + after + "」" :
+          row + "「" + before + "」的内容不同");
+        break;
+      }
+      if (stableJSON(local) !== stableJSON(visible) && stableJSON(local) !== stableJSON(portablePlan(next))) {
+        notices.push("本机稿含附加内容。替换前会备份原稿，不自动合并。");
+      }
+    } catch { notices.push("部分内容无法比较，请核对后再替换。"); }
+    return notices.map(message => `<p class="note">${html(message)}</p>`).join("");
+  }
+
   function previewImport(incoming, source, options = {}) {
     const next = recover(incoming);
     const target = next.scenario;
     const prior = plans[target];
-    const pristine = !prior || (lastStored === null && draftTimer == null && !legacy.plan && prior.example === true);
-    if (options.scan && pristine) return applyImport(next, { ...options, pristine: true });
+    const pristine = !prior || (lastStored == null && draftTimer == null && !legacy.plan && prior.example === true && $("#draft-warning").hidden);
+    if (options.scan && pristine) return applyImport(next, { ...options, pristine: true,
+      onSaveBlocked: problem => recoverScan(incoming, next, options.origin, problem) });
     // Scanning a share from this device must not reset its local checkmarks.
-    const rescan = options.scan && options.origin && origins[target] === options.origin;
-    if (rescan && resumeStoredScan(target, options.origin)) return;
-    const same = prior && stableJSON(portablePlan(recover(prior))) === stableJSON(portablePlan(next));
+    const rescan = options.scan && prior &&
+      ((options.origin && origins[target] === options.origin) || matchesSharedView(prior, incoming));
+    if (rescan && resumeStoredScan(target, origins[target])) return;
+    // Local restores must compare the full saved draft. A sharing projection
+    // intentionally omits private links and therefore cannot identify a local backup.
+    const localRestore = Boolean(options.localHistory || options.restore);
+    const same = prior && (localRestore
+      ? stableJSON(recover(prior)) === stableJSON(next) && origins[target] === options.origin
+      : stableJSON(portablePlan(recover(prior))) === stableJSON(portablePlan(next)));
     if (rescan || (same && (!options.checks || stableJSON(options.checks) === stableJSON(progress[target] ?? {})))) {
       if (target !== active) {
         active = target;
@@ -1061,6 +1222,7 @@
         <p>${describe(next)}</p>
         ${names.length ? `<p>${html(names.slice(0, 3).join(" · "))}${names.length > 3 ? " …" : ""}</p>` : ""}
       </div>
+      ${describeImportChange(prior, next)}
       ${prior ? `<p>将替换「${html(planName(prior))}」${markedLabel(progress[target])}。本场景保留最近 3 份，可在「更多 / 导出」恢复。</p>`
         : '<p>将在新场景打开，其他场景的草稿保持不变。</p>'}
       <div class="button-row import-buttons">
@@ -1135,13 +1297,50 @@
     selectWell(4);
   }
 
+  function updateDraftStatus() {
+    const node = $("[data-save-state]", dialog);
+    if (!node || !dialog.open) return;
+    let label = "尚无本机草稿";
+    try {
+      if (draftTimer != null) label = "正在保存草稿";
+      else if (!$("#draft-warning").hidden) label = "本页草稿未保存，请先备份";
+      else if (lastStored === undefined) label = "暂时无法读取草稿";
+      else if (lastStored !== localStorage.getItem(workspaceKey)) label = "本机草稿已变化，请核对";
+      else if (lastStored) label = "本机草稿已保存";
+    } catch { label = "暂时无法读取草稿"; }
+    node.textContent = label;
+  }
+
+  function checkOfflineStatus() {
+    const node = $("[data-offline-state]", dialog);
+    if (!node || !dialog.open) return;
+    const labels = {ready:"本机离线资源已就绪", incomplete:"离线资源不完整，请保持当前页打开",
+      unknown:"暂不能确认能否离线重开"};
+    const worker = navigator.serviceWorker?.controller;
+    const show = state => {
+      if (!node.isConnected || !dialog.open || worker !== navigator.serviceWorker?.controller) return;
+      node.dataset.offlineState = state;
+      node.textContent = labels[state];
+    };
+    if (!worker || typeof MessageChannel !== "function") return show("unknown");
+    const {port1,port2} = new MessageChannel();
+    const finish = state => { clearTimeout(timer); port1.close(); show(state); };
+    const timer = setTimeout(() => finish("unknown"), 1800);
+    port1.onmessage = ({data}) => finish(data === "ready" || data === "incomplete" ? data : "unknown");
+    try { worker.postMessage("cell-prep:offline-state", [port2]); }
+    catch { finish("unknown"); }
+  }
+
   function moreMenu() {
-    modal("更多 / 导出", `<div class="menu-grid">
+    const excel = typeof window.CellPrepXlsx?.buildWorkbook === "function";
+    modal("更多 / 导出", `
+      ${excel ? "" : '<p class="note" role="status" id="xlsx-unavailable">Excel 导出组件未加载。可先复制中文汇总或备份 JSON，联网后重新加载页面。</p>'}
+      <div class="menu-grid">
       ${button("copy-summary", "复制中文汇总")}
-      ${button("export-xlsx", "导出 .xlsx")}
+      ${button("export-xlsx", "导出 .xlsx", excel ? "" : 'disabled aria-describedby="xlsx-unavailable"')}
       ${button("history", "历史记录")}
       ${button("import-plan", "导入方案码 / JSON")}
-      ${button("export-json", "导出方案 JSON")}
+      ${button("export-json", "本机备份 JSON（含附加字段）")}
       ${previous[active].length ? button("undo-import", "恢复上一份方案") : ""}
       ${previous[active].length > 1 ? button("import-history", "本场景自动备份") : ""}
       ${publicEdition ? button("about-lab", "了解 Lab Note 实验工作台", "", "lab-discover") :
@@ -1149,7 +1348,9 @@
       </div><div class="field-grid">
       ${num("tinyThreshold", "微量提醒阈值 (µL)", tinyThreshold)}
       ${select("theme", "外观", read("theme", "auto"), [["auto", "跟随系统"], ["light", "浅色"], ["dark", "深色"]])}
-      </div>`);
+      </div><p class="muted" role="status"><span data-save-state></span> · <span data-offline-state="checking">正在检查离线资源</span></p>`);
+    updateDraftStatus();
+    checkOfflineStatus();
   }
 
   function setTheme(value) {
@@ -1483,7 +1684,7 @@
   function restoreRecord(control) {
     const record = read("records", []).find(item => item.id === control.dataset.id);
     if (!record) return;
-    previewImport(record.plan, "历史记录", { checks: record.checks ?? {}, origin: record.origin });
+    previewImport(record.plan, "历史记录", { checks: record.checks ?? {}, origin: record.origin, localHistory: true });
   }
 
   const actions = {
@@ -1506,8 +1707,12 @@
       if (backup) previewImport(backup.plan, "本场景自动备份", { ...backup, restore: backup });
     },
     "export-json": jsonExport,
-    "export-xlsx": () => download("cell-prep.xlsx", window.CellPrepXlsx.buildWorkbook(calculationPlan(current()), result),
-      "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"),
+    "export-xlsx": () => {
+      let workbook;
+      try { workbook = window.CellPrepXlsx.buildWorkbook(calculationPlan(current()), result); }
+      catch { throw new Error("Excel 导出失败。可先复制中文汇总或备份 JSON。"); }
+      download("cell-prep.xlsx", workbook, "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet");
+    },
     "copy-summary": () => copyText(engine.summary(calculationPlan(current()), result)),
     "lab-note": labNoteMenu,
     "bridge-link": () => linkContainer(current().stocks.find(stock => stock.id === $("[data-field=bridgeStock]", dialog).value)),
@@ -1615,7 +1820,7 @@
     const request = ++activeHash;
     if (!hash.startsWith("#plan=")) return;
     // A second scan supersedes any unconfirmed preview, even for a bad link.
-    if (dialog.open && $("[data-action=apply-import]", dialog)) dialog.close();
+    if (dialog.open && $("[data-action=apply-import], [data-action=retry-received]", dialog)) dialog.close();
     doAction(async () => {
       try {
         const incoming = await decode(hash);
@@ -1630,12 +1835,16 @@
   window.addEventListener("hashchange", loadHash);
   window.addEventListener("online", updateConnection);
   window.addEventListener("offline", updateConnection);
+  window.addEventListener("storage", event => {
+    if (!event.key || event.key === workspaceKey) updateDraftStatus();
+  });
   window.addEventListener("pagehide", () => { if (draftTimer != null) saveDraft(); });
   setTheme(read("theme", "auto"));
   updateConnection();
   render();
   loadHash();
   if (navigator.serviceWorker && ["http:", "https:"].includes(location.protocol)) {
+    navigator.serviceWorker.addEventListener("controllerchange", checkOfflineStatus);
     navigator.serviceWorker.register("./sw.js").catch(() => {});
   }
 })();
